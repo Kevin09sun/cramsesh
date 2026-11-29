@@ -32,6 +32,14 @@ import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
+import {
+	STARTING_PLACES_MAX,
+	STARTING_PLACE_NAME_MAX,
+	normalizeBrowserUrl,
+	normalizeStartingPlaceName,
+	type BrowserSettings,
+	type StartingPlace,
+} from "../core/browser.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
 export type SettingsBodyResult<T> =
@@ -103,6 +111,27 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	if (raw.enabled === undefined) return { ok: true, settings: {} };
 	if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 	return { ok: true, settings: { enabled: raw.enabled } };
+}
+
+/** browser: { startingPlaces?: { name, url }[] } — strict: a bad entry is a 400. */
+export function parseBrowserSettingsBody(body: unknown): SettingsBodyResult<BrowserSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.startingPlaces === undefined) return { ok: true, settings: {} };
+	if (!Array.isArray(raw.startingPlaces)) return { ok: false, error: "startingPlaces must be an array" };
+	if (raw.startingPlaces.length > STARTING_PLACES_MAX) {
+		return { ok: false, error: `at most ${STARTING_PLACES_MAX} starting places` };
+	}
+	const startingPlaces: StartingPlace[] = [];
+	for (const entry of raw.startingPlaces) {
+		const place = asRecord(entry);
+		const name = place ? normalizeStartingPlaceName(place.name) : null;
+		if (name === null) return { ok: false, error: `each starting place needs a name of 1–${STARTING_PLACE_NAME_MAX} characters` };
+		const url = normalizeBrowserUrl(place?.url);
+		if (url === null) return { ok: false, error: `"${name}" needs a web address starting with https://` };
+		startingPlaces.push({ name, url });
+	}
+	return { ok: true, settings: { startingPlaces } };
 }
 
 /** agent.models: only the six known background roles; each override's
@@ -467,6 +496,7 @@ export const SETTINGS_SECTIONS = {
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
+	browser: parseBrowserSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

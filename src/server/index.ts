@@ -64,6 +64,12 @@ export * from "./observability.ts";
 export * from "./model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sameOriginAuthorized } from "./same-origin.ts";
+export {
+	BrowserUnavailableError,
+	browserDriver,
+	setBrowserDriverForTests,
+	type BrowserDriver,
+} from "./browser-session.ts";
 export { sessionCost } from "./pricing.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export { chatTokens } from "./session-tokens.ts";
