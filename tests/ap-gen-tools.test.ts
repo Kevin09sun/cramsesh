@@ -32,6 +32,7 @@ import {
 	type ApFiguresPort,
 	type ApIndexPort,
 	type ApPapersPort,
+	type ApPulledPort,
 	type ApToolContext,
 } from "../src/agent/tools/ap.ts";
 
@@ -242,6 +243,7 @@ interface HarnessOptions {
 	answeredFrq?: (questionId: string) => "answered" | "pending" | "none";
 	answeredFrqCount?: (questionId: string) => number;
 	skippedFrq?: (questionId: string) => boolean;
+	pulled?: ApPulledPort;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -263,6 +265,7 @@ function harness(options: HarnessOptions = {}) {
 		viewedFigures: options.viewed ?? new Set<string>(),
 		generatedFrqs: options.generated ?? [],
 		...(options.sitting === undefined ? {} : { sitting: options.sitting }),
+		...(options.pulled ? { pulled: options.pulled } : {}),
 	};
 	return {
 		ctx,
@@ -945,5 +948,47 @@ describe("ap_progress — topics with no unused released question", () => {
 		const h = harness({ sitting: MCQ, index: null });
 		const result = await h.tools.ap_progress!.execute("call_p", {} as never);
 		assert.doesNotMatch((result.content[0] as { text: string }).text, /Topics with no unused released question:/);
+	});
+});
+
+// ── pulled practice (browser agent stage 6) ─────────────────────────────────
+
+function fakePulled(byUnit: Record<string, Array<{ name: string; text: string }>>): ApPulledPort {
+	return {
+		units: () => Object.keys(byUnit).filter((unit) => (byUnit[unit] ?? []).length > 0),
+		read: (_courseId, unitId) => ({ problems: byUnit[unitId] ?? [], files: unitId === "unit_limits" ? ["Unit 1 worksheet.pdf"] : [] }),
+	};
+}
+
+describe("pulled practice problems (browser agent stage 6)", () => {
+	const PULLED_FIRST = "This unit has practice problems pulled from the learner's class sites. Read them with ap_pulled_examples first, then write your question in their style.";
+
+	it("ap_frq_gen is refused for a unit with pulled problems until they are read this turn", async () => {
+		const h = harness({ sitting: FRQ, pulled: fakePulled({ unit_limits: [{ name: "problems-unit-1.md", text: "## 1\n\nFind lim x->0 sin x / x." }] }) });
+		const refused = await h.tools.ap_frq_gen!.execute("call_1", genInput() as never);
+		assert.deepEqual(problemsOf(refused), [PULLED_FIRST]);
+		const read = await h.tools.ap_pulled_examples!.execute("call_2", { unitId: "unit_limits" } as never);
+		const text = (read.content[0] as { text: string }).text;
+		assert.match(text, /^Practice problems pulled for Unit 1 Limits:/);
+		assert.ok(text.includes("Find lim x->0 sin x / x."));
+		assert.ok(text.includes("Other saved files for this unit: Unit 1 worksheet.pdf"));
+		const posed = await h.tools.ap_frq_gen!.execute("call_3", genInput() as never);
+		assert.equal(posed.isError, undefined);
+		assert.equal(posed.terminate, true);
+	});
+
+	it("units without pulled problems are not gated; an unknown unit is refused", async () => {
+		const h = harness({ sitting: FRQ, pulled: fakePulled({ unit_other: [{ name: "x.md", text: "x" }] }) });
+		const posed = await h.tools.ap_frq_gen!.execute("call_1", genInput() as never);
+		assert.equal(posed.terminate, true);
+		const unknown = await h.tools.ap_pulled_examples!.execute("call_2", { unitId: "unit_nope" } as never);
+		assert.deepEqual(problemsOf(unknown), ["unknown unit unit_nope"]);
+	});
+
+	it("the tool is absent when nothing is wired, and says so when a unit has nothing", async () => {
+		assert.equal(harness({ sitting: FRQ }).tools.ap_pulled_examples, undefined);
+		const h = harness({ sitting: FRQ, pulled: fakePulled({}) });
+		const empty = await h.tools.ap_pulled_examples!.execute("call_1", { unitId: "unit_deriv" } as never);
+		assert.equal((empty.content[0] as { text: string }).text, "No practice problems have been pulled for Unit 2 Derivatives.");
 	});
 });

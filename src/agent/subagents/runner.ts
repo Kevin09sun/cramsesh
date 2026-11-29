@@ -146,7 +146,7 @@ export interface JobRunnerDeps {
 		/** Classes the learner confirmed (stage 4). */
 		classMaps(): ClassMap[];
 		/** Where a run for this chat saves (stage 4); null = no saving. */
-		saveTargetFor(chatId: string): SaveTarget | null;
+		saveTargetFor(chatId: string, input: { unit?: string }): SaveTarget | null;
 		/** Follow-up after a finished run (stage 5: a test with a plan re-sweeps). */
 		afterRun?(chatId: string, result: BrowseResult): void;
 	};
@@ -758,7 +758,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				context,
 				startingPlaces: deps.browser.startingPlaces(),
 				knownClasses: deps.browser.classMaps(),
-				save: deps.browser.saveTargetFor(ctx.job.chatId),
+				save: deps.browser.saveTargetFor(ctx.job.chatId, { ...(typeof input?.unit === "string" && input.unit.trim() ? { unit: input.unit.trim() } : {}) }),
 				abortSignal: loop.abortSignal,
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 				onActivity: (line) => { if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity: line }); },

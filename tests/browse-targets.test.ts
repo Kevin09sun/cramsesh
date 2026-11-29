@@ -4,6 +4,7 @@ import test from "node:test";
 
 process.env.LH_CHAT_FILES_DIR = join("X:", "local", "chat-files");
 process.env.LH_TEST_MATERIALS_DIR = join("X:", "local", "test-materials");
+process.env.LH_AP_PULLED_DIR = join("X:", "local", "ap-pulled");
 const { afterBrowseRun, browseSaveTarget, dayStamp } = await import("../src/server/browse-targets.ts");
 import type { BrowseTargetDeps } from "../src/server/browse-targets.ts";
 import type { BrowseResult } from "../src/core/contracts.ts";
@@ -11,7 +12,7 @@ import type { TestRecord } from "../src/core/test-prep.ts";
 
 const NOW = new Date(2026, 10, 29, 9, 30);
 
-function deps(chats: Record<string, { testId?: string }>, tests: Record<string, Partial<TestRecord>>) {
+function deps(chats: Record<string, { testId?: string; apCourseId?: string }>, tests: Record<string, Partial<TestRecord>>) {
 	const calls: string[] = [];
 	const d: BrowseTargetDeps = {
 		chatStore: { getChat: (id) => (chats[id] ? ({ id, messages: [], ...chats[id] } as never) : null) },
@@ -19,6 +20,7 @@ function deps(chats: Record<string, { testId?: string }>, tests: Record<string, 
 			get: (id) => (tests[id] ? ({ id, sections: [], ...tests[id] } as TestRecord) : null),
 			setFolder: (id, folder) => { calls.push(`setFolder ${id} ${folder}`); tests[id] = { ...tests[id], folder }; return tests[id] as TestRecord; },
 		},
+		courses: { get: (id) => (id === "ap1" ? ({ id, sections: [{ id: "u2", title: "Unit 2", points: [] }] } as never) : null) },
 		resweep: (id) => { calls.push(`resweep ${id}`); return "started"; },
 		now: () => NOW,
 	};
@@ -55,4 +57,11 @@ test("after a run: nothing saved, a failed run, or a plan without a folder (gets
 	assert.deepEqual(calls, []);
 	afterBrowseRun("c1", saved, d);
 	assert.deepEqual(calls, [`setFolder t1 ${join("X:", "local", "test-materials", "t1")}`, "resweep t1"]);
+});
+
+test("AP chats save per course and unit; an unknown or missing unit files under general", () => {
+	const { d } = deps({ a1: { apCourseId: "ap1" } }, {});
+	assert.deepEqual(browseSaveTarget("a1", d, "u2"), { dir: join("X:", "local", "ap-pulled", "ap1", "u2") });
+	assert.deepEqual(browseSaveTarget("a1", d, "u9"), { dir: join("X:", "local", "ap-pulled", "ap1", "general") });
+	assert.deepEqual(browseSaveTarget("a1", d), { dir: join("X:", "local", "ap-pulled", "ap1", "general") });
 });

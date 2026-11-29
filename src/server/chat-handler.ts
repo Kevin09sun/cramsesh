@@ -46,6 +46,7 @@ import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { agentBrowser } from "./browse-page.ts";
+import { apPulled } from "./ap-pulled.ts";
 import { listClassMaps } from "../store/browser-maps.ts";
 import { afterBrowseRun, browseSaveTarget, type BrowseTargetDeps } from "./browse-targets.ts";
 import { settingsStore } from "../store/settings.ts";
@@ -148,6 +149,7 @@ function settlementErrorText(error: unknown): string {
 const browseTargetDeps: BrowseTargetDeps = {
 	chatStore: stores.chatStore,
 	tests: stores.testStore,
+	courses: stores.apCourseStore,
 	resweep: (testId) => {
 		const current = stores.testStore.get(testId);
 		if (!current) return "busy";
@@ -209,7 +211,7 @@ const jobRunner = createJobRunner({
 		classMaps: () => listClassMaps(),
 		// Where a run saves: the test's folder for test chats, else the chat's
 		// private folder — never the synced data folder (browse-targets.ts).
-		saveTargetFor: (chatId) => browseSaveTarget(chatId, browseTargetDeps),
+		saveTargetFor: (chatId, input) => browseSaveTarget(chatId, browseTargetDeps, input.unit),
 		afterRun: (chatId, result) => afterBrowseRun(chatId, result, browseTargetDeps),
 	},
 });
@@ -622,6 +624,8 @@ export async function handleChatInput(
 							png: (jobId) => figurePng(chatId, jobId),
 						},
 						viewedFigures: viewedFiguresFrom(agentMessages),
+						// Practice problems pulled from the class sites (browser agent stage 6).
+						pulled: apPulled,
 						// The rarely-needed set, wired exactly like test prep's:
 						// the research, drawing (stage 3) and paper-indexing jobs.
 						jobs: {

@@ -2,6 +2,7 @@
  * Where a browsing run saves, and what happens after it (browser agent
  * stages 4–6). Owner decisions (2026-11-28/29):
  * - Teach/Practice: a private per-chat folder in local app data.
+ * - AP: local app data ap-pulled/<course>/<unit or general>/ (stage 6).
  * - Tests: the test's own materials folder, under pulled/<date>/; a test with
  *   no folder gets one in local app data. When the test already has a plan,
  *   the re-sweep starts by itself (unless one is running or earlier
@@ -9,7 +10,8 @@
  * Never the synced data folder.
  */
 import path from "node:path";
-import { chatFilesLocation, testMaterialsLocation } from "../../config.ts";
+import { apPulledLocation, chatFilesLocation, testMaterialsLocation } from "../../config.ts";
+import type { ApCourseRecord } from "../core/ap.ts";
 import type { SaveTarget } from "../core/browse-agent.ts";
 import type { BrowseResult } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
@@ -21,6 +23,8 @@ export interface BrowseTargetDeps {
 		get(id: string): TestRecord | null;
 		setFolder(id: string, folder: string): TestRecord;
 	};
+	/** AP courses (stage 6): a unit id is honoured only when the course has it. */
+	courses: { get(id: string): ApCourseRecord | null };
 	/** Starts a re-sweep when the test is free for one (stage 5). */
 	resweep(testId: string): "started" | "busy";
 	now?: () => Date;
@@ -32,8 +36,17 @@ export function dayStamp(date: Date): string {
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-export function browseSaveTarget(chatId: string, deps: BrowseTargetDeps): SaveTarget {
+export function browseSaveTarget(chatId: string, deps: BrowseTargetDeps, unit?: string): SaveTarget {
 	const chat = deps.chatStore.getChat(chatId);
+	// AP (stage 6): pulled practice per course and unit — never the official
+	// papers; an unknown or absent unit files under "general".
+	if (chat?.apCourseId) {
+		const course = deps.courses.get(chat.apCourseId);
+		if (course) {
+			const unitId = unit && course.sections.some((section) => section.id === unit) ? unit : null;
+			return { dir: apPulledLocation(course.id, unitId) };
+		}
+	}
 	if (chat?.testId) {
 		const test = deps.tests.get(chat.testId);
 		if (test) {

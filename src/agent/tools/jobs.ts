@@ -85,6 +85,9 @@ export const browseInputSchema = Type.Object({
 	context: Type.Optional(
 		Type.String({ description: "Class, unit, test date, or anything else that helps it look in the right place." }),
 	),
+	unit: Type.Optional(
+		Type.String({ description: "In an AP course: the unit these materials are for (its unit id from the course)." }),
+	),
 });
 
 /**
