@@ -487,6 +487,8 @@ test("open refuses off-limits and non-http addresses without navigating", async 
 	await assert.rejects(browser.open("https://accounts.google.com/signin"), BrowseRefusal);
 	await assert.rejects(browser.open("file:///C:/Windows/win.ini"), BrowseRefusal);
 	await assert.rejects(browser.open("javascript:alert(1)"), BrowseRefusal);
+	// Loading a quiz-attempt address starts a graded attempt on Canvas/Moodle.
+	await assert.rejects(browser.open("https://canvas.example/courses/1/quizzes/3/take"), (error: unknown) => error instanceof BrowseRefusal && /starts an attempt/.test(error.message));
 	assert.equal(connection.sentOf("Page.navigate").length, 0);
 	assertNoRuntimeEnable(connection);
 });

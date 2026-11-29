@@ -98,3 +98,22 @@ describe("click rules", () => {
 		});
 	}
 });
+
+describe("every agent navigation (open, back, tab switch, redirect)", () => {
+	it("refuses attempt-starting addresses as well as off-limits places", async () => {
+		const { agentNavigationReason } = await import("../src/core/browse-safety.ts");
+		for (const url of [
+			"https://c.example/courses/1/quizzes/3/take",
+			"https://c.example/courses/1/quizzes/3/take?user_id=1",
+			"https://moodle.example/mod/quiz/attempt.php?id=4".replace("attempt.php", "attempt"),
+			"https://c.example/courses/1/assignments/9/submissions/new",
+			"https://x.example/quiz?action=start",
+			"https://mail.google.com/mail/u/0/",
+		]) assert.notEqual(agentNavigationReason(url), null, url);
+		for (const url of [
+			"https://c.example/courses/1/quizzes/3",
+			"https://c.example/courses/1/modules",
+			"https://docs.google.com/document/d/abc/edit",
+		]) assert.equal(agentNavigationReason(url), null, url);
+	});
+});

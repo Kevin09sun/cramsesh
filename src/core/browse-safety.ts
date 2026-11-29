@@ -112,6 +112,17 @@ const BUTTON_DENY = new RegExp(
 /** Link addresses that start attempts or post answers even though they are plain links. */
 const DENY_HREF = /\/(take|attempt|attempts|submit|submissions\/new|quiz_submissions|start_quiz|begin|launch)(\/|$|\?|#)|[?&](action|do)=(submit|take|start|begin)/i;
 
+/** Why the agent may not GO to `url` by any route (open, back, a tab
+ *  switch, a redirect): an off-limits place, or an address that starts an
+ *  attempt or submits just by loading (Canvas/Moodle `/take`, `/attempt`…).
+ *  null = it may go there. Every navigation the agent makes passes this. */
+export function agentNavigationReason(url: string): string | null {
+	const offLimits = offLimitsReason(url);
+	if (offLimits) return offLimits;
+	if (DENY_HREF.test(url)) return "That address starts an attempt or submits something just by opening it. Ask the learner if it's needed.";
+	return null;
+}
+
 /** Labels that are plainly navigation. */
 const NAV_NAME = /^(next|previous|prev|back|forward|more|show more|load more|see more|see all|view all|view|open|expand|collapse|show|hide|details|read more|page \d+|\d+|first|last|«|»|‹|›|<|>|→|←|next page|previous page|older|newer|close)$/i;
 

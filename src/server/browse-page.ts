@@ -14,7 +14,7 @@
  */
 
 import type { BrowserTab } from "../core/browser.ts";
-import { classifyClick, offLimitsReason } from "../core/browse-safety.ts";
+import { agentNavigationReason, classifyClick } from "../core/browse-safety.ts";
 import { BrowseRefusal, BrowseStopped, type AgentBrowser, type PageElement, type PageSnapshot } from "./browse-page.contract.ts";
 import type { CdpConnection, CdpResult } from "./cdp-client.ts";
 import {
@@ -459,7 +459,7 @@ async function enforceOffLimits(): Promise<void> {
 	if (!tab) return;
 	const location = await readLocation(tab.conn, tab.sessionId);
 	if (!location.url || /^about:blank$/i.test(location.url)) return;
-	const reason = offLimitsReason(location.url);
+	const reason = agentNavigationReason(location.url);
 	if (!reason) return;
 	await goBackQuiet(tab.conn, tab.sessionId);
 	throw new BrowseRefusal(reason);
@@ -665,7 +665,7 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 
 	async function open(url: string): Promise<string> {
 		await waitForWheel();
-		const reason = offLimitsReason(url);
+		const reason = agentNavigationReason(url);
 		if (reason) throw new BrowseRefusal(reason);
 		const tab = await requireSession();
 		await ensureBlocker(tab.conn, tab.sessionId);
@@ -712,7 +712,7 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 		if (!previous || typeof previous.id !== "number") return "There's no previous page.";
 		const previousUrl = typeof previous.url === "string" ? previous.url : "";
 		if (previousUrl) {
-			const reason = offLimitsReason(previousUrl);
+			const reason = agentNavigationReason(previousUrl);
 			if (reason) throw new BrowseRefusal(reason);
 		}
 		await waitForNavigation(tab.conn, tab.sessionId, () => tab.conn.send("Page.navigateToHistoryEntry", { entryId: previous.id }, tab.sessionId));
@@ -723,7 +723,10 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 
 	async function tabs(): Promise<BrowserTab[]> {
 		await waitForWheel();
-		return (await browserDriver().status()).tabs;
+		// Off-limits tabs (mail, account pages) stay listed — the agent must not
+		// trip over them — but their titles and addresses are never shown.
+		return (await browserDriver().status()).tabs.map((tab) =>
+			tab.url && agentNavigationReason(tab.url) ? { ...tab, title: "(off-limits tab)", url: "(hidden)" } : tab);
 	}
 
 	async function switchTab(id: string): Promise<string> {
@@ -732,7 +735,7 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 		const tab = status.tabs.find((candidate) => candidate.id === id);
 		if (!tab) throw new BrowseRefusal("That tab isn't open.");
 		if (tab.url) {
-			const reason = offLimitsReason(tab.url);
+			const reason = agentNavigationReason(tab.url);
 			if (reason) throw new BrowseRefusal(reason);
 		}
 		try {
@@ -757,10 +760,14 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 
 	async function end(): Promise<void> {
 		const conn = agentConnection();
-		if (conn) await conn.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
-		await removeBlockers();
-		setAgentState(null);
-		browserDriver().setController("owner");
+		try {
+			if (conn) await conn.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
+			await removeBlockers();
+		} finally {
+			// Whatever cleanup threw, the wheel always goes back to the owner.
+			setAgentState(null);
+			browserDriver().setController("owner");
+		}
 	}
 
 	function setActivity(activity: string): void {
