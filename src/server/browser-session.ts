@@ -70,6 +70,9 @@ export function chromeArgs(profileDir: string, url?: string): string[] {
 		"--disable-backgrounding-occluded-windows",
 		"--disable-renderer-backgrounding",
 		"--disable-background-timer-throttling",
+		// Chrome sets navigator.webdriver whenever a debugging port is open (seen
+		// 2026-11-29); bot checks (Cloudflare) then refuse even a real click.
+		"--disable-blink-features=AutomationControlled",
 		...(url ? [url] : []),
 	];
 }
@@ -386,8 +389,8 @@ async function setup(conn: CdpConnection): Promise<void> {
 	s.screencastHandlers.clear();
 
 	s.closeUnsub = conn.onClose(() => handleConnectionClosed(conn));
-	conn.on("Target.targetCreated", (params) => onTargetCreated(conn, params));
-	conn.on("Target.targetInfoChanged", (params) => onTargetInfoChanged(params));
+	conn.on("Target.targetCreated", (params) => { watchWindowNeeds(params); onTargetCreated(conn, params); });
+	conn.on("Target.targetInfoChanged", (params) => { watchWindowNeeds(params); onTargetInfoChanged(params); });
 	conn.on("Target.targetDestroyed", (params) => onTargetDestroyed(params));
 
 	await conn.send("Target.setDiscoverTargets", { discover: true }).catch(() => {});
@@ -569,7 +572,6 @@ async function ensureSession(targetId: string): Promise<string | null> {
 			s.sessionUnsubs.set(sessionId, unsubs);
 			// Page only — never Runtime.
 			await conn.send("Page.enable", {}, sessionId).catch(() => {});
-			void installPasskeyDetection(conn, sessionId);
 			return sessionId;
 		} catch {
 			return null;
@@ -639,64 +641,35 @@ function onDialogClosed(targetId: string): void {
 	}
 }
 
-// ─── Passkey / security-key detection (no Runtime.enable) ───────────────────
+// ─── When the real window is needed (passive: nothing is injected) ──────────
+//
+// Bot checks reject a browser that looks automated, and they spot page-side
+// hooks (a wrapped navigator.credentials, a stray global). So nothing here
+// touches the page: the browser's own target list (pages and cross-site
+// iframes) says when a human check or a passkey prompt is on screen, and the
+// real window comes up for the learner's own mouse.
 
-const PASSKEY_BINDING = "__lhNeedsRealWindow";
-/**
- * Wrap navigator.credentials.get/create so a passkey/security-key prompt asks
- * for the real window. Runtime.addBinding installs the binding function; a
- * Runtime.bindingCalled event (which Chromium delivers without Runtime.enable,
- * verified on Chrome 2026-11-28) flips needsWindow and shows the window.
- *
- * Bindings do NOT survive a navigation, so the binding is re-added on every
- * main-frame navigation. The wrapper itself is installed once per session with
- * Page.addScriptToEvaluateOnNewDocument and looks the binding up at call time,
- * so it finds the freshly added one. (Data pages with opaque origins may not
- * support bindings; normal http(s) sign-in pages do.)
- */
-const PASSKEY_SCRIPT = `(() => {
-	try {
-		const credentials = navigator.credentials;
-		if (!credentials) return;
-		const fire = () => {
-			try {
-				if (typeof window.${PASSKEY_BINDING} === "function") window.${PASSKEY_BINDING}("passkey");
-			} catch (error) {}
-		};
-		for (const name of ["get", "create"]) {
-			const original = credentials[name];
-			if (typeof original !== "function") continue;
-			credentials[name] = function (...args) {
-				fire();
-				return original.apply(this, args);
-			};
-		}
-	} catch (error) {}
-})();`;
+export const HUMAN_CHECK_REASON = "This page wants you to prove you're human. Click the check in the real Chrome window, then hide it again.";
+export const PASSKEY_REASON = "A passkey or security-key prompt needs the real Chrome window.";
 
-async function installPasskeyDetection(conn: CdpConnection, sessionId: string): Promise<void> {
-	const s = state();
-	const unsubBinding = conn.on(
-		"Runtime.bindingCalled",
-		(params) => {
-			if (params.name !== PASSKEY_BINDING) return;
-			requireWindow("A passkey or security-key prompt needs the real Chrome window.");
-		},
-		sessionId,
-	);
-	// A binding lives in one document; re-add it when the main frame navigates.
-	const unsubNavigated = conn.on(
-		"Page.frameNavigated",
-		(params) => {
-			const frame = params.frame as { parentId?: unknown } | undefined;
-			if (frame && typeof frame.parentId === "string") return;
-			void conn.send("Runtime.addBinding", { name: PASSKEY_BINDING }, sessionId).catch(() => {});
-		},
-		sessionId,
-	);
-	s.sessionUnsubs.get(sessionId)?.push(unsubBinding, unsubNavigated);
-	await conn.send("Runtime.addBinding", { name: PASSKEY_BINDING }, sessionId).catch(() => {});
-	await conn.send("Page.addScriptToEvaluateOnNewDocument", { source: PASSKEY_SCRIPT }, sessionId).catch(() => {});
+/** Hosts that serve "are you human" checks (in their own frames). */
+const HUMAN_CHECK_HOSTS = /^(challenges\.cloudflare\.com|(www\.)?google\.com\/recaptcha|(www\.)?recaptcha\.net|([\w-]+\.)?hcaptcha\.com|client-api\.arkoselabs\.com)/i;
+/** Sign-in steps that ask for a passkey or security key. */
+const PASSKEY_PAGES = /^(accounts\.google\.com\/v3\/signin\/challenge\/(pk|sk)|login\.microsoftonline\.com\/common\/fido|login\.live\.com\/.*fido)/i;
+
+/** Why the real window is needed for a target (page or frame), else null. Pure; exported for tests. */
+export function windowNeedFor(url: string, title = ""): string | null {
+	const bare = url.replace(/^https?:\/\//i, "");
+	if (HUMAN_CHECK_HOSTS.test(bare) || /^just a moment\.\.\.$/i.test(title.trim())) return HUMAN_CHECK_REASON;
+	if (PASSKEY_PAGES.test(bare)) return PASSKEY_REASON;
+	return null;
+}
+
+function watchWindowNeeds(params: CdpResult): void {
+	const info = params.targetInfo as { type?: unknown; url?: unknown; title?: unknown } | undefined;
+	if (!info || (info.type !== "page" && info.type !== "iframe")) return;
+	const reason = windowNeedFor(typeof info.url === "string" ? info.url : "", typeof info.title === "string" ? info.title : "");
+	if (reason) requireWindow(reason);
 }
 
 function requireWindow(reason: string): void {

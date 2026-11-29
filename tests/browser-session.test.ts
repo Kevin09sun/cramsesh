@@ -17,6 +17,9 @@ const { parseBrowserSettingsBody } = await import("../src/server/settings-body.t
 const {
 	browserProfileDir,
 	chromeArgs,
+	HUMAN_CHECK_REASON,
+	PASSKEY_REASON,
+	windowNeedFor,
 	isInsideDir,
 	parseDevToolsActivePort,
 	setBrowserDriverForTests,
@@ -52,7 +55,7 @@ test("isInsideDir ignores case on Windows and rejects siblings", () => {
 	assert.equal(isInsideDir(join(testData, "sub"), testData), true);
 });
 
-test("Chrome starts parked-rendering flags before the URL, no automation switches", () => {
+test("Chrome starts parked-rendering flags before the URL, no automation switches, webdriver off", () => {
 	const args = chromeArgs("P", "https://canvas.example/");
 	assert.deepEqual(args, [
 		"--user-data-dir=P",
@@ -62,10 +65,11 @@ test("Chrome starts parked-rendering flags before the URL, no automation switche
 		"--disable-backgrounding-occluded-windows",
 		"--disable-renderer-backgrounding",
 		"--disable-background-timer-throttling",
+		"--disable-blink-features=AutomationControlled",
 		"https://canvas.example/",
 	]);
 	assert.ok(!args.some((a) => a.includes("enable-automation") || a.includes("headless")));
-	assert.deepEqual(chromeArgs("P"), args.slice(0, 7));
+	assert.deepEqual(chromeArgs("P"), args.slice(0, 8));
 });
 
 test("DevToolsActivePort parsing", () => {
@@ -497,28 +501,41 @@ test("dialogs are tracked and answered on the tab that raised them", async () =>
 	assertNoRuntimeEnable(connection);
 });
 
-test("a passkey binding call raises needsWindow and shows the window", async () => {
+test("human checks and passkey steps bring up the real window, watched from outside the page", async () => {
 	const connection = makeConnection([pageTarget("t1", "A", "https://a.example/")]);
 	await prepare(connection);
 	const driver = browserDriver();
 	await driver.open();
-	const sessionId = connection.sessionFor("t1");
-	assert.ok(sessionId);
-	assert.ok(connection.sentOf("Runtime.addBinding").length >= 1, "binding installed without Runtime.enable");
+	// Nothing a page could notice is ever installed (bot checks look for it).
+	for (const method of ["Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate"]) {
+		assert.equal(connection.sentOf(method).length, 0, method);
+	}
 
-	connection.emitEvent("Page.frameNavigated", { frame: { id: "F", url: "https://a.example/login" } }, sessionId);
+	connection.emitEvent("Target.targetCreated", { targetInfo: { targetId: "f1", type: "iframe", title: "", url: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0" } });
 	await settle();
-	assert.ok(connection.sentOf("Runtime.addBinding").length >= 2, "binding is re-added on a main-frame navigation");
-
-	connection.emitEvent("Runtime.bindingCalled", { name: "__lhNeedsRealWindow", payload: "passkey" }, sessionId);
-	await settle();
-	const status = await driver.status();
-	assert.equal(status.needsWindow, "A passkey or security-key prompt needs the real Chrome window.");
+	let status = await driver.status();
+	assert.equal(status.needsWindow, HUMAN_CHECK_REASON);
 	assert.equal(status.windowShown, true);
+	assert.deepEqual(status.tabs.map((t) => t.id), ["t1"], "a check's frame is not a tab");
 
 	await driver.hideWindow();
-	assert.equal((await driver.status()).needsWindow, null);
+	connection.emitEvent("Target.targetInfoChanged", { targetInfo: { targetId: "t1", type: "page", title: "A", url: "https://accounts.google.com/v3/signin/challenge/pk?TL=x" } });
+	await settle();
+	status = await driver.status();
+	assert.equal(status.needsWindow, PASSKEY_REASON);
+	assert.equal(status.windowShown, true);
 	assertNoRuntimeEnable(connection);
+});
+
+test("windowNeedFor: checks and passkey steps only", () => {
+	assert.equal(windowNeedFor("https://challenges.cloudflare.com/cdn-cgi/x"), HUMAN_CHECK_REASON);
+	assert.equal(windowNeedFor("https://www.google.com/recaptcha/api2/anchor?k=1"), HUMAN_CHECK_REASON);
+	assert.equal(windowNeedFor("https://newassets.hcaptcha.com/captcha/v1/x"), HUMAN_CHECK_REASON);
+	assert.equal(windowNeedFor("https://www.nelson.com/", "Just a moment..."), HUMAN_CHECK_REASON);
+	assert.equal(windowNeedFor("https://accounts.google.com/v3/signin/challenge/sk?x"), PASSKEY_REASON);
+	assert.equal(windowNeedFor("https://www.google.com/search?q=recaptcha"), null);
+	assert.equal(windowNeedFor("https://canvas.example/courses/1"), null);
+	assert.equal(windowNeedFor("https://accounts.google.com/v3/signin/identifier"), null);
 });
 
 test("showWindow restores on-screen bounds, hideWindow parks and clears needsWindow", async () => {
