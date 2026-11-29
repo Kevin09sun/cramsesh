@@ -47,12 +47,12 @@ import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { agentBrowser } from "./browse-page.ts";
 import { listClassMaps } from "../store/browser-maps.ts";
-import { chatFilesLocation } from "../../config.ts";
+import { afterBrowseRun, browseSaveTarget, type BrowseTargetDeps } from "./browse-targets.ts";
 import { settingsStore } from "../store/settings.ts";
 // The shared role→engine resolution (also the sweep's launch wiring): the
 // chain (role override → slot → NOTHING) read FRESH so a settings PUT
 // between dispatch and spawn lands.
-import { resolveEngine, retentionForSlot } from "./sweep-engines.ts";
+import { recoverInterruptedSweep, resolveEngine, retentionForSlot, startResweep } from "./sweep-engines.ts";
 import { apPaperPath, apPaperPresent, apPapers } from "./ap-papers.ts";
 import { figurePng, figureState } from "./ap-figures.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
@@ -144,6 +144,20 @@ function settlementErrorText(error: unknown): string {
 	return error instanceof TurnPersistenceError ? error.message : "An error occurred.";
 }
 
+/** The browsing agent's destinations and follow-ups (browser agent stages 4–6). */
+const browseTargetDeps: BrowseTargetDeps = {
+	chatStore: stores.chatStore,
+	tests: stores.testStore,
+	resweep: (testId) => {
+		const current = stores.testStore.get(testId);
+		if (!current) return "busy";
+		const record = recoverInterruptedSweep(testId, current);
+		if (record.sweep?.status === "running" || record.pendingAdditions) return "busy";
+		startResweep(testId);
+		return "started";
+	},
+};
+
 const jobRunner = createJobRunner({
 	chatStore: stores.chatStore,
 	jobStore: stores.jobStore,
@@ -193,9 +207,10 @@ const jobRunner = createJobRunner({
 		forRun: (signal) => agentBrowser(signal),
 		startingPlaces: () => settingsStore.readSettings()?.browser?.startingPlaces ?? [],
 		classMaps: () => listClassMaps(),
-		// Stage 4: every chat saves into its private per-chat folder (outside
-		// the synced data folder); Tests and AP get their own folders later.
-		saveTargetFor: (chatId) => ({ dir: chatFilesLocation(chatId) }),
+		// Where a run saves: the test's folder for test chats, else the chat's
+		// private folder — never the synced data folder (browse-targets.ts).
+		saveTargetFor: (chatId) => browseSaveTarget(chatId, browseTargetDeps),
+		afterRun: (chatId, result) => afterBrowseRun(chatId, result, browseTargetDeps),
 	},
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:

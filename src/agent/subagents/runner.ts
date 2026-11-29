@@ -147,6 +147,8 @@ export interface JobRunnerDeps {
 		classMaps(): ClassMap[];
 		/** Where a run for this chat saves (stage 4); null = no saving. */
 		saveTargetFor(chatId: string): SaveTarget | null;
+		/** Follow-up after a finished run (stage 5: a test with a plan re-sweeps). */
+		afterRun?(chatId: string, result: BrowseResult): void;
 	};
 }
 
@@ -766,6 +768,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				...(outcome.saved.length > 0 ? { saved: outcome.saved } : {}),
 				...(outcome.proposedMaps.length > 0 ? { proposedMaps: outcome.proposedMaps } : {}),
 			};
+			try {
+				deps.browser.afterRun?.(ctx.job.chatId, result);
+			} catch (error) {
+				console.error(`[job ${jobId}] after-run follow-up failed:`, error);
+			}
 			await finishJob(jobId, result);
 		} catch (err) {
 			if (loop.abortSignal.aborted) return;
