@@ -66,9 +66,13 @@ const BLOCKER_FLAG = "__cramseshAgentBlocker";
 /** Set before pressing Enter in a checked GET form; the blocker consumes it once. */
 const ALLOWANCE_FLAG = "__cramseshAgentAllowSubmitOnce";
 const PAGE_BOX_REFUSAL = "Only page-number and search boxes can be typed into.";
-const PAGE_OR_SEARCH_NAME = /\b(page|pg|go ?to|jump|search|find|query|q)\b/i;
+// Clear page/search words only: a bare "q" or "query" is also a common quiz
+// answer name (review finding), so it never qualifies a box on its own.
+const PAGE_OR_SEARCH_NAME = /\b(page|pg|go ?to|jump|search|find)\b/i;
+/** Words that mark a box as an answer, whatever else it claims to be. */
+const ANSWER_WORDS = /\b(answer|answers|response|solution|your work|reply|comment|explain)\b/i;
 const TYPEABLE_ROLES = new Set(["textbox", "searchbox", "spinbutton", "combobox"]);
-const TYPEABLE_INPUT_TYPES = new Set(["", "text", "search", "number", "tel", "url"]);
+const TYPEABLE_INPUT_TYPES = new Set(["", "text", "search", "number"]);
 /** A page is picture-based when one picture covers this much of the viewport. */
 const PICTURE_COVERAGE = 0.35;
 const PICTURE_CANDIDATE_CAP = 30;
@@ -505,6 +509,42 @@ async function isPictureBased(conn: CdpConnection, sessionId: string, tree: AxTr
 }
 
 /** Why this snapshot element may not be typed into, or null when it is a page/search box. */
+/** Builds the URL a GET form submits: its action with ALL its fields as the
+ *  query (as browsers do), the typed value in the box, and the default
+ *  button's own name/value. Runs in the page via callFunctionOn (no
+ *  Runtime.enable). null when it can't be read. */
+const SUBMISSION_URL_FN = `function (value) {
+	var form = this.form;
+	if (!form) return null;
+	var data = new FormData(form);
+	if (this.name) data.set(this.name, value);
+	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"]');
+	if (button && button.name) data.append(button.name, button.value || "");
+	var url = new URL(form.getAttribute("action") || location.href, location.href);
+	var query = new URLSearchParams();
+	data.forEach(function (v, k) { if (typeof v === "string") query.append(k, v); });
+	url.search = query.toString();
+	return url.href;
+}`;
+
+async function getSubmissionUrl(conn: CdpConnection, sessionId: string, backendNodeId: number, value: string): Promise<string | null> {
+	try {
+		const resolved = await conn.send("DOM.resolveNode", { backendNodeId }, sessionId) as { object?: { objectId?: string } };
+		const objectId = resolved.object?.objectId;
+		if (!objectId) return null;
+		const result = await conn.send("Runtime.callFunctionOn", {
+			objectId,
+			functionDeclaration: SUBMISSION_URL_FN,
+			arguments: [{ value }],
+			returnByValue: true,
+		}, sessionId) as { result?: { value?: unknown } };
+		await conn.send("Runtime.releaseObject", { objectId }, sessionId).catch(() => {});
+		return typeof result.result?.value === "string" ? result.result.value : null;
+	} catch {
+		return null;
+	}
+}
+
 function pageBoxProblem(element: PageElement, attributes: Record<string, string>): string | null {
 	const role = element.role.toLowerCase();
 	const tag = (element.tag ?? "").toLowerCase();
@@ -515,6 +555,7 @@ function pageBoxProblem(element: PageElement, attributes: Record<string, string>
 	const combined = [element.name, attributes.placeholder, attributes["aria-label"], attributes.id, attributes.name]
 		.filter((value): value is string => typeof value === "string" && value.length > 0)
 		.join(" ");
+	if (ANSWER_WORDS.test(combined)) return PAGE_BOX_REFUSAL;
 	const searchLike = type === "search" || role === "searchbox";
 	const matches = PAGE_OR_SEARCH_NAME.test(combined);
 	// A number box only makes sense as a page box.
@@ -1039,8 +1080,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const tab = await requireSession();
 		await ensureBlocker(tab.conn, tab.sessionId);
 		const viewport = await readViewport(tab.conn, tab.sessionId);
-		const x = Math.round(fractionX * viewport.width);
-		const y = Math.round(fractionY * viewport.height);
+		const x = Math.min(Math.round(fractionX * viewport.width), Math.max(0, viewport.width - 1));
+		const y = Math.min(Math.round(fractionY * viewport.height), Math.max(0, viewport.height - 1));
 		const hit = asRecord(
 			await tab.conn
 				.send("DOM.getNodeForLocation", { x, y, includeUserAgentShadowDOM: true, ignorePointerEventsNone: false }, tab.sessionId)
@@ -1102,16 +1143,12 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				throw new BrowseRefusal("That box is inside a form that posts answers; typing there isn't allowed.");
 			}
 			if (method === "get") {
-				const action = form.attributes.action?.trim() || location.url;
-				let target = location.url;
-				try {
-					const url = new URL(action, location.url || undefined);
-					const field = hit?.attributes.name;
-					if (field) url.searchParams.set(field, value);
-					target = url.href;
-				} catch {
-					target = location.url;
-				}
+				// The exact address the form would send: EVERY field (hidden ones
+				// too — review finding: a hidden action=submit changes the meaning)
+				// plus the button Enter presses, with the typed value in place.
+				// Assembled by the browser itself; anything unreadable is refused.
+				const target = await getSubmissionUrl(tab.conn, tab.sessionId, backendNodeId, value);
+				if (!target) throw new BrowseRefusal("That box's form couldn't be checked, so typing there isn't allowed.");
 				const reason = agentNavigationReason(target);
 				if (reason) throw new BrowseRefusal(reason);
 				allowSubmit = true;

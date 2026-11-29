@@ -65,6 +65,8 @@ class FakeConnection implements CdpConnection {
 	locationBackend: number | null = null;
 	/** What pressing Enter does when a GET-form allowance is armed. */
 	enterNavigation: { url: string; title: string } | null = null;
+	/** What the page would submit for a box (backendNodeId → full GET URL), as the browser assembles it. */
+	submissionUrls = new Map<number, (value: string) => string>();
 	allowSubmitOnce = false;
 	screenshot = "";
 	blockerFlag = false;
@@ -104,6 +106,14 @@ class FakeConnection implements CdpConnection {
 				const url = typeof params.url === "string" ? params.url : "about:blank";
 				this.targets.push({ targetId, type: "page", title: "", url });
 				return { targetId };
+			}
+			case "DOM.resolveNode":
+				return { object: { objectId: `obj-${String(params.backendNodeId)}` } };
+			case "Runtime.callFunctionOn": {
+				const backend = Number(String(params.objectId).replace("obj-", ""));
+				const build = this.submissionUrls.get(backend);
+				const value = (params.arguments as Array<{ value: string }> | undefined)?.[0]?.value ?? "";
+				return { result: { value: build ? build(value) : null } };
 			}
 			case "Target.closeTarget":
 				this.targets = this.targets.filter((target) => target.targetId !== params.targetId);
@@ -783,6 +793,7 @@ test("typeIn refuses a GET form whose action starts an attempt, before Enter", a
 	];
 	connection.domNodes.set(98, { nodeName: "INPUT", attributes: ["type", "search", "name", "q", "placeholder", "Search"], parentId: 97 });
 	connection.domNodes.set(97, { nodeName: "FORM", attributes: ["method", "get", "action", "/courses/1/quizzes/3/take"] });
+	connection.submissionUrls.set(98, (value) => `https://canvas.example/courses/1/quizzes/3/take?q=${value}`);
 	const browser = await start(connection);
 	await browser.snapshot();
 
@@ -805,6 +816,7 @@ test("typeIn lets one checked GET submit through and follows it", async () => {
 	];
 	connection.domNodes.set(100, { nodeName: "INPUT", attributes: ["type", "search", "name", "q", "placeholder", "Search"], parentId: 99 });
 	connection.domNodes.set(99, { nodeName: "FORM", attributes: ["method", "get", "action", "/search"] });
+	connection.submissionUrls.set(100, (value) => `https://example.com/search?q=${value}`);
 	connection.enterNavigation = { url: "https://example.com/search?q=momentum", title: "Search results" };
 	const browser = await start(connection);
 	await browser.snapshot();
@@ -1066,4 +1078,41 @@ test("no test sends Runtime.enable", async () => {
 	assert.ok(allConnections.length > 0);
 	for (const connection of allConnections) assert.ok(!connection.methods().includes("Runtime.enable"));
 	await assert.rejects(makeConnection().send("Runtime.enable"), /must never be sent/);
+});
+test("typeIn checks the form's real address: a hidden field that submits is refused before Enter", async () => {
+	const connection = makeConnection([pageTarget("t1", "Search", "https://example.com/searchpage")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Search", { id: "root", children: ["form"] }),
+		ax("form", "", { id: "form", parent: "root", backend: 199, children: ["q"] }),
+		ax("searchbox", "Search", { id: "q", parent: "form", backend: 200 }),
+	];
+	connection.domNodes.set(200, { nodeName: "INPUT", attributes: ["type", "search", "name", "q", "placeholder", "Search"], parentId: 199 });
+	connection.domNodes.set(199, { nodeName: "FORM", attributes: ["method", "get", "action", "/search"] });
+	// The visible box looks harmless; a hidden field turns the request into a submit.
+	connection.submissionUrls.set(200, (value) => `https://example.com/search?q=${value}&action=submit`);
+	const browser = await start(connection);
+	await browser.snapshot();
+	await assert.rejects(browser.typeIn(1, "momentum"), BrowseRefusal);
+	assert.equal(connection.sentOf("Input.dispatchKeyEvent").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn: a bare 'q'/'query' name or an answer label never makes a box typeable", async () => {
+	for (const attributes of [
+		["type", "text", "name", "q"],
+		["type", "text", "name", "query"],
+		["type", "search", "name", "s", "placeholder", "Your answer"],
+		["type", "text", "name", "page", "aria-label", "Explain your answer"],
+	]) {
+		const connection = makeConnection();
+		connection.axNodes = [
+			ax("RootWebArea", "Quiz", { id: "root", children: ["box"] }),
+			ax("textbox", "", { id: "box", parent: "root", backend: 301 }),
+		];
+		connection.domNodes.set(301, { nodeName: "INPUT", attributes });
+		const browser = await start(connection);
+		await browser.snapshot();
+		await assert.rejects(browser.typeIn(1, "B"), (error: unknown) => error instanceof BrowseRefusal, JSON.stringify(attributes));
+		assert.equal(connection.sentOf("Input.insertText").length, 0);
+	}
 });
