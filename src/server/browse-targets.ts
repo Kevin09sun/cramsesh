@@ -70,5 +70,7 @@ export function afterBrowseRun(chatId: string, result: BrowseResult, deps: Brows
 	const test = deps.tests.get(chat.testId);
 	if (!test || test.sections.length === 0) return; // no plan yet: the tutor sweeps the folder its report names
 	if (!test.folder) deps.tests.setFolder(test.id, testMaterialsLocation(test.id));
-	deps.resweep(test.id);
+	if (deps.resweep(test.id) === "busy") {
+		console.info(`[browse] test ${test.id}: re-sweep skipped (one is running or additions await review)`);
+	}
 }
