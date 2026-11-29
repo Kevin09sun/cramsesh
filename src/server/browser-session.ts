@@ -24,7 +24,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PATHS } from "../../config.ts";
+import { PATHS, browserProfileLocation } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import { resolveChromeExecutablePath } from "../agent/subagents/headless.ts";
 import type { BrowserAgentState, BrowserController, BrowserDialog, BrowserInput, BrowserStatus, BrowserTab } from "../core/browser.ts";
@@ -49,11 +49,7 @@ export function browserProfileDir(
 	home: string = os.homedir(),
 	dataDir: string = PATHS.data,
 ): string {
-	let dir: string;
-	if (env.LH_BROWSER_PROFILE_DIR) dir = path.resolve(env.LH_BROWSER_PROFILE_DIR);
-	else if (platform === "win32") dir = path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Cramsesh", "browser-profile");
-	else if (platform === "darwin") dir = path.join(home, "Library", "Application Support", "Cramsesh", "browser-profile");
-	else dir = path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "cramsesh", "browser-profile");
+	const dir = browserProfileLocation(env, platform, home);
 	if (isInsideDir(dir, dataDir, platform)) {
 		throw new Error("The browser profile must not live inside the data folder (it is synced and holds login cookies).");
 	}

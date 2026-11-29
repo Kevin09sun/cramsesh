@@ -163,7 +163,8 @@ describe("browse job messages (approved wording)", () => {
 
 describe("tutor instructions", () => {
 	it("every tutor composes the approved browser section", () => {
-		const section = readFileSync(new URL("../src/agent/prompts/shared/36-browse.md", import.meta.url), "utf8");
+		// Line endings vary with the checkout (CRLF on Windows); the words don't.
+		const section = readFileSync(new URL("../src/agent/prompts/shared/36-browse.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 		assert.match(section, /^## The learner's browser\n\nWhen `browse` is among your tools/);
 		for (const agent of ["prober", "teacher", "practice", "testprep", "ap"] as const) {
 			assert.ok(listSourceSegments(agent).some((s) => s.path === "shared/36-browse.md"), agent);

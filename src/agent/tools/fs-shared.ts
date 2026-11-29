@@ -2,7 +2,7 @@ import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AUTH_FILE, PATHS } from "../../../config.ts";
+import { AUTH_FILE, PATHS, browserProfileLocation } from "../../../config.ts";
 import { comparisonPath, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
 
 /**
@@ -164,7 +164,9 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 	// like the credential stores: no learner file tool may open or walk it.
 	// The papers folder is deliberately NOT protected — Learn sessions read
 	// the course description from there.
-	const appPrivateRoots = [protectedRealPath(PATHS.apIndex)];
+	// Cramsesh's own browser profile holds the learner's signed-in sessions
+	// (cookies) exactly like the other browsers' profiles above.
+	const appPrivateRoots = [protectedRealPath(PATHS.apIndex), protectedRealPath(browserProfileLocation())];
 	return (absolute) => isSensitivePath(absolute, home) ||
 		homeRoots.some((p) => isWithin(absolute, p, true)) ||
 		appPrivateRoots.some((p) => isWithin(absolute, p, true)) ||
