@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -156,6 +157,23 @@ export const PROMPTS_OVERRIDE_DIR = path.join(DATA_ROOT, "prompts");
  * re-read from disk on every API access. Secrets NEVER go in settings.json
  * — this file keeps that role, alongside .env.local.
  */
+/**
+ * Cramsesh's own browser profile (browser agent): it holds the learner's
+ * signed-in sessions, so it lives in the OS local app-data folder — never in
+ * the synced data folder (the server refuses that) — and learner file tools
+ * treat it as protected. LH_BROWSER_PROFILE_DIR relocates it (tests).
+ */
+export function browserProfileLocation(
+	env: Record<string, string | undefined> = process.env,
+	platform: NodeJS.Platform = process.platform,
+	home: string = os.homedir(),
+): string {
+	if (env.LH_BROWSER_PROFILE_DIR) return path.resolve(env.LH_BROWSER_PROFILE_DIR);
+	if (platform === "win32") return path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Cramsesh", "browser-profile");
+	if (platform === "darwin") return path.join(home, "Library", "Application Support", "Cramsesh", "browser-profile");
+	return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "cramsesh", "browser-profile");
+}
+
 export const AUTH_FILE = process.env.LH_AUTH_FILE
 	? path.resolve(process.env.LH_AUTH_FILE)
 	: path.join(ROOT, "auth.json");
