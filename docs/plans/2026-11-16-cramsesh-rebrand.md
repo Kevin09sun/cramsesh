@@ -1,6 +1,5 @@
 # Cramsesh Rebrand Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Relaunch the LearnHarness fork as Cramsesh: new logo and icons, a fully warm yellow/blue theme in Nunito, every user-visible name changed, an About page and README that credit LearnHarness, and a Windows/Linux desktop release pipeline pointed at the owner's repo.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** Next.js 16 (App Router, `next/font/google`, file-based `app/icon.svg`), Tailwind v4 CSS-first tokens, Electron + electron-builder, GitHub Actions, `@resvg/resvg-js` for rasterising, node:test via tsx.
 
-**Spec:** `docs/superpowers/specs/2026-11-16-cramsesh-rebrand-design.md` (read it; it is the authority). Recon with exact file:line references: `C:\Users\kevin\AppData\Local\Temp\claude\dfc9cf6c5b3241fc\a35a7422-5657-4555-9f6d-416a475797ce\scratchpad\rebrand-plan-recon.md`.
+**Spec:** `docs/specs/2026-11-16-cramsesh-rebrand-design.md` (read it; it is the authority). Recon with exact file:line references: `C:\Users\kevin\AppData\Local\Temp\claude\dfc9cf6c5b3241fc\a35a7422-5657-4555-9f6d-416a475797ce\scratchpad\rebrand-plan-recon.md`.
 
 ## Global Constraints
 
@@ -19,7 +18,7 @@
 - Version `1.0.0`. Package name `cramsesh`. `productName` `Cramsesh`. `appId` `com.cramsesh.Cramsesh`. `desktopName` `cramsesh.desktop`. Homepage `https://github.com/Kevin09sun/cramsesh`. Publish owner `Kevin09sun`, repo `cramsesh`.
 - `author`: `{ "name": "Hongyi Sun", "email": "37144566+Kevin09sun@users.noreply.github.com" }`. `contributors`: `[{ "name": "Amos Blomqvist", "url": "https://github.com/amosblomqvist" }]`. Never the owner's personal email anywhere.
 - Credit line, verbatim: `Built on LearnHarness by Amos Blomqvist` linking `https://github.com/amosblomqvist/learnharness`. License `AGPL-3.0-only`; `LICENSE` file unchanged.
-- **Keep unchanged:** `LH_*` env vars; `x-learnharness-*` headers; `application/x-learnharness-source`; MCP bridge name `learnharness` / `mcp__learnharness__*`; ChatGPT namespace `learnharness`; `x-opencode-client: "learnharness"`; `__learnharness_custom_provider_binding`; `skills/learnharness/`; `lh:`/`lh-`/`lh.` storage keys; `Symbol.for("lh.*")`; `window.lh`; `LearnHarnessFileDialog` class name; scheduled tasks `LearnHarness` / `LearnHarness Data Sync`; `%LOCALAPPDATA%\LearnHarnessAutostart`; data repo `learnharness-data`. Historical `docs/superpowers/**` files are not edited.
+- **Keep unchanged:** `LH_*` env vars; `x-learnharness-*` headers; `application/x-learnharness-source`; MCP bridge name `learnharness` / `mcp__learnharness__*`; ChatGPT namespace `learnharness`; `x-opencode-client: "learnharness"`; `__learnharness_custom_provider_binding`; `skills/learnharness/`; `lh:`/`lh-`/`lh.` storage keys; `Symbol.for("lh.*")`; `window.lh`; `LearnHarnessFileDialog` class name; scheduled tasks `LearnHarness` / `LearnHarness Data Sync`; `%LOCALAPPDATA%\LearnHarnessAutostart`; data repo `learnharness-data`. Historical `docs/specs/** and docs/plans/**` files are not edited.
 - Contrast: normal text ≥ 4.5:1, large text and UI parts ≥ 3:1, both modes.
 - No mac release in 1.0.0: mac matrix entry disabled (commented with a one-line reason), not deleted.
 - No private data: screenshots/fixtures come from a temporary `LH_DATA_DIR`, never `data/`.

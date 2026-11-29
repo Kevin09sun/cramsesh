@@ -1,6 +1,5 @@
 # AP Prep Stage 2 (Real Free-Response) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** An AP sitting can ask real released College Board free-response questions, shown as the original page, answered part by part with an optional photo, graded point by point against the official scoring guideline, with a score card and per-topic readiness.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** Next.js (this repo's version; read `node_modules/next/dist/docs/` first), TypeScript, `@earendil-works/pi-agent-core`, TypeBox, `pdfjs-dist` + `@napi-rs/canvas` (already used by `renderPdfPages`), node:test via `tsx`.
 
-**Spec:** `docs/superpowers/specs/2026-11-13-ap-prep-design.md` (sections 1, 3, 5, 6, "Stages", "Storage and sync", "Decided by Claude"), amended by the owner decisions below.
+**Spec:** `docs/specs/2026-11-13-ap-prep-design.md` (sections 1, 3, 5, 6, "Stages", "Storage and sync", "Decided by Claude"), amended by the owner decisions below.
 
 ## Owner decisions for this stage (2026-11-14)
 
@@ -60,7 +59,7 @@
 
 **Files:**
 - Create: `src/core/ap-frq.ts`; export from `src/core/index.ts`
-- Modify: `docs/superpowers/specs/2026-11-13-ap-prep-design.md` (append a section "Stage 2 amendments (2026-11-14)" containing the five owner decisions and the "Decided by Claude" list above, verbatim)
+- Modify: `docs/specs/2026-11-13-ap-prep-design.md` (append a section "Stage 2 amendments (2026-11-14)" containing the five owner decisions and the "Decided by Claude" list above, verbatim)
 - Test: `tests/ap-frq-core.test.ts`
 
 **Interfaces — Produces:**

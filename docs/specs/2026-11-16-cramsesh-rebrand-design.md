@@ -91,7 +91,7 @@ The owner is relaunching their fork publicly as **their own product, Cramsesh**.
 **Names in text**
 - `app/layout.tsx` metadata: title "Cramsesh", description rewritten for Cramsesh (tagline-led).
 - Every user-visible string listed in recon (update banner, ChatGPT/subscription notices, model-menu tooltip, Claude Code status, server error texts shown in the UI, native file-dialog captions, `USER_AGENT` sent to College Board in `src/agent/ap-papers.ts` → `Cramsesh/1.0`; the `learnharness/<v>` UA in `src/agent/models.ts` → `cramsesh/<v>`).
-- `README.md`, `CONTRIBUTING.md`, `docs/*.md` user-facing docs, issue templates: say Cramsesh and point at the owner's repo; historical `docs/superpowers/**` specs and plans are left as written.
+- `README.md`, `CONTRIBUTING.md`, `docs/*.md` user-facing docs, issue templates: say Cramsesh and point at the owner's repo; historical `docs/specs/** and docs/plans/**` specs and plans are left as written.
 
 **Packaging and releases**
 - `package.json`: `name` `cramsesh`, `version` `1.0.0`, `description`, `homepage` → owner's repo, `author`/`contributors` as above, `desktopName` `cramsesh.desktop`.

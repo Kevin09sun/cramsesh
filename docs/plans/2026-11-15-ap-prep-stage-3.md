@@ -1,6 +1,5 @@
 # AP Prep Stage 3 (Generated Free-Response and Drawn Figures) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The AP tutor can write its own multi-part free-response questions with a rubric it commits before posing, and can put a drawn figure in a generated question of either kind after looking at it.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** Next.js (this repo's version; read `node_modules/next/dist/docs/` first), TypeScript, `@earendil-works/pi-agent-core`, TypeBox, `@resvg/resvg-js` (already used to rasterise drawings), node:test via `tsx`.
 
-**Spec:** `docs/superpowers/specs/2026-11-13-ap-prep-design.md` (sections 5, 6, "Stages" item 3, and in "Decided by Claude": free-response retry, generated figures arrive late, weak-first order across a mixed sitting), plus its "Stage 2 amendments", plus the owner decision below.
+**Spec:** `docs/specs/2026-11-13-ap-prep-design.md` (sections 5, 6, "Stages" item 3, and in "Decided by Claude": free-response retry, generated figures arrive late, weak-first order across a mixed sitting), plus its "Stage 2 amendments", plus the owner decision below.
 
 ## Owner decision for this stage (2026-11-15)
 

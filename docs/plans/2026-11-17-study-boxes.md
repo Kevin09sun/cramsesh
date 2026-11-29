@@ -1,6 +1,5 @@
 # Study Boxes and Graph Grouping: Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:**
 - Tests and AP sessions move out of the sidebar and into their test or course "boxes" (the `/tests` and `/ap` pages and their detail pages).
@@ -13,7 +12,7 @@
 
 **Tech Stack:** Next.js 16 App Router (server pages with `force-dynamic`), React, TypeScript, and `node:test` with `renderToStaticMarkup`.
 
-**Spec:** `docs/superpowers/specs/2026-11-17-study-boxes-design.md`
+**Spec:** `docs/specs/2026-11-17-study-boxes-design.md`
 
 ## Global Constraints
 

@@ -1,6 +1,5 @@
 # Choose a Folder for an Existing Test Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A test with no stored materials folder shows **Choose folder…**. Picking a folder stores it and starts a re-sweep.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** Next.js 16 route handlers, React client component, node:test via tsx.
 
-**Spec:** `docs/superpowers/specs/2026-11-21-test-folder-picker-design.md`
+**Spec:** `docs/specs/2026-11-21-test-folder-picker-design.md`
 
 ## Global Constraints
 
