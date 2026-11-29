@@ -47,12 +47,12 @@ import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { agentBrowser } from "./browse-page.ts";
 import { listClassMaps } from "../store/browser-maps.ts";
-import { afterBrowseRun, browseSaveTarget, type BrowseTargetDeps } from "./browse-targets.ts";
+import { afterBrowseRun, browseSaveTarget, liveBrowseTargetDeps } from "./browse-targets.ts";
 import { settingsStore } from "../store/settings.ts";
 // The shared role→engine resolution (also the sweep's launch wiring): the
 // chain (role override → slot → NOTHING) read FRESH so a settings PUT
 // between dispatch and spawn lands.
-import { recoverInterruptedSweep, resolveEngine, retentionForSlot, startResweep } from "./sweep-engines.ts";
+import { resolveEngine, retentionForSlot } from "./sweep-engines.ts";
 import { apPaperPath, apPaperPresent, apPapers } from "./ap-papers.ts";
 import { figurePng, figureState } from "./ap-figures.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
@@ -145,18 +145,7 @@ function settlementErrorText(error: unknown): string {
 }
 
 /** The browsing agent's destinations and follow-ups (browser agent stages 4–6). */
-const browseTargetDeps: BrowseTargetDeps = {
-	chatStore: stores.chatStore,
-	tests: stores.testStore,
-	resweep: (testId) => {
-		const current = stores.testStore.get(testId);
-		if (!current) return "busy";
-		const record = recoverInterruptedSweep(testId, current);
-		if (record.sweep?.status === "running" || record.pendingAdditions) return "busy";
-		startResweep(testId);
-		return "started";
-	},
-};
+const browseTargetDeps = liveBrowseTargetDeps();
 
 const jobRunner = createJobRunner({
 	chatStore: stores.chatStore,
