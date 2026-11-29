@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { SessionRenameInput, useSessionContextMenu } from "@/components/session-context-menu";
+import { BrowserDoor, BrowserPanel, BrowserPanelProvider } from "./browser-panel.tsx";
 import { ClipboardListIcon, ClockIcon, DumbbellIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CramseshMark } from "@/components/cramsesh-mark";
@@ -388,9 +389,12 @@ export type SessionKindFilter = "teach" | "all" | "practice";
 export function SessionDoorLinks({
 	onNewTeaching,
 	onNewPractice,
+	browserDoor,
 }: {
 	onNewTeaching: () => void;
 	onNewPractice: () => void;
+	/** The Browser door (stateful, so the caller supplies it). */
+	browserDoor?: React.ReactNode;
 }) {
 	return (
 		<div className="mx-3 mb-2 flex flex-col gap-1.5">
@@ -429,6 +433,7 @@ export function SessionDoorLinks({
 				Study time
 				<span className="sr-only">view your study time</span>
 			</Link>
+			{browserDoor}
 		</div>
 	);
 }
@@ -697,6 +702,7 @@ function SessionsSidebar() {
 				<SessionDoorLinks
 					onNewTeaching={() => void newSession()}
 					onNewPractice={() => router.push("/chat/new?mode=practice")}
+					browserDoor={<BrowserDoor className={DOOR_CLASS} />}
 				/>
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
@@ -833,13 +839,16 @@ function SessionsSidebar() {
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
 export function AppShell({ children }: { children: React.ReactNode }) {
 	return (
+		<BrowserPanelProvider>
 		<SettingsDialogProvider>
 			<SessionsSidebar />
 			<FilePathDropZone className="relative min-w-0 flex-1">{children}</FilePathDropZone>
+			<BrowserPanel />
 			{/* The single document-level keydown listener (keyboard wave A) —
 			    after the content in the tree, but it's window-level so order only
 			    matters for the events it dispatches, never for DOM priority. */}
 			<KeyboardShortcuts />
 		</SettingsDialogProvider>
+		</BrowserPanelProvider>
 	);
 }

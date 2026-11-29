@@ -27,3 +27,15 @@ export function sameOriginAuthorized(request: Request): boolean {
 		return false;
 	}
 }
+
+/**
+ * Trusted same-origin READ for sensitive GETs that a page embeds (the live
+ * browser view is an <img>, so no Origin header is sent): the desktop
+ * capability header, or the browser's own Sec-Fetch-Site = same-origin.
+ * A request without Sec-Fetch-Site (old browser, curl) is refused.
+ */
+export function sameOriginReadAuthorized(request: Request): boolean {
+	const desktop = process.env.LH_DESKTOP_SERVER === "1" || Boolean(process.env.LH_DESKTOP_API_SECRET);
+	if (desktop) return desktopAPIAuthorized(request.headers);
+	return request.headers.get("sec-fetch-site") === "same-origin";
+}

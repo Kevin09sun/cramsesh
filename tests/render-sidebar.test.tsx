@@ -138,6 +138,12 @@ describe("Session doors (study boxes, 2026-11-17)", () => {
 		assert.match(html, />\s*Tests\s*</);
 		assert.match(html, />\s*AP\s*</);
 	});
+
+	it("the Browser door renders last, after Study time", () => {
+		const html = renderToStaticMarkup(<SessionDoorLinks onNewTeaching={() => {}} onNewPractice={() => {}} browserDoor={<button data-testid="browser-link">Browser</button>} />);
+		const ids = [...html.matchAll(/data-testid="([^"]+)"/g)].map((match) => match[1]);
+		assert.deepEqual(ids.slice(-2), ["study-time-link", "browser-link"]);
+	});
 });
 
 describe("timeAgo", () => {

@@ -56,6 +56,8 @@ export interface ServerEvents {
 	 *  the chat; the client mirrors it by disabling the composer/dock
 	 *  submit. */
 	"compaction-changed": { chatId: string; running: boolean };
+	/** The owner's browser changed (opened/closed, tabs, controller, window, dialog). */
+	"browser-changed": Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -75,6 +77,7 @@ export const SERVER_EVENT_TYPES = [
 	"subscriptions-changed",
 	"record-changed",
 	"compaction-changed",
+	"browser-changed",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: the type discriminates the payload. */

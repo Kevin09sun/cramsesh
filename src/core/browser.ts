@@ -18,6 +18,68 @@ export interface BrowserSettings {
 export interface BrowserStatus {
 	available: boolean;
 	open: boolean;
+	/** The open tabs, in strip order (empty when closed). */
+	tabs: BrowserTab[];
+	/** Who is driving: the owner (any input in the live view) or the agent. */
+	controller: BrowserController;
+	/** The real Chrome window is on screen (otherwise parked off-screen). */
+	windowShown: boolean;
+	/** A page dialog (alert/confirm/prompt) is waiting for an answer. */
+	dialog: BrowserDialog | null;
+	/** Why the real window is needed right now (e.g. a passkey prompt), else null. */
+	needsWindow: string | null;
+}
+
+export type BrowserController = "owner" | "agent";
+
+export interface BrowserTab {
+	id: string;
+	title: string;
+	url: string;
+	active: boolean;
+}
+
+export interface BrowserDialog {
+	type: "alert" | "confirm" | "prompt" | "beforeunload";
+	message: string;
+	defaultPrompt?: string;
+}
+
+/** Owner input from the live view. x/y are fractions (0–1) of the frame. */
+export type BrowserInput =
+	| { kind: "mouse"; type: "down" | "up" | "move"; x: number; y: number; button: "left" | "middle" | "right" | "none"; clickCount: number; modifiers: number }
+	| { kind: "wheel"; x: number; y: number; deltaX: number; deltaY: number; modifiers: number }
+	| { kind: "key"; type: "down" | "up"; key: string; code: string; text?: string; modifiers: number }
+	| { kind: "text"; text: string };
+
+/** Strict parse of an input event from the network; null when malformed. */
+export function parseBrowserInput(raw: unknown): BrowserInput | null {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const r = raw as Record<string, unknown>;
+	const frac = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+	const mods = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 15;
+	const str = (v: unknown, max: number) => typeof v === "string" && v.length <= max;
+	switch (r.kind) {
+		case "mouse":
+			if (!["down", "up", "move"].includes(r.type as string) || !frac(r.x) || !frac(r.y)) return null;
+			if (!["left", "middle", "right", "none"].includes(r.button as string) || !mods(r.modifiers)) return null;
+			if (typeof r.clickCount !== "number" || !Number.isInteger(r.clickCount) || r.clickCount < 0 || r.clickCount > 3) return null;
+			return { kind: "mouse", type: r.type as "down", x: r.x as number, y: r.y as number, button: r.button as "left", clickCount: r.clickCount, modifiers: r.modifiers as number };
+		case "wheel": {
+			const delta = (v: unknown) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 10_000;
+			if (!frac(r.x) || !frac(r.y) || !delta(r.deltaX) || !delta(r.deltaY) || !mods(r.modifiers)) return null;
+			return { kind: "wheel", x: r.x as number, y: r.y as number, deltaX: r.deltaX as number, deltaY: r.deltaY as number, modifiers: r.modifiers as number };
+		}
+		case "key":
+			if (!["down", "up"].includes(r.type as string) || !str(r.key, 32) || !str(r.code, 32) || !mods(r.modifiers)) return null;
+			if (r.text !== undefined && !str(r.text, 4)) return null;
+			return { kind: "key", type: r.type as "down", key: r.key as string, code: r.code as string, ...(r.text !== undefined ? { text: r.text as string } : {}), modifiers: r.modifiers as number };
+		case "text":
+			if (!str(r.text, 2000) || (r.text as string).length === 0) return null;
+			return { kind: "text", text: r.text as string };
+		default:
+			return null;
+	}
 }
 
 export const STARTING_PLACES_MAX = 20;
