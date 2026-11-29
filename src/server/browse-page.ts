@@ -9,15 +9,17 @@
  *   and Accessibility.enable are allowed.
  * - The owner always wins the wheel: every action waits while the owner is
  *   driving and resumes when they hand back.
- * - Nothing here types, submits, downloads or starts attempts; the
- *   classification lives in src/core/browse-safety.ts.
+ * - The only typing is a page number or a search into a box that proves it is
+ *   one; the only submit it lets through is a checked GET form, one at a time.
+ *   Everything else is refused; the classification lives in
+ *   src/core/browse-safety.ts.
  */
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { BrowserTab } from "../core/browser.ts";
-import { agentNavigationReason, classifyClick } from "../core/browse-safety.ts";
+import { agentNavigationReason, classifyClick, type ClickTarget } from "../core/browse-safety.ts";
 import {
 	BrowseRefusal,
 	BrowseStopped,
@@ -61,6 +63,17 @@ const DESCRIBE_CONCURRENCY = 25;
 const FALLBACK_VIEWPORT = { width: 1280, height: 900 };
 const DOWNLOAD_OUTCOME = "That's a file; saving files comes later — note its name and link in your report.";
 const BLOCKER_FLAG = "__cramseshAgentBlocker";
+/** Set before pressing Enter in a checked GET form; the blocker consumes it once. */
+const ALLOWANCE_FLAG = "__cramseshAgentAllowSubmitOnce";
+const PAGE_BOX_REFUSAL = "Only page-number and search boxes can be typed into.";
+const PAGE_OR_SEARCH_NAME = /\b(page|pg|go ?to|jump|search|find|query|q)\b/i;
+const TYPEABLE_ROLES = new Set(["textbox", "searchbox", "spinbutton", "combobox"]);
+const TYPEABLE_INPUT_TYPES = new Set(["", "text", "search", "number", "tel", "url"]);
+/** A page is picture-based when one picture covers this much of the viewport. */
+const PICTURE_COVERAGE = 0.35;
+const PICTURE_CANDIDATE_CAP = 30;
+/** Levels walked above a point to find an interactive ancestor or a form. */
+const MAX_HIT_ANCESTORS = 6;
 
 // Saving (stage 4): one download at a time through Chrome, then move the
 // result into the run's folder. Chrome gets 20 s to start and 120 s to finish.
@@ -317,6 +330,199 @@ function isDownload(attributes: Record<string, string>, href: string | undefined
 	return FILE_PATH.test(href) || DOWNLOAD_PATH.test(href);
 }
 
+// ─── What is under a spot in the picture ────────────────────────────────────
+
+interface RawNode {
+	tag?: string;
+	attributes: Record<string, string>;
+	backendNodeId: number | null;
+	nodeId: number | null;
+	parentId: number | null;
+}
+
+/** Read one DOM node, including the parent link needed to walk upwards. */
+async function describeRaw(
+	conn: CdpConnection,
+	sessionId: string,
+	target: { backendNodeId?: number; nodeId?: number },
+): Promise<RawNode | null> {
+	try {
+		const params: Record<string, unknown> = { depth: 0 };
+		if (target.backendNodeId !== undefined) params.backendNodeId = target.backendNodeId;
+		else if (target.nodeId !== undefined) params.nodeId = target.nodeId;
+		const result = await conn.send("DOM.describeNode", params, sessionId);
+		const node = asRecord(result.node);
+		if (!node) return null;
+		const tag = typeof node.nodeName === "string" ? node.nodeName.toLowerCase() : undefined;
+		const attributes: Record<string, string> = {};
+		if (Array.isArray(node.attributes)) {
+			const flat = node.attributes;
+			for (let index = 0; index + 1 < flat.length; index += 2) {
+				const key = flat[index];
+				const value = flat[index + 1];
+				if (typeof key === "string" && typeof value === "string") attributes[key.toLowerCase()] = value;
+			}
+		}
+		return {
+			...(tag ? { tag } : {}),
+			attributes,
+			backendNodeId: typeof node.backendNodeId === "number" ? node.backendNodeId : null,
+			nodeId: typeof node.nodeId === "number" ? node.nodeId : null,
+			parentId: typeof node.parentId === "number" ? node.parentId : null,
+		};
+	} catch {
+		return null;
+	}
+}
+
+interface PartialAx {
+	nodes: AxNode[];
+	byId: Map<string, AxNode>;
+	byBackend: Map<number, AxNode>;
+}
+
+/** The accessibility nodes for a DOM node and its relatives, keyed by backend id. */
+async function readPartialAx(conn: CdpConnection, sessionId: string, backendNodeId: number): Promise<PartialAx> {
+	const nodes: AxNode[] = [];
+	const byBackend = new Map<number, AxNode>();
+	try {
+		const result = await conn.send("Accessibility.getPartialAXTree", { backendNodeId, fetchRelatives: true }, sessionId);
+		nodes.push(...readAxNodes(result));
+		for (const node of nodes) {
+			if (node.backendNodeId === null) continue;
+			const existing = byBackend.get(node.backendNodeId);
+			// An ignored AX wrapper must not hide the real node behind it.
+			if (!existing || (existing.ignored && !node.ignored)) byBackend.set(node.backendNodeId, node);
+		}
+	} catch {
+		/* no accessibility picture: the spot is treated as non-interactive */
+	}
+	return { nodes, byId: new Map(nodes.map((node) => [node.nodeId, node])), byBackend };
+}
+
+interface HitChainNode {
+	backendNodeId: number | null;
+	tag?: string;
+	attributes: Record<string, string>;
+	ax: AxNode | null;
+}
+
+/** The hit element and its ancestors (up to the cap), with AX roles and DOM tags. */
+async function describeChain(conn: CdpConnection, sessionId: string, backendNodeId: number): Promise<HitChainNode[]> {
+	const partial = await readPartialAx(conn, sessionId, backendNodeId);
+	const chain: HitChainNode[] = [];
+	const seen = new Set<number>();
+	// Walk the accessibility parents: they exist even when the DOM agent has
+	// not assigned node ids (we never enable it). Each AX node still names a
+	// backend node, which describeNode turns into a tag and attributes.
+	let ax = partial.byBackend.get(backendNodeId) ?? null;
+	for (let depth = 0; ax && depth <= MAX_HIT_ANCESTORS; depth++) {
+		const backend = ax.backendNodeId;
+		if (backend !== null && !seen.has(backend)) {
+			seen.add(backend);
+			const raw = await describeRaw(conn, sessionId, { backendNodeId: backend });
+			chain.push({
+				backendNodeId: backend,
+				...(raw?.tag ? { tag: raw.tag } : {}),
+				attributes: raw?.attributes ?? {},
+				ax,
+			});
+		}
+		ax = ax.parentId !== null ? (partial.byId.get(ax.parentId) ?? null) : null;
+	}
+	if (chain.length > 0) return chain;
+
+	// Fallback for a document without an accessibility tree: DOM parent links.
+	let target: { backendNodeId?: number; nodeId?: number } = { backendNodeId };
+	for (let depth = 0; depth <= MAX_HIT_ANCESTORS; depth++) {
+		const raw = await describeRaw(conn, sessionId, target);
+		if (!raw || raw.backendNodeId === null) break;
+		if (seen.has(raw.backendNodeId)) break;
+		seen.add(raw.backendNodeId);
+		chain.push({
+			backendNodeId: raw.backendNodeId,
+			...(raw.tag ? { tag: raw.tag } : {}),
+			attributes: raw.attributes,
+			ax: partial.byBackend.get(raw.backendNodeId) ?? null,
+		});
+		if (raw.parentId === null) break;
+		target = { nodeId: raw.parentId };
+	}
+	return chain;
+}
+
+/** The nearest ancestor (or the hit itself) with a role that takes clicks. */
+function interactiveAncestor(chain: HitChainNode[]): { node: HitChainNode; ax: AxNode } | null {
+	for (const node of chain) {
+		if (node.ax && !node.ax.ignored && INTERACTIVE_ROLES.has(node.ax.role)) return { node, ax: node.ax };
+	}
+	return null;
+}
+
+function clickTargetFrom(node: HitChainNode, ax: AxNode, pageUrl: string, inForm: boolean): ClickTarget {
+	const target: ClickTarget = { role: ax.role, name: ax.name.trim().replace(/\s+/g, " ") };
+	if (node.tag) target.tag = node.tag;
+	if (node.attributes.href !== undefined) target.href = absoluteUrl(node.attributes.href, pageUrl);
+	if (node.attributes.type) target.type = node.attributes.type.toLowerCase();
+	if (inForm) target.inForm = true;
+	if (hasProp(ax, "expanded")) target.expandable = true;
+	if (isDownload(node.attributes, target.href)) target.download = true;
+	return target;
+}
+
+async function readViewport(conn: CdpConnection, sessionId: string): Promise<{ width: number; height: number }> {
+	const metrics = await conn.send("Page.getLayoutMetrics", {}, sessionId).catch(() => null);
+	const viewport =
+		asRecord(metrics?.cssVisualViewport) ??
+		asRecord(metrics?.visualViewport) ??
+		asRecord(metrics?.cssLayoutViewport) ??
+		asRecord(metrics?.layoutViewport);
+	const width = typeof viewport?.clientWidth === "number" && viewport.clientWidth > 0 ? viewport.clientWidth : FALLBACK_VIEWPORT.width;
+	const height = typeof viewport?.clientHeight === "number" && viewport.clientHeight > 0 ? viewport.clientHeight : FALLBACK_VIEWPORT.height;
+	return { width, height };
+}
+
+/** True when a picture (or several) fills at least 35% of the viewport. */
+async function isPictureBased(conn: CdpConnection, sessionId: string, tree: AxTree): Promise<boolean> {
+	const { width, height } = await readViewport(conn, sessionId);
+	const area = width * height;
+	if (area <= 0) return false;
+	const candidates: number[] = [];
+	const seen = new Set<number>();
+	walkTree(tree, (node) => {
+		if (candidates.length >= PICTURE_CANDIDATE_CAP) return "stop";
+		if (node.backendNodeId === null || seen.has(node.backendNodeId)) return;
+		const role = node.role;
+		if (role !== "image" && role !== "canvas" && role !== "svgroot" && !role.startsWith("graphics")) return;
+		seen.add(node.backendNodeId);
+		candidates.push(node.backendNodeId);
+	});
+	for (const backendNodeId of candidates) {
+		const box = boxFromBoxModel(await conn.send("DOM.getBoxModel", { backendNodeId }, sessionId).catch(() => null));
+		if (box && box.width * box.height >= area * PICTURE_COVERAGE) return true;
+	}
+	return false;
+}
+
+/** Why this snapshot element may not be typed into, or null when it is a page/search box. */
+function pageBoxProblem(element: PageElement, attributes: Record<string, string>): string | null {
+	const role = element.role.toLowerCase();
+	const tag = (element.tag ?? "").toLowerCase();
+	const type = (element.type ?? attributes.type ?? "").toLowerCase();
+	if (!TYPEABLE_ROLES.has(role) || tag !== "input" || !TYPEABLE_INPUT_TYPES.has(type)) return PAGE_BOX_REFUSAL;
+	const editable = attributes.contenteditable;
+	if (editable !== undefined && editable.toLowerCase() !== "false") return PAGE_BOX_REFUSAL;
+	const combined = [element.name, attributes.placeholder, attributes["aria-label"], attributes.id, attributes.name]
+		.filter((value): value is string => typeof value === "string" && value.length > 0)
+		.join(" ");
+	const searchLike = type === "search" || role === "searchbox";
+	const matches = PAGE_OR_SEARCH_NAME.test(combined);
+	// A number box only makes sense as a page box.
+	if (type === "number" && !/\b(page|pg)\b/i.test(combined)) return PAGE_BOX_REFUSAL;
+	if (!searchLike && !matches) return PAGE_BOX_REFUSAL;
+	return null;
+}
+
 async function collectElements(
 	conn: CdpConnection,
 	sessionId: string,
@@ -506,8 +712,13 @@ const BLOCKER_SCRIPT = `(() => {
 		}
 		window.__cramseshAgentBlockerInstalled = true;
 		window.${BLOCKER_FLAG} = true;
+		window.${ALLOWANCE_FLAG} = false;
 		document.addEventListener("submit", (event) => {
 			if (!window.${BLOCKER_FLAG}) return;
+			if (window.${ALLOWANCE_FLAG}) {
+				window.${ALLOWANCE_FLAG} = false;
+				return;
+			}
 			event.preventDefault();
 			event.stopImmediatePropagation();
 		}, true);
@@ -515,12 +726,18 @@ const BLOCKER_SCRIPT = `(() => {
 		const originalSubmit = proto.submit;
 		const originalRequestSubmit = proto.requestSubmit;
 		proto.submit = function (...args) {
-			if (window.${BLOCKER_FLAG}) return undefined;
-			return originalSubmit.apply(this, args);
+			if (!window.${BLOCKER_FLAG}) return originalSubmit.apply(this, args);
+			if (window.${ALLOWANCE_FLAG}) {
+				window.${ALLOWANCE_FLAG} = false;
+				return originalSubmit.apply(this, args);
+			}
+			return undefined;
 		};
 		proto.requestSubmit = function (...args) {
-			if (window.${BLOCKER_FLAG}) return undefined;
-			return originalRequestSubmit.apply(this, args);
+			if (!window.${BLOCKER_FLAG}) return originalRequestSubmit.apply(this, args);
+			// The submit event listener consumes the one-shot allowance.
+			if (window.${ALLOWANCE_FLAG}) return originalRequestSubmit.apply(this, args);
+			return undefined;
 		};
 	} catch (error) {}
 })();`;
@@ -743,7 +960,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 
 		const title = location.title.trim() || tree.roots[0]?.name.trim() || "";
 		const page: PageSnapshot = { title, url: location.url, text, truncated, elements };
-		if (text.length < SPARSE_TEXT) {
+		const wantsPicture = text.length < SPARSE_TEXT || (await isPictureBased(tab.conn, tab.sessionId, tree));
+		if (wantsPicture) {
 			const shot = await tab.conn.send("Page.captureScreenshot", { format: "jpeg", quality: 60 }, tab.sessionId).catch(() => null);
 			if (shot && typeof shot.data === "string" && shot.data) page.screenshot = shot.data;
 		}
@@ -807,6 +1025,117 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const openedTab = after.tabs.some((openTab) => !knownTabs.has(openTab.id));
 		const label = element.name.trim() || element.role;
 		return `Clicked "${label}" — now on ${named(location.title)} — ${location.url}${openedTab ? " (opened a new tab)" : ""}`;
+	}
+
+	async function clickAt(fractionX: number, fractionY: number): Promise<string> {
+		await waitForWheel();
+		if (
+			typeof fractionX !== "number" || typeof fractionY !== "number" ||
+			!Number.isFinite(fractionX) || !Number.isFinite(fractionY) ||
+			fractionX < 0 || fractionX > 1 || fractionY < 0 || fractionY > 1
+		) {
+			throw new BrowseRefusal("The spot must be given as fractions from 0 to 1.");
+		}
+		const tab = await requireSession();
+		await ensureBlocker(tab.conn, tab.sessionId);
+		const viewport = await readViewport(tab.conn, tab.sessionId);
+		const x = Math.round(fractionX * viewport.width);
+		const y = Math.round(fractionY * viewport.height);
+		const hit = asRecord(
+			await tab.conn
+				.send("DOM.getNodeForLocation", { x, y, includeUserAgentShadowDOM: true, ignorePointerEventsNone: false }, tab.sessionId)
+				.catch(() => null),
+		);
+		const backendNodeId = typeof hit?.backendNodeId === "number" ? hit.backendNodeId : null;
+		if (backendNodeId === null) throw new BrowseRefusal("That spot isn't on the page; take a new snapshot.");
+
+		const location = await readLocation(tab.conn, tab.sessionId);
+		const chain = await describeChain(tab.conn, tab.sessionId, backendNodeId);
+		if (chain.length === 0) throw new BrowseRefusal("That spot can't be checked right now; take a new snapshot.");
+		const inForm = chain.some((node) => node.tag === "form");
+		const interactive = interactiveAncestor(chain);
+		if (interactive) {
+			const target = clickTargetFrom(interactive.node, interactive.ax, location.url, inForm);
+			const verdict = classifyClick(target);
+			if (!verdict.allow) throw new BrowseRefusal(verdict.reason);
+			if (target.download) return DOWNLOAD_OUTCOME;
+		} else if (inForm) {
+			throw new BrowseRefusal("That spot is inside a form.");
+		}
+
+		await waitForNavigation(tab.conn, tab.sessionId, async () => {
+			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, clickCount: 0 }, tab.sessionId);
+			await tab.conn.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, tab.sessionId);
+			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, tab.sessionId);
+		});
+		await enforceOffLimits();
+		const now = await activeLocation();
+		return `Clicked at ${fractionX.toFixed(2)}, ${fractionY.toFixed(2)} on ${named(now.title)} — ${now.url}`;
+	}
+
+	async function typeIn(ref: number, text: string): Promise<string> {
+		await waitForWheel();
+		const element = byRef.get(ref);
+		const backendNodeId = refs.get(ref);
+		if (element === undefined || backendNodeId === undefined) {
+			throw new BrowseRefusal("That number isn't on the latest snapshot; take a new snapshot.");
+		}
+		const value = typeof text === "string" ? text.trim() : "";
+		if (typeof text !== "string" || /[\r\n]/.test(text) || value.length < 1 || value.length > 60) {
+			throw new BrowseRefusal("Type between 1 and 60 characters, with no line breaks.");
+		}
+		const tab = await requireSession();
+		await ensureBlocker(tab.conn, tab.sessionId);
+		const location = await readLocation(tab.conn, tab.sessionId);
+		const chain = await describeChain(tab.conn, tab.sessionId, backendNodeId);
+		const hit = chain[0];
+		const problem = pageBoxProblem(element, hit?.attributes ?? {});
+		if (problem) throw new BrowseRefusal(problem);
+
+		// Answers are posted; searches are GET. A POST box is refused outright,
+		// and a GET form's one navigation is checked before Enter is pressed.
+		let allowSubmit = false;
+		const form = chain.find((node) => node.tag === "form");
+		if (form) {
+			const method = (form.attributes.method ?? "get").trim().toLowerCase() || "get";
+			if (method === "post") {
+				throw new BrowseRefusal("That box is inside a form that posts answers; typing there isn't allowed.");
+			}
+			if (method === "get") {
+				const action = form.attributes.action?.trim() || location.url;
+				let target = location.url;
+				try {
+					const url = new URL(action, location.url || undefined);
+					const field = hit?.attributes.name;
+					if (field) url.searchParams.set(field, value);
+					target = url.href;
+				} catch {
+					target = location.url;
+				}
+				const reason = agentNavigationReason(target);
+				if (reason) throw new BrowseRefusal(reason);
+				allowSubmit = true;
+			}
+		}
+
+		if (allowSubmit) {
+			await tab.conn.send("Runtime.evaluate", { expression: `window.${ALLOWANCE_FLAG} = true;` }, tab.sessionId).catch(() => {});
+		}
+		await tab.conn.send("DOM.focus", { backendNodeId }, tab.sessionId);
+		await tab.conn.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: 2, key: "a", code: "KeyA", windowsVirtualKeyCode: 65 }, tab.sessionId);
+		await tab.conn.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: 2, key: "a", code: "KeyA", windowsVirtualKeyCode: 65 }, tab.sessionId);
+		await tab.conn.send("Input.insertText", { text: value }, tab.sessionId);
+		await waitForNavigation(tab.conn, tab.sessionId, async () => {
+			await tab.conn.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" }, tab.sessionId);
+			await tab.conn.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, tab.sessionId);
+		});
+		// If no navigation happened, the one-shot allowance must not linger.
+		if (allowSubmit) {
+			await tab.conn.send("Runtime.evaluate", { expression: `window.${ALLOWANCE_FLAG} = false;` }, tab.sessionId).catch(() => {});
+		}
+		await enforceOffLimits();
+		const now = await activeLocation();
+		return `Typed "${value}" and pressed Enter on ${named(now.title)} — ${now.url}`;
 	}
 
 	async function open(url: string): Promise<string> {
@@ -1455,5 +1784,5 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return { kind: "problems", name: finalName, path: mdPath, source: location.url };
 	}
 
-	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, saveFile, saveProblems };
+	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveProblems };
 }

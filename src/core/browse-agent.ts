@@ -75,6 +75,12 @@ export interface AgentBrowser {
 	switchTab(id: string): Promise<string>;
 	/** Ask the learner to do something; resolves when they hand back (or BrowseStopped). */
 	askLearner(reason: string): Promise<void>;
+	/** Click a spot in the latest page picture (fractions 0–1 of its width and height). What is
+	 *  under the spot passes the same checks as click. Returns a one-line outcome. */
+	clickAt(x: number, y: number): Promise<string>;
+	/** Type into a page-number or search box from the latest snapshot, then press Enter.
+	 *  Anything else is refused (BrowseRefusal). Returns a one-line outcome. */
+	typeIn(ref: number, text: string): Promise<string>;
 	/** Save the file a snapshot item links to (Google Docs/Slides/Sheets exported). BrowseRefusal when not allowed. */
 	saveFile(ref: number): Promise<SavedItem>;
 	/** Save problems copied from the current page as one Markdown file, with figure pictures beside it. */

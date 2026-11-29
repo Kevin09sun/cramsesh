@@ -31,6 +31,9 @@ interface FakeTarget {
 interface FakeNode {
 	nodeName: string;
 	attributes: string[];
+	/** Parent's backend id (tests use backend ids as node ids too). */
+	parentId?: number;
+	nodeId?: number;
 }
 
 interface ClickRedirect {
@@ -57,6 +60,12 @@ class FakeConnection implements CdpConnection {
 	axNodes: unknown[] = [];
 	domNodes = new Map<number, FakeNode>();
 	quads = new Map<number, number[][]>();
+	boxModels = new Map<number, number[]>();
+	/** Backend id reported for DOM.getNodeForLocation; null = nothing there. */
+	locationBackend: number | null = null;
+	/** What pressing Enter does when a GET-form allowance is armed. */
+	enterNavigation: { url: string; title: string } | null = null;
+	allowSubmitOnce = false;
 	screenshot = "";
 	blockerFlag = false;
 	blockerIds = 0;
@@ -123,10 +132,56 @@ class FakeConnection implements CdpConnection {
 			}
 			case "Accessibility.getFullAXTree":
 				return { nodes: this.axNodes };
+			case "Accessibility.getPartialAXTree": {
+				const backend = Number(params.backendNodeId);
+				const all = this.axNodes as Array<Record<string, unknown>>;
+				const byNodeId = new Map(all.map((node) => [String(node.nodeId), node]));
+				let start = all.find((node) => Number(node.backendDOMNodeId) === backend && node.ignored !== true)
+					?? all.find((node) => Number(node.backendDOMNodeId) === backend);
+				const nodes: Array<Record<string, unknown>> = [];
+				const seen = new Set<string>();
+				while (start && !seen.has(String(start.nodeId)) && nodes.length < 12) {
+					seen.add(String(start.nodeId));
+					nodes.push(start);
+					const parentId = typeof start.parentId === "string" ? start.parentId : null;
+					start = parentId ? byNodeId.get(parentId) : undefined;
+				}
+				return { nodes };
+			}
 			case "DOM.describeNode": {
+				const backendParam = params.backendNodeId !== undefined ? Number(params.backendNodeId) : undefined;
+				const nodeIdParam = params.nodeId !== undefined ? Number(params.nodeId) : undefined;
+				let backend = backendParam;
+				let node: FakeNode | undefined;
+				if (backend !== undefined) {
+					node = this.domNodes.get(backend);
+				} else if (nodeIdParam !== undefined) {
+					for (const [key, candidate] of this.domNodes) {
+						if ((candidate.nodeId ?? key) === nodeIdParam) {
+							node = candidate;
+							backend = key;
+							break;
+						}
+					}
+				}
+				const resolved = node ?? { nodeName: "DIV", attributes: [] };
+				return {
+					node: {
+						nodeName: resolved.nodeName,
+						attributes: resolved.attributes,
+						backendNodeId: backend ?? 0,
+						nodeId: resolved.nodeId ?? backend ?? nodeIdParam ?? 0,
+						...(resolved.parentId !== undefined ? { parentId: resolved.parentId } : {}),
+					},
+				};
+			}
+			case "DOM.getNodeForLocation":
+				if (this.locationBackend === null) return {};
+				return { backendNodeId: this.locationBackend, nodeId: this.locationBackend };
+			case "DOM.getBoxModel": {
 				const backendNodeId = Number(params.backendNodeId);
-				const node = this.domNodes.get(backendNodeId) ?? { nodeName: "DIV", attributes: [] };
-				return { node: { nodeName: node.nodeName, attributes: node.attributes } };
+				const quad = this.boxModels.get(backendNodeId);
+				return quad ? { model: { border: quad, content: quad, padding: quad } } : {};
 			}
 			case "DOM.getContentQuads": {
 				const backendNodeId = Number(params.backendNodeId);
@@ -165,11 +220,27 @@ class FakeConnection implements CdpConnection {
 				}
 				return {};
 			}
+			case "Input.dispatchKeyEvent": {
+				// Enter submits a checked GET form only while its one-shot
+				// allowance is armed; anything else leaves the page alone.
+				if (params.type === "keyDown" && params.key === "Enter" && this.enterNavigation && this.allowSubmitOnce) {
+					this.allowSubmitOnce = false;
+					const nav = this.enterNavigation;
+					this.history = { currentIndex: 1, entries: [{ id: 100, url: this.doc.url }, { id: 101, url: nav.url }] };
+					this.setDocument(nav.url, nav.title);
+					this.fireNavigation(sessionId);
+				}
+				return {};
+			}
 			case "Runtime.evaluate": {
 				const expression = String(params.expression ?? "");
 				if (expression.includes("__cramseshAgentBlocker")) {
 					this.blockerFlag = /=\s*true/.test(expression);
 					return { result: { type: "boolean", value: this.blockerFlag } };
+				}
+				if (expression.includes("__cramseshAgentAllowSubmitOnce")) {
+					this.allowSubmitOnce = /=\s*true/.test(expression);
+					return { result: { type: "boolean", value: this.allowSubmitOnce } };
 				}
 				return { result: { value: { title: this.doc.title, url: this.doc.url } } };
 			}
@@ -475,6 +546,295 @@ test("a download link click reports that saving comes later without clicking", a
 	const outcome = await browser.click(1);
 	assert.equal(outcome, "That's a file; saving files comes later — note its name and link in your report.");
 	assert.equal(connection.sentOf("Input.dispatchMouseEvent").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+// ─── clickAt ────────────────────────────────────────────────────────────────
+
+test("clickAt on a drawn canvas clicks at the CSS point and reports the page", async () => {
+	const connection = makeConnection([pageTarget("t1", "Physics 12U eBook", "https://mynelson.com/ebook/12u")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Physics 12U eBook", { id: "root" }),
+		ax("canvas", "Physics 12U eBook — 708-709/753", { id: "canvas", parent: "root", backend: 51 }),
+	];
+	connection.domNodes.set(51, { nodeName: "CANVAS", attributes: [], parentId: 52 });
+	connection.domNodes.set(52, { nodeName: "BODY", attributes: [], parentId: 53 });
+	connection.domNodes.set(53, { nodeName: "HTML", attributes: [] });
+	connection.locationBackend = 51;
+	connection.clickRedirect = {
+		url: "https://mynelson.com/ebook/12u?p=710",
+		title: "Physics 12U eBook — 710-711/753",
+		safeEntryId: 100,
+		safeUrl: "https://mynelson.com/ebook/12u",
+	};
+	const browser = await start(connection);
+
+	const outcome = await browser.clickAt(0.93, 0.5);
+	assert.match(outcome, /Clicked at 0\.93, 0\.50/);
+	assert.match(outcome, /Physics 12U eBook — 710-711\/753/);
+	assert.match(outcome, /mynelson\.com/);
+
+	const locate = connection.sentOf("DOM.getNodeForLocation").at(-1);
+	assert.deepEqual(locate?.params, { x: 1190, y: 450, includeUserAgentShadowDOM: true, ignorePointerEventsNone: false });
+	const mouse = connection.sentOf("Input.dispatchMouseEvent");
+	assert.deepEqual(mouse.map((entry) => entry.params.type), ["mouseMoved", "mousePressed", "mouseReleased"]);
+	for (const event of mouse) {
+		assert.equal(event.params.x, 1190);
+		assert.equal(event.params.y, 450);
+	}
+	const pressed = mouse.find((entry) => entry.params.type === "mousePressed");
+	assert.equal(pressed?.params.button, "left");
+	assert.equal(pressed?.params.clickCount, 1);
+	assertNoRuntimeEnable(connection);
+});
+
+test("clickAt on a link passes the same click checks", async () => {
+	const connection = makeConnection([pageTarget("t1", "Chem", "https://canvas.example/courses/1")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Chem", { id: "root" }),
+		ax("link", "Next page", { id: "next", parent: "root", backend: 61 }),
+	];
+	connection.domNodes.set(61, { nodeName: "A", attributes: ["href", "/courses/1?page=2"] });
+	connection.locationBackend = 61;
+	connection.clickRedirect = {
+		url: "https://canvas.example/courses/1?page=2",
+		title: "Chem — page 2",
+		safeEntryId: 100,
+		safeUrl: "https://canvas.example/courses/1",
+	};
+	const browser = await start(connection);
+
+	const outcome = await browser.clickAt(0.5, 0.5);
+	assert.match(outcome, /Chem — page 2/);
+	assert.equal(connection.sentOf("Input.dispatchMouseEvent").length, 3);
+	assertNoRuntimeEnable(connection);
+});
+
+test("clickAt on a Submit button is refused and sends no input", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Quiz", { id: "root" }),
+		ax("button", "Submit", { id: "submit", parent: "root", backend: 71 }),
+	];
+	connection.domNodes.set(71, { nodeName: "BUTTON", attributes: ["type", "submit"] });
+	connection.locationBackend = 71;
+	const browser = await start(connection);
+
+	await assert.rejects(browser.clickAt(0.5, 0.5), (error: unknown) => error instanceof BrowseRefusal && /submits a form/.test(error.message));
+	assert.equal(connection.sentOf("Input.dispatchMouseEvent").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+test("clickAt on a non-interactive spot inside a form is refused", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Answers", { id: "root" }),
+		ax("form", "", { id: "form", parent: "root", backend: 80 }),
+		ax("generic", "", { id: "hit", parent: "form", backend: 81 }),
+	];
+	connection.domNodes.set(81, { nodeName: "DIV", attributes: [], parentId: 80 });
+	connection.domNodes.set(80, { nodeName: "FORM", attributes: [] });
+	connection.locationBackend = 81;
+	const browser = await start(connection);
+
+	await assert.rejects(browser.clickAt(0.5, 0.5), (error: unknown) => error instanceof BrowseRefusal && /inside a form/.test(error.message));
+	assert.equal(connection.sentOf("Input.dispatchMouseEvent").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+test("clickAt refuses fractions outside 0 to 1", async () => {
+	const connection = makeConnection();
+	const browser = await start(connection);
+
+	const fractions: Array<[number, number]> = [[-0.1, 0.5], [1.1, 0.5], [0.5, -0.1], [0.5, 1.1], [Number.NaN, 0.5]];
+	for (const [x, y] of fractions) {
+		await assert.rejects(browser.clickAt(x, y), (error: unknown) => error instanceof BrowseRefusal && /fractions/.test(error.message));
+	}
+	assert.equal(connection.sentOf("DOM.getNodeForLocation").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+// ─── Picture-based snapshots ────────────────────────────────────────────────
+
+test("a picture-heavy page gets a screenshot even when it has plenty of text", async () => {
+	const connection = makeConnection([pageTarget("t1", "Reader", "https://mynelson.com/ebook/12u")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Reader", { id: "pic-root", children: ["pic-text", "pic"] }),
+		ax("paragraph", "", { id: "pic-text", parent: "pic-root", children: ["pic-body"] }),
+		ax("StaticText", LONG_TEXT, { id: "pic-body", parent: "pic-text" }),
+		ax("image", "Physics 12U eBook", { id: "pic", parent: "pic-root", backend: 70 }),
+	];
+	connection.boxModels.set(70, [0, 0, 1000, 0, 1000, 700, 0, 700]);
+	connection.screenshot = "ZmFrZS1qcGVn";
+	const browser = await start(connection);
+
+	const snapshot = await browser.snapshot();
+	assert.ok(snapshot.text.length > 400, "plenty of readable text");
+	assert.equal(snapshot.screenshot, "ZmFrZS1qcGVn");
+	assert.equal(connection.sentOf("DOM.getBoxModel").at(-1)?.params.backendNodeId, 70);
+	assertNoRuntimeEnable(connection);
+});
+
+// ─── typeIn ─────────────────────────────────────────────────────────────────
+
+test("typeIn focuses a page box, selects, types and presses Enter", async () => {
+	const connection = makeConnection([pageTarget("t1", "Physics 12U eBook", "https://mynelson.com/ebook/12u")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Physics 12U eBook", { id: "root", children: ["box"] }),
+		ax("textbox", "Page", { id: "box", parent: "root", backend: 91 }),
+	];
+	connection.domNodes.set(91, {
+		nodeName: "INPUT",
+		attributes: ["type", "text", "placeholder", "Page", "id", "pageBox", "name", "page"],
+		parentId: 92,
+	});
+	connection.domNodes.set(92, { nodeName: "BODY", attributes: [] });
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const outcome = await browser.typeIn(1, "  42  ");
+	assert.match(outcome, /Typed "42"/);
+	assert.match(outcome, /Physics 12U eBook/);
+	assert.match(outcome, /mynelson\.com/);
+
+	assert.equal(connection.sentOf("DOM.focus").at(-1)?.params.backendNodeId, 91);
+	const keys = connection.sentOf("Input.dispatchKeyEvent").map((entry) => [entry.params.type, entry.params.key, entry.params.modifiers]);
+	assert.deepEqual(keys, [
+		["rawKeyDown", "a", 2],
+		["keyUp", "a", 2],
+		["keyDown", "Enter", undefined],
+		["keyUp", "Enter", undefined],
+	]);
+	assert.deepEqual(connection.sentOf("Input.insertText").at(-1)?.params, { text: "42" });
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn accepts a search box", async () => {
+	const connection = makeConnection([pageTarget("t1", "Search", "https://example.com/searchpage")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Search", { id: "root", children: ["q"] }),
+		ax("searchbox", "Search", { id: "q", parent: "root", backend: 92 }),
+	];
+	connection.domNodes.set(92, { nodeName: "INPUT", attributes: ["type", "search", "name", "q", "placeholder", "Search"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const outcome = await browser.typeIn(1, "momentum");
+	assert.match(outcome, /Typed "momentum"/);
+	assert.deepEqual(connection.sentOf("Input.insertText").at(-1)?.params, { text: "momentum" });
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn refuses an answer box", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Quiz", { id: "root", children: ["answer"] }),
+		ax("textbox", "Your answer", { id: "answer", parent: "root", backend: 93 }),
+	];
+	connection.domNodes.set(93, { nodeName: "INPUT", attributes: ["type", "text", "name", "answer", "aria-label", "Your answer"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	await assert.rejects(browser.typeIn(1, "42"), (error: unknown) => error instanceof BrowseRefusal && /page-number and search boxes/.test(error.message));
+	assert.equal(connection.sentOf("DOM.focus").length, 0);
+	assert.equal(connection.sentOf("Input.insertText").length, 0);
+	assert.equal(connection.sentOf("Input.dispatchKeyEvent").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn refuses a password box", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Sign in", { id: "root", children: ["pw"] }),
+		ax("textbox", "Password", { id: "pw", parent: "root", backend: 94 }),
+	];
+	connection.domNodes.set(94, { nodeName: "INPUT", attributes: ["type", "password", "name", "password"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	await assert.rejects(browser.typeIn(1, "hunter2"), (error: unknown) => error instanceof BrowseRefusal && /page-number and search boxes/.test(error.message));
+	assert.equal(connection.sentOf("DOM.focus").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn refuses a box inside a POST form", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Quiz", { id: "root", children: ["form"] }),
+		ax("form", "", { id: "form", parent: "root", backend: 95, children: ["q"] }),
+		ax("searchbox", "Search", { id: "q", parent: "form", backend: 96 }),
+	];
+	connection.domNodes.set(96, { nodeName: "INPUT", attributes: ["type", "search", "name", "q", "placeholder", "Search"], parentId: 95 });
+	connection.domNodes.set(95, { nodeName: "FORM", attributes: ["method", "post", "action", "/answer"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	await assert.rejects(browser.typeIn(1, "42"), (error: unknown) => error instanceof BrowseRefusal && /posts answers/.test(error.message));
+	assert.equal(connection.sentOf("DOM.focus").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn refuses a GET form whose action starts an attempt, before Enter", async () => {
+	const connection = makeConnection([pageTarget("t1", "Quiz", "https://canvas.example/courses/1")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Quiz", { id: "root", children: ["form"] }),
+		ax("form", "", { id: "form", parent: "root", backend: 97, children: ["q"] }),
+		ax("searchbox", "Search", { id: "q", parent: "form", backend: 98 }),
+	];
+	connection.domNodes.set(98, { nodeName: "INPUT", attributes: ["type", "search", "name", "q", "placeholder", "Search"], parentId: 97 });
+	connection.domNodes.set(97, { nodeName: "FORM", attributes: ["method", "get", "action", "/courses/1/quizzes/3/take"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	await assert.rejects(browser.typeIn(1, "42"), (error: unknown) => error instanceof BrowseRefusal && /starts an attempt/.test(error.message));
+	assert.equal(connection.sentOf("Input.dispatchKeyEvent").length, 0);
+	assert.equal(connection.sentOf("Input.insertText").length, 0);
+	assert.ok(
+		!connection.sentOf("Runtime.evaluate").some((entry) => String(entry.params.expression).includes("AllowSubmitOnce")),
+		"no submit allowance was armed",
+	);
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn lets one checked GET submit through and follows it", async () => {
+	const connection = makeConnection([pageTarget("t1", "Search", "https://example.com/searchpage")]);
+	connection.axNodes = [
+		ax("RootWebArea", "Search", { id: "root", children: ["form"] }),
+		ax("form", "", { id: "form", parent: "root", backend: 99, children: ["q"] }),
+		ax("searchbox", "Search", { id: "q", parent: "form", backend: 100 }),
+	];
+	connection.domNodes.set(100, { nodeName: "INPUT", attributes: ["type", "search", "name", "q", "placeholder", "Search"], parentId: 99 });
+	connection.domNodes.set(99, { nodeName: "FORM", attributes: ["method", "get", "action", "/search"] });
+	connection.enterNavigation = { url: "https://example.com/search?q=momentum", title: "Search results" };
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const outcome = await browser.typeIn(1, "momentum");
+	assert.match(outcome, /Search results/);
+	assert.match(outcome, /example\.com\/search\?q=momentum/);
+	assert.ok(
+		connection.sentOf("Runtime.evaluate").some((entry) => String(entry.params.expression).includes("__cramseshAgentAllowSubmitOnce = true")),
+		"the one-shot allowance is armed",
+	);
+	assert.equal(connection.allowSubmitOnce, false, "the allowance is consumed");
+	assert.equal(connection.sentOf("Input.insertText").at(-1)?.params.text, "momentum");
+	assertNoRuntimeEnable(connection);
+});
+
+test("typeIn refuses empty, overlong and multi-line text", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Physics", { id: "root", children: ["box"] }),
+		ax("textbox", "Page", { id: "box", parent: "root", backend: 101 }),
+	];
+	connection.domNodes.set(101, { nodeName: "INPUT", attributes: ["type", "text", "placeholder", "Page"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	for (const text of ["", "   ", "x".repeat(61), "12\n34"]) {
+		await assert.rejects(browser.typeIn(1, text), (error: unknown) => error instanceof BrowseRefusal && /1 and 60/.test(error.message));
+	}
+	assert.equal(connection.sentOf("DOM.focus").length, 0);
 	assertNoRuntimeEnable(connection);
 });
 
