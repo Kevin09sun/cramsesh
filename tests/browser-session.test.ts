@@ -659,3 +659,14 @@ test("the tab strip keeps its order; new tabs go last; '+' opens Chrome's new-ta
 	assert.equal(status.tabs[2]?.active, true);
 	assert.equal(connection.sentOf("Target.createTarget").at(-1)?.params.url, "chrome://newtab/");
 });
+
+test("tests can never reach the learner's real Cramsesh Chrome profile", async () => {
+	const { browserProfileLocation } = await import("../config.ts");
+	const { tmpdir } = await import("node:os");
+	assert.equal(process.env.NODE_ENV, "test");
+	const dir = browserProfileLocation();
+	assert.ok(dir.startsWith(tmpdir()), `under tests the profile is a throwaway folder, got ${dir}`);
+	assert.ok(!/Cramsesh.browser-profile$/i.test(dir));
+	// The real location is still what a running app gets.
+	assert.match(browserProfileLocation({ LOCALAPPDATA: "C:/Users/x/AppData/Local" }, "win32", "C:/Users/x"), /Cramsesh.browser-profile$/);
+});

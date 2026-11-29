@@ -169,6 +169,9 @@ export function browserProfileLocation(
 	home: string = os.homedir(),
 ): string {
 	if (env.LH_BROWSER_PROFILE_DIR) return path.resolve(env.LH_BROWSER_PROFILE_DIR);
+	// Tests never reach the learner's real, signed-in Cramsesh Chrome: with it
+	// open, a test would attach to it and hang on the live connection.
+	if (env.NODE_ENV === "test") return path.join(os.tmpdir(), `cramsesh-test-browser-profile-${process.pid}`);
 	if (platform === "win32") return path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Cramsesh", "browser-profile");
 	if (platform === "darwin") return path.join(home, "Library", "Application Support", "Cramsesh", "browser-profile");
 	return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "cramsesh", "browser-profile");
