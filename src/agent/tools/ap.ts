@@ -82,6 +82,16 @@ export interface ApCourseStorePort {
 /** The local-paper port: the course's folder, presence on this computer, and
  *  the two ways a file arrives — a College Board download or a learner file.
  *  Structurally satisfied by server/ap-papers.ts. */
+/** Practice problems the browsing agent pulled from the learner's class
+ *  sites (browser agent stage 6), per unit, in local app data — never the
+ *  official papers. Injected by the composition root. */
+export interface ApPulledPort {
+	/** Unit ids of this course that have pulled practice problems. */
+	units(courseId: string): string[];
+	/** One unit's pulled problem sets (Markdown) and other saved file names. */
+	read(courseId: string, unitId: string): { problems: Array<{ name: string; text: string }>; files: string[] };
+}
+
 export interface ApPapersPort {
 	dir(courseId: string): string;
 	present(courseId: string, file: string): boolean;
@@ -160,6 +170,8 @@ export interface ApToolContext {
 	 *  record (viewedFiguresFrom). Read-only; this turn's additions live in
 	 *  the registry's own set. */
 	viewedFigures: ReadonlySet<string>;
+	/** Pulled practice problems (stage 6). Absent = none on this computer. */
+	pulled?: ApPulledPort;
 	/** THE RARELY-NEEDED SET (the practice-tools idiom): the research job,
 	 *  injected by the composition root. Absent (tests, wiring bugs) = absent
 	 *  from the registry. */
@@ -1029,9 +1041,52 @@ function unusedReleasedCovering(
 
 // ─── ap_frq_gen ─────────────────────────────────────────────────────────────
 
+// ─── ap_pulled_examples (browser agent stage 6) ─────────────────────────────
+// Wording approved by the owner 2026-11-29.
+
+const PULLED_FIRST =
+	"This unit has practice problems pulled from the learner's class sites. Read them with ap_pulled_examples first, then write your question in their style.";
+
+export const apPulledExamplesInputObject = Type.Object({
+	unitId: Type.String({ minLength: 1, description: "The unit's id from the course." }),
+});
+
+function apPulledExamplesTool(
+	ctx: ApToolContext,
+	pulled: ApPulledPort,
+	readThisTurn: Set<string>,
+): AgentTool<typeof apPulledExamplesInputObject> {
+	return {
+		name: "ap_pulled_examples",
+		label: "ap_pulled_examples",
+		description:
+			"Read the practice problems the browsing agent pulled from the learner's class sites for one unit. They show how " +
+			"the learner's class asks questions; use them as a style guide when you write your own question for that unit. " +
+			"Never present them as released AP questions.",
+		parameters: apPulledExamplesInputObject,
+		prepareArguments: (args: unknown) => healEncodedArguments(args, apPulledExamplesInputObject) as never,
+		executionMode: "sequential",
+		execute: async (_toolCallId, input) => {
+			const course = ctx.courses.get(ctx.courseId);
+			const unitId = input.unitId.trim();
+			const unit = course?.sections.find((section) => section.id === unitId);
+			if (!course || !unit) return invalidInputResult("ap_pulled_examples", [`unknown unit ${unitId}`]);
+			const { problems, files } = pulled.read(ctx.courseId, unitId);
+			readThisTurn.add(unitId);
+			if (problems.length === 0 && files.length === 0) {
+				return toToolResult(`No practice problems have been pulled for ${unit.title}.`);
+			}
+			const parts = problems.map((p) => `--- ${p.name} ---\n${p.text.trim()}`);
+			if (files.length > 0) parts.push(`Other saved files for this unit: ${files.join(", ")}`);
+			return toToolResult(`Practice problems pulled for ${unit.title}:\n\n${parts.join("\n\n")}`);
+		},
+	};
+}
+
 function apFrqGenTool(
 	ctx: ApToolContext,
 	viewedThisTurn: ReadonlySet<string>,
+	pulledReadThisTurn: ReadonlySet<string> = new Set(),
 ): AgentTool<typeof apFrqGenInputObject> {
 	return {
 		name: "ap_frq_gen",
@@ -1089,6 +1144,17 @@ function apFrqGenTool(
 			if (input.figure !== undefined) {
 				const problem = figureProblem(ctx, viewedThisTurn, input.figure);
 				if (problem !== null) return invalidInputResult("ap_frq_gen", [problem]);
+			}
+
+			// PULLED PRACTICE FIRST (owner decision, browser agent stage 6): a
+			// unit with problems pulled from the learner's class sites is
+			// written in their style — read them this turn before writing.
+			const pulledUnits = new Set(ctx.pulled?.units(ctx.courseId) ?? []);
+			for (const part of input.parts) {
+				const unitId = locateTopic(confirmedCourse, part.topicId)!.unit.id;
+				if (pulledUnits.has(unitId) && !pulledReadThisTurn.has(unitId)) {
+					return invalidInputResult("ap_frq_gen", [PULLED_FIRST]);
+				}
 			}
 
 			// RELEASED FIRST (owner decision, stage 3): an unused released
@@ -1921,6 +1987,8 @@ export function apTools(ctx: ApToolContext, enabled?: EnabledTools): Record<stri
 	// One set per registry (= per turn): a figure looked at this turn may be
 	// used before the saved record has it (Review Focus 2).
 	const viewedThisTurn = new Set<string>();
+	// Units whose pulled practice problems were read this turn (stage 6 gate).
+	const pulledReadThisTurn = new Set<string>();
 	const papersDir = ctx.papers.dir(ctx.courseId);
 	const pdfTools = createPdfReadTools(papersDir);
 	// healToolRecord — the standard argument heal over the WHOLE registry
@@ -1934,7 +2002,8 @@ export function apTools(ctx: ApToolContext, enabled?: EnabledTools): Record<stri
 		ap_progress: apProgressTool(ctx),
 		ap_mcq: apMcqTool(ctx, viewedThisTurn),
 		ap_frq: apFrqTool(ctx),
-		ap_frq_gen: apFrqGenTool(ctx, viewedThisTurn),
+		ap_frq_gen: apFrqGenTool(ctx, viewedThisTurn, pulledReadThisTurn),
+		...(ctx.pulled ? { ap_pulled_examples: apPulledExamplesTool(ctx, ctx.pulled, pulledReadThisTurn) } : {}),
 		ap_rubric: apRubricTool(ctx),
 		ap_view_photo: apViewPhotoTool,
 		ap_view_figure: createApViewFigureTool(ctx.figures, viewedThisTurn),

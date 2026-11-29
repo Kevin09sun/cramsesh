@@ -28,6 +28,7 @@ If the change removes the unit or topic a sitting was started on, `ap_progress` 
 
 - **Multiple-choice** — every question is one you write, with `ap_mcq`.
 - **Free-response** — for each topic, ask an unused released question with `ap_frq` when `ap_progress` lists one; when none fits or all are used, write one with `ap_frq_gen`.
+- When practice problems have been pulled from the learner's class sites for a unit, read them with ap_pulled_examples before writing your own question for that unit, and match their style while keeping AP's format and scoring.
 - **Mixed** — follow the topic queue, alternating a multiple-choice question you write with a free-response question, released when an unused one covers the topic and written by you otherwise.
 
 If `ap_progress` reports a paper missing on this computer, say so, tell the learner the course page can download it again, and ask from what is available.

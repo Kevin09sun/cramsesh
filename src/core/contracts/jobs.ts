@@ -306,6 +306,8 @@ export interface BrowseToolInput {
 	goal: string;
 	/** Class, unit, test date — anything that helps it look in the right place. */
 	context?: string;
+	/** AP courses (stage 6): the unit id the materials are for. */
+	unit?: string;
 }
 
 /** What the browsing agent reports back. ok=false carries the failure reason. */
