@@ -13,6 +13,7 @@ const { setBrowserDriverForTests } = await import("../src/server/browser-session
 type Driver = Parameters<typeof setBrowserDriverForTests>[0] & object;
 const act = await import("../app/api/browser/act/route.ts");
 const view = await import("../app/api/browser/view/route.ts");
+const status = await import("../app/api/browser/route.ts");
 
 function fake(open = true) {
 	const calls: string[] = [];
@@ -71,6 +72,18 @@ test("act: refuses cross-site requests, bad input, unsafe addresses and unknown 
 	assert.equal((await act.POST(post({ action: "dialog" }))).status, 400);
 	assert.equal((await act.POST(post({ action: "format-disk" }))).status, 400);
 	assert.deepEqual(calls, []);
+});
+
+test("reads refuse rebinding hosts and cross-site requests; loopback same-origin passes", async () => {
+	fake(true);
+	const read = (url: string, site?: string) => new Request(url, { headers: site ? { "sec-fetch-site": site } : {} });
+	assert.equal((await status.GET(read("http://127.0.0.1:3000/api/browser", "same-origin"))).status, 200);
+	assert.equal((await status.GET(read("http://localhost:3000/api/browser", "same-origin"))).status, 200);
+	assert.equal((await status.GET(read("http://[::1]:3000/api/browser", "same-origin"))).status, 200);
+	assert.equal((await status.GET(read("http://rebind.evil.example:3000/api/browser", "same-origin"))).status, 403);
+	assert.equal((await status.GET(read("http://localhost:3000/api/browser", "cross-site"))).status, 403);
+	assert.equal((await status.GET(read("http://localhost:3000/api/browser"))).status, 403);
+	assert.equal((await view.GET(read("http://rebind.evil.example:3000/api/browser/view", "same-origin"))).status, 403);
 });
 
 test("view: same-origin only, closed browser is a 409, frames stream as multipart JPEG", async () => {

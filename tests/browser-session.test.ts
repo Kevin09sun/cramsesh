@@ -172,7 +172,7 @@ test("browser routes: open, close and status", async () => {
 	let response = await openRoute.POST(trusted("/api/browser/open", { url: "https://canvas.example" }));
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), fullStatus(true));
-	assert.deepEqual(await (await statusRoute.GET()).json(), fullStatus(true));
+	assert.deepEqual(await (await statusRoute.GET(new Request("http://localhost:3000/api/browser", { headers: { "sec-fetch-site": "same-origin" } }))).json(), fullStatus(true));
 	response = await closeRoute.POST(trusted("/api/browser/close", {}));
 	assert.deepEqual(await response.json(), fullStatus(false));
 	assert.deepEqual(calls, ["open https://canvas.example/", "close"]);

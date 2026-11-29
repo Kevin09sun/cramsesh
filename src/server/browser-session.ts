@@ -802,18 +802,22 @@ function stopScreencast(): void {
 	if (conn?.connected) void conn.send("Page.stopScreencast", {}, sessionId).catch(() => {});
 }
 
+/** Restarts run one at a time: rapid tab switches or navigations must not
+ *  interleave stop/start and leave the view on a stale tab. */
+let screencastChain: Promise<void> = Promise.resolve();
+
 function restartScreencast(): void {
 	const s = state();
 	if (s.subscribers.size === 0) return;
-	void (async () => {
+	screencastChain = screencastChain.then(async () => {
 		const conn = s.conn;
-		if (!conn?.connected) return;
+		if (!conn?.connected || s.subscribers.size === 0) return;
 		const previous = s.screencastSessionId;
 		s.screencastSessionId = null;
 		s.frameTabId = null;
 		if (previous) await conn.send("Page.stopScreencast", {}, previous).catch(() => {});
 		await startScreencast();
-	})();
+	}).catch(() => {});
 }
 
 // ─── Input ──────────────────────────────────────────────────────────────────
