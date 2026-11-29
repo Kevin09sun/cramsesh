@@ -45,6 +45,8 @@ import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
+import { agentBrowser } from "./browse-page.ts";
+import { settingsStore } from "../store/settings.ts";
 // The shared role→engine resolution (also the sweep's launch wiring): the
 // chain (role override → slot → NOTHING) read FRESH so a settings PUT
 // between dispatch and spawn lands.
@@ -183,6 +185,12 @@ const jobRunner = createJobRunner({
 	// sweep's port (record, sweep state, plan proposers) — injected here so
 	// the agent layer imports no store module.
 	sweepStore: stores.testStore,
+	// The browsing agent (browser agent stage 3): the learner's own Chrome,
+	// one AgentBrowser per run, and the starting places from Settings.
+	browser: {
+		forRun: (signal) => agentBrowser(signal),
+		startingPlaces: () => settingsStore.readSettings()?.browser?.startingPlaces ?? [],
+	},
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:
  *  quiz-triggered session runs (turn-service) and notes imports

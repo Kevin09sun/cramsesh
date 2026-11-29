@@ -7,6 +7,8 @@ import {
 	piUsageToStep,
 	type ApIndexResult,
 	type ApIndexToolInput,
+	type BrowseResult,
+	type BrowseToolInput,
 	type DemoResult,
 	type DemoToolInput,
 	type JobKind,
@@ -41,6 +43,9 @@ import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
+import { runBrowseAgent } from "./browser-agent.ts";
+import type { AgentBrowser } from "../../core/browse-agent.ts";
+import type { StartingPlace } from "../../core/browser.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 
 /**
@@ -84,7 +89,8 @@ type JobToolInput =
 	| VisualToolInput
 	| PdfToolInput
 	| ApIndexToolInput
-	| SweepToolInput;
+	| SweepToolInput
+	| BrowseToolInput;
 
 export interface JobRunnerDeps {
 	chatStore: ChatStore;
@@ -130,6 +136,14 @@ export interface JobRunnerDeps {
 	 *  composition root so this layer imports no store module. Absent =
 	 *  sweep jobs are refused ("sweep store not wired"). */
 	sweepStore?: SweepStore;
+	/** The learner's own browser for the browsing agent (browser agent stage
+	 *  3): one AgentBrowser per run, bound to the job's abort signal, plus the
+	 *  learner's starting places — injected by the composition root so this
+	 *  layer imports no server module. Absent = browse jobs fail honestly. */
+	browser?: {
+		forRun(signal: AbortSignal): AgentBrowser;
+		startingPlaces(): StartingPlace[];
+	};
 }
 
 export interface JobRunner {
@@ -163,6 +177,7 @@ const KIND_ROLE: Record<JobKind, ModelRole> = {
 	pdf: "pdfReader",
 	ap_index: "apIndexer",
 	sweep: "sweepMerger",
+	browse: "browser",
 };
 
 export function createJobRunner(deps: JobRunnerDeps): JobRunner {
@@ -229,6 +244,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		pdf: (jobId, engine, input, loop) => runPdfJob(jobId, engine, input, loop),
 		ap_index: (jobId, engine, input, loop) => runApIndexJob(jobId, engine, input, loop),
 		sweep: (jobId, engine, input, loop) => runSweepJob(jobId, engine, input, loop),
+		browse: (jobId, engine, input, loop) => runBrowseJob(jobId, engine, input, loop),
 	};
 
 	async function runJob(jobId: string, input?: JobToolInput): Promise<void> {
@@ -278,6 +294,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 							? { svg: "", notes: `FAILED: ${reason}` }
 							: job.kind === "ap_index"
 								? { brief: `Indexing failed: ${reason}`, indexed: [], failed: [], untagged: 0 }
+								: job.kind === "browse"
+									? { ok: false, goal: typeof (resolved as unknown as BrowseToolInput | undefined)?.goal === "string" ? (resolved as unknown as BrowseToolInput).goal : "", report: "", steps: 0, error: reason }
 								: job.kind === "sweep"
 									? { ok: false, mode: "initial", points: 0, leftOut: 0, coverage: emptyCoverage(), error: reason }
 									: {
@@ -697,6 +715,53 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	}
 
 	// ─── test material sweep (test prep, 2026-11-20) ─────────────────────────
+
+	// ─── browse (browser agent stage 3) ────────────────────────────────────────
+
+	async function runBrowseJob(
+		jobId: string,
+		model: PiEngine | undefined,
+		passedInput: JobToolInput | undefined,
+		loop: LoopContext,
+	): Promise<void> {
+		const ctx = jobContext(jobId);
+		if (!ctx) return;
+		const input = (passedInput ?? resolveInput(ctx.job, passedInput)) as BrowseToolInput | undefined;
+		const goal = typeof input?.goal === "string" ? input.goal.trim() : "";
+		const context = typeof input?.context === "string" && input.context.trim() ? input.context.trim() : undefined;
+		const fail = async (reason: string): Promise<void> => {
+			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
+			const failure: BrowseResult = { ok: false, goal, report: "", steps: 0, error: reason };
+			await finishJob(jobId, failure);
+		};
+		if (!goal) {
+			await fail("the browsing goal is unavailable");
+			return;
+		}
+		if (!deps.browser) {
+			await fail("the browser is not available in this app");
+			return;
+		}
+		try {
+			jobStore.updateJob(jobId, { activity: "Starting the browser" });
+			const { report, steps } = await runBrowseAgent({
+				engine: model,
+				browser: deps.browser.forRun(loop.abortSignal),
+				chatId: ctx.job.chatId,
+				goal,
+				context,
+				startingPlaces: deps.browser.startingPlaces(),
+				abortSignal: loop.abortSignal,
+				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+				onActivity: (line) => { if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity: line }); },
+			});
+			const result: BrowseResult = { ok: true, goal, report, steps };
+			await finishJob(jobId, result);
+		} catch (err) {
+			if (loop.abortSignal.aborted) return;
+			await fail(err instanceof Error ? err.message : String(err));
+		}
+	}
 
 	async function runSweepJob(
 		jobId: string,

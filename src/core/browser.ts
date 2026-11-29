@@ -28,6 +28,19 @@ export interface BrowserStatus {
 	dialog: BrowserDialog | null;
 	/** Why the real window is needed right now (e.g. a passkey prompt), else null. */
 	needsWindow: string | null;
+	/** The browsing agent, when one is running (stage 3). */
+	agent: BrowserAgentState | null;
+}
+
+export interface BrowserAgentState {
+	/** The chat that started the run. */
+	chatId: string;
+	/** The goal the tutor gave it. */
+	goal: string;
+	/** One line on what it is doing now, e.g. "Opening Modules". */
+	activity: string;
+	/** Set when it asked the learner to do something; cleared on hand back. */
+	waitingFor: string | null;
 }
 
 export type BrowserController = "owner" | "agent";

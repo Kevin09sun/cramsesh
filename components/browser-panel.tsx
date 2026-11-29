@@ -47,6 +47,10 @@ export function BrowserPanelProvider({ children }: { children: React.ReactNode }
 		} catch { /* keep the last known status; the next event heals it */ }
 	}, []);
 	useEffect(() => { void refresh(); }, [refresh]);
+	// A browsing run starting (or asking for the learner) opens the panel, so
+	// the learner can watch or step in without hunting for it.
+	const agentKey = status?.agent ? `${status.agent.chatId}|${status.agent.goal}|${status.agent.waitingFor ?? ""}` : null;
+	useEffect(() => { if (agentKey) setPanelOpen(true); }, [agentKey]);
 	useServerEvent("browser-changed", () => void refresh());
 	useServerResync(() => void refresh());
 	const act = useCallback(async (path: string, body?: object) => {
@@ -250,11 +254,25 @@ export function BrowserPanel() {
 				/>
 			</div>
 
+			{status.agent?.waitingFor && status.controller === "owner" && <div role="status" data-testid="browser-agent-request"
+				className="flex flex-col gap-2 border-t border-border bg-accent/40 px-3 py-2 text-xs">
+				<span><strong className="font-medium">The browsing agent needs you:</strong> {status.agent.waitingFor}</span>
+				<span className="text-muted-foreground">Do it here in the page (or in the real window), then press Hand back.</span>
+			</div>}
 			<footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
-				<span role="status">{status.controller === "agent" ? "The tutor is driving. Click in the page to take over." : "You're driving."}</span>
-				<Button type="button" size="xs" variant="ghost" className="cursor-pointer"
-					onClick={() => void run("/api/browser/act", { action: status.windowShown ? "hide-window" : "show-window" })}
-					data-testid="browser-window-toggle">{status.windowShown ? "Hide real window" : "Show real window"}</Button>
+				<span role="status" className="min-w-0">{
+					!status.agent ? "You're driving."
+						: status.controller === "agent" ? `The browsing agent is driving: ${status.agent.activity}. Click in the page to take over.`
+							: status.agent.waitingFor ? "The browsing agent is waiting for you."
+								: "You're driving. The browsing agent is paused."
+				}</span>
+				<span className="flex shrink-0 items-center gap-1">
+					{status.agent && status.controller === "owner" && <Button type="button" size="xs" variant="outline" className="cursor-pointer"
+						onClick={() => void run("/api/browser/act", { action: "hand-back" })} data-testid="browser-hand-back">Hand back</Button>}
+					<Button type="button" size="xs" variant="ghost" className="cursor-pointer"
+						onClick={() => void run("/api/browser/act", { action: status.windowShown ? "hide-window" : "show-window" })}
+						data-testid="browser-window-toggle">{status.windowShown ? "Hide real window" : "Show real window"}</Button>
+				</span>
 			</footer>
 		</>}
 		{error && <p role="alert" className="border-t border-border px-3 py-2 text-xs text-red-400">{error}</p>}

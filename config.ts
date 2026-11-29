@@ -65,7 +65,8 @@ export type ModelRole =
 	| "auditor"
 	| "sweepReader"
 	| "sweepExtractor"
-	| "sweepMerger";
+	| "sweepMerger"
+	| "browser";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction

@@ -27,6 +27,7 @@ const KIND_LABEL: Record<JobKind, string> = {
 	pdf: "PDF reader",
 	ap_index: "Indexing released papers",
 	sweep: "Reading your materials",
+	browse: "Browsing your class sites",
 };
 
 /**

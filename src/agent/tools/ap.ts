@@ -1948,6 +1948,8 @@ export function apTools(ctx: ApToolContext, enabled?: EnabledTools): Record<stri
 		find: findTool,
 		grep: grepTool,
 		...(jobs?.research ? { research: jobs.research } : {}),
+		// The browsing agent (browser agent stage 3): every tutor.
+		...(jobs?.browse ? { browse: jobs.browse } : {}),
 		...(visual ? { visual } : {}),
 		// Direct web tools: the settings `web` switch is the only toggle this
 		// registry reads.

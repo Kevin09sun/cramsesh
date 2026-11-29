@@ -18,7 +18,7 @@ const status = await import("../app/api/browser/route.ts");
 function fake(open = true) {
 	const calls: string[] = [];
 	const listeners = new Set<(f: { jpeg: Buffer; width: number; height: number }) => void>();
-	const status: BrowserStatus = { available: true, open, tabs: [], controller: "owner", windowShown: false, dialog: null, needsWindow: null };
+	const status: BrowserStatus = { available: true, open, tabs: [], controller: "owner", windowShown: false, dialog: null, needsWindow: null, agent: null };
 	const driver: Driver = {
 		async status() { return status; },
 		async open(url) { calls.push(`open ${url ?? ""}`); },
@@ -38,7 +38,7 @@ function fake(open = true) {
 		async answerDialog(accept, text) { calls.push(`dialog ${accept} ${text ?? ""}`); },
 	};
 	setBrowserDriverForTests(driver);
-	return { calls, emit: (jpeg: Buffer) => { for (const l of listeners) l({ jpeg, width: 100, height: 50 }); } };
+	return { calls, status, emit: (jpeg: Buffer) => { for (const l of listeners) l({ jpeg, width: 100, height: 50 }); } };
 }
 after(() => setBrowserDriverForTests(null));
 
@@ -60,6 +60,15 @@ test("act: every panel action reaches the driver", async () => {
 	];
 	for (const body of bodies) assert.equal((await act.POST(post(body))).status, 200, body.action);
 	assert.deepEqual(calls, ["input text", "navigate https://canvas.example/", "back", "forward", "reload", "new-tab ", "activate T1", "close-tab T1", "show", "hide", "dialog true x"]);
+});
+
+test("act: hand back resumes a paused browsing run and hides a real window it needed", async () => {
+	const { calls, status } = fake();
+	assert.equal((await act.POST(post({ action: "hand-back" }))).status, 400, "nothing to hand back to");
+	status.agent = { chatId: "c", goal: "g", activity: "Waiting for you", waitingFor: "Please sign in.", };
+	status.windowShown = true;
+	assert.equal((await act.POST(post({ action: "hand-back" }))).status, 200);
+	assert.deepEqual(calls, ["hide", "controller agent"]);
 });
 
 test("act: refuses cross-site requests, bad input, unsafe addresses and unknown actions", async () => {

@@ -132,7 +132,7 @@ test("PUT /api/settings/browser stores the places", async () => {
 // ─── Routes (fake high-level driver) ────────────────────────────────────────
 
 function fullStatus(open: boolean): BrowserStatus {
-	return { available: true, open, tabs: [], controller: "agent", windowShown: false, dialog: null, needsWindow: null };
+	return { available: true, open, tabs: [], controller: "agent", windowShown: false, dialog: null, needsWindow: null, agent: null };
 }
 
 function fakeDriver() {

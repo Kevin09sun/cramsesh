@@ -13,7 +13,7 @@ import { coverageLine, type SweepCoverage } from "../test-prep.ts";
 
 // ─── Async sub-agent jobs (docs/archive/vision.md §2.5; docs/archive/plan.md Wave 0 protocol) ────────────
 
-export type JobKind = "research" | "demo" | "visual" | "pdf" | "ap_index" | "sweep";
+export type JobKind = "research" | "demo" | "visual" | "pdf" | "ap_index" | "sweep" | "browse";
 export type JobStatus = "running" | "done" | "error";
 
 export interface JobRecord {
@@ -298,8 +298,26 @@ export interface SweepResult {
 	error?: string;
 }
 
+/** The browsing agent job (browser agent stage 3): one goal, run in the
+ *  learner's own Chrome; it only looks and reads. */
+export interface BrowseToolInput {
+	goal: string;
+	/** Class, unit, test date — anything that helps it look in the right place. */
+	context?: string;
+}
+
+/** What the browsing agent reports back. ok=false carries the failure reason. */
+export interface BrowseResult {
+	ok: boolean;
+	goal: string;
+	report: string;
+	/** Agent actions used (page views, clicks, scrolls). */
+	steps: number;
+	error?: string;
+}
+
 /** Every sub-agent result shape (the kinds' union). */
-export type SubagentResult = ResearchResult | DemoResult | VisualResult | PdfResult | ApIndexResult | SweepResult;
+export type SubagentResult = ResearchResult | DemoResult | VisualResult | PdfResult | ApIndexResult | SweepResult | BrowseResult;
 
 // ─── Sub-agent steer messages (THE ASYNC PROTOCOL §3–4) ─────────────────────
 //
@@ -383,6 +401,9 @@ export function isSubagentFailure(kind: JobKind, result: SubagentResult): boolea
 	if (kind === "sweep") {
 		return !(result as SweepResult).ok;
 	}
+	if (kind === "browse") {
+		return !(result as BrowseResult).ok;
+	}
 	const r = result as VisualResult;
 	return typeof r.svg !== "string" || r.svg.length === 0;
 }
@@ -400,6 +421,12 @@ function steerText(kind: JobKind, result: SubagentResult): string {
 			return `${(result as PdfResult).brief}\n\nContinue with what you can establish from the session and flag the gap to the learner.`;
 		if (kind === "ap_index")
 			return `${(result as ApIndexResult).brief}\n\nContinue with what you can establish from the session and flag the gap to the learner.`;
+		if (kind === "browse")
+			return `Browsing failed: ${
+				(result as BrowseResult).error ?? "unknown error"
+			}
+
+Tell the learner plainly what couldn't be done and what they can do about it (for example, sign in through the Browser panel), then continue.`;
 		if (kind === "sweep")
 			return `Sweep failed: ${
 				(result as SweepResult).error ?? "unknown error"
@@ -408,6 +435,10 @@ function steerText(kind: JobKind, result: SubagentResult): string {
 	}
 	if (kind === "research")
 		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
+	if (kind === "browse")
+		return `Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:
+
+${(result as BrowseResult).report}`;
 	if (kind === "pdf")
 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;
 	if (kind === "ap_index")
@@ -483,6 +514,8 @@ function abortText(kind: JobKind): string {
 		return "The PDF reading job was aborted by the learner — no brief is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).";
 	if (kind === "ap_index")
 		return "The paper-indexing job was aborted by the learner — no index is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).";
+	if (kind === "browse")
+		return "The browsing job was stopped by the learner — no report is coming. Acknowledge it in one line and continue without it (offer to try again if they want).";
 	if (kind === "sweep")
 		return "The material sweep was aborted by the learner — no plan is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).";
 	return "The figure job was aborted by the learner — no figure is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).";

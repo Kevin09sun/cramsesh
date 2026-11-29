@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { ActivityIcon, BotIcon, FileTextIcon, GlobeIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CallUsage, JobKind, JobRecord } from "@/src/core";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
@@ -285,6 +285,7 @@ const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 	pdf: FileTextIcon, // sources v0 — type-forced entry (JobKind grew "pdf")
 	ap_index: FileTextIcon, // AP prep stage 2 — type-forced entry (JobKind grew "ap_index")
 	sweep: FileTextIcon, // test material sweep — type-forced entry (JobKind grew "sweep")
+	browse: GlobeIcon, // browser agent stage 3
 };
 
 /** Abort states per blob id: pending (fired) / failed (backend absent). */
@@ -407,7 +408,9 @@ function ActivityBlobRow({
 								? "Paper indexer"
 								: blob.jobKind === "sweep"
 									? "Reading your materials"
-									: "Sub-agent";
+									: blob.jobKind === "browse"
+										? "Browsing agent"
+										: "Sub-agent";
 	return (
 		<div
 			data-testid={`activity-blob-${blob.process}`}

@@ -98,3 +98,17 @@ date, or anything else that helps it look in the right place."
   learner in the panel pauses the agent until **Hand back**.
 - Model: the new **Browse** slot in Settings → Models; when it's empty the
   cheap slot is used (today DeepSeek flash).
+
+## 6. Job messages (approved 2026-11-28)
+
+- Finished (tutor reads, followed by the report): "Browsing finished — the
+  browsing agent's report follows. Use what it found, and give the learner the
+  page links when you refer to them:"
+- Failed: "Browsing failed: <reason>\n\nTell the learner plainly what couldn't
+  be done and what they can do about it (for example, sign in through the
+  Browser panel), then continue."
+- Stopped by the learner: "The browsing job was stopped by the learner — no
+  report is coming. Acknowledge it in one line and continue without it (offer
+  to try again if they want)."
+- Out of steps (agent reads): "You have used all your steps. Call done now with
+  what you found and what you did not get to."

@@ -52,6 +52,9 @@ export const BACKGROUND_MODEL_ROLES = [
 	"visualMaker",
 	"extractor",
 	"auditor",
+	// The browsing agent (browser agent stage 3): Settings → Models shows it
+	// as the "Browse" row; unset, it runs on the Cheap slot.
+	"browser",
 ] as const;
 
 export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
@@ -340,6 +343,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	sweepReader: "vision",
 	sweepExtractor: "cheap",
 	sweepMerger: "strong",
+	browser: "cheap",
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login

@@ -58,6 +58,15 @@ export async function POST(request: Request): Promise<Response> {
 			await driver.closeTab(tab);
 			return null;
 		},
+		// The learner gives the wheel back to a paused browsing run; a real window
+		// brought up for a sign-in goes back out of sight.
+		async "hand-back"() {
+			const status = await driver.status();
+			if (!status.agent) return "No browsing agent is waiting.";
+			if (status.windowShown) await driver.hideWindow();
+			driver.setController("agent");
+			return null;
+		},
 		async "show-window"() { await driver.showWindow(); return null; },
 		async "hide-window"() { await driver.hideWindow(); return null; },
 		async dialog(b) {

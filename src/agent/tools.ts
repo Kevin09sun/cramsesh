@@ -16,7 +16,7 @@ import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { ApIndexToolInput, JobRecord, SweepToolInput } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
 import type { SearchProvider } from "../core/search.ts";
-import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
+import { jobTools, type BrowseInput, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
 import { proberGraphTools } from "./tools/graph.ts";
@@ -271,7 +271,7 @@ export interface ProberToolContext extends ProbeDoneContext {
 	/** Creates the job record (deduped by toolCallId). */
 	jobStore: JobStore;
 	/** Fire the background runner for a freshly created job. */
-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput) => void;
+	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput | BrowseInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
 	/** Direct web tools (2026-11-12): the live search provider seam. Present
@@ -344,6 +344,8 @@ export function createProberTools(
 				// context). Same user-toggle filtering as the teacher; research
 				// remains available without a search-provider key.
 				...(jobs.research ? { research: jobs.research } : {}),
+				// The browsing agent (stage 3): every tutor, every phase.
+				...(jobs.browse ? { browse: jobs.browse } : {}),
 				pdf: jobs.pdf!,
 				// Direct web tools (2026-11-12): the same web_search/web_fetch
 				// the researcher runs. tutorWebTools owns the settings `web`
@@ -415,7 +417,7 @@ export interface TeacherToolContext extends PlanToolContext {
 	/** Fire the background runner for a freshly created job. The tool input
 	 *  rides along — the spawn fires mid-stream, before the tool part is
 	 *  persisted to the transcript (a transcript scan would race it). */
-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput) => void;
+	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput | BrowseInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
 	/** Direct web tools (2026-11-12): the live search provider seam. Present
