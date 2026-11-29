@@ -174,6 +174,25 @@ export function browserProfileLocation(
 	return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "cramsesh", "browser-profile");
 }
 
+/**
+ * Files the browsing agent saves for a Teach/Practice chat (browser agent
+ * stage 4): a private per-chat folder in the OS local app-data folder,
+ * beside the browser profile — never the synced data folder; deleted with
+ * the chat. LH_CHAT_FILES_DIR relocates the root (tests).
+ */
+export function chatFilesLocation(
+	chatId: string,
+	env: Record<string, string | undefined> = process.env,
+	platform: NodeJS.Platform = process.platform,
+	home: string = os.homedir(),
+): string {
+	if (!/^[\w-]{1,128}$/.test(chatId)) throw new Error("Invalid chat id for a files folder.");
+	const root = env.LH_CHAT_FILES_DIR
+		? path.resolve(env.LH_CHAT_FILES_DIR)
+		: path.join(path.dirname(browserProfileLocation({ ...env, LH_BROWSER_PROFILE_DIR: undefined }, platform, home)), "chat-files");
+	return path.join(root, chatId);
+}
+
 export const AUTH_FILE = process.env.LH_AUTH_FILE
 	? path.resolve(process.env.LH_AUTH_FILE)
 	: path.join(ROOT, "auth.json");

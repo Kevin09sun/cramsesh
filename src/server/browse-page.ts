@@ -13,9 +13,32 @@
  *   classification lives in src/core/browse-safety.ts.
  */
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { BrowserTab } from "../core/browser.ts";
 import { agentNavigationReason, classifyClick } from "../core/browse-safety.ts";
-import { BrowseRefusal, BrowseStopped, type AgentBrowser, type PageElement, type PageSnapshot } from "./browse-page.contract.ts";
+import {
+	BrowseRefusal,
+	BrowseStopped,
+	type AgentBrowser,
+	type PageElement,
+	type PageSnapshot,
+	type ProblemInput,
+	type SaveTarget,
+	type SavedItem,
+} from "./browse-page.contract.ts";
+import {
+	MAX_DOWNLOAD_BYTES,
+	classifyResponseFile,
+	exportUrlFor,
+	headerValue,
+	looksLikeHtml,
+	problemsFilename,
+	sanitizeWindowsFilename,
+	uniqueFilename,
+	validateDownloadedFile,
+} from "./browse-save.ts";
 import type { CdpConnection, CdpResult } from "./cdp-client.ts";
 import {
 	agentAttachedSessions,
@@ -38,6 +61,14 @@ const DESCRIBE_CONCURRENCY = 25;
 const FALLBACK_VIEWPORT = { width: 1280, height: 900 };
 const DOWNLOAD_OUTCOME = "That's a file; saving files comes later — note its name and link in your report.";
 const BLOCKER_FLAG = "__cramseshAgentBlocker";
+
+// Saving (stage 4): one download at a time through Chrome, then move the
+// result into the run's folder. Chrome gets 20 s to start and 120 s to finish.
+const FETCH_TIMEOUT_MS = 30_000;
+const DOWNLOAD_START_TIMEOUT_MS = 20_000;
+const DOWNLOAD_COMPLETE_TIMEOUT_MS = 120_000;
+const MAX_PROBLEMS = 40;
+const MAX_PROBLEM_TEXT = 8_000;
 
 /** Roles the agent may see and (mostly) click. */
 const INTERACTIVE_ROLES = new Set([
@@ -494,14 +525,94 @@ const BLOCKER_SCRIPT = `(() => {
 	} catch (error) {}
 })();`;
 
+// ─── Figure capture boxes (stage 4) ─────────────────────────────────────────
+
+interface CaptureBox {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+/** The bounding box of a flat [x,y,…] quad, or null when malformed. */
+function boxFromQuad(quad: unknown): CaptureBox | null {
+	if (!Array.isArray(quad) || quad.length < 8) return null;
+	const xs: number[] = [];
+	const ys: number[] = [];
+	for (let index = 0; index + 1 < quad.length; index += 2) {
+		const x = quad[index];
+		const y = quad[index + 1];
+		if (typeof x === "number" && typeof y === "number") {
+			xs.push(x);
+			ys.push(y);
+		}
+	}
+	if (xs.length === 0 || ys.length === 0) return null;
+	const minX = Math.min(...xs);
+	const maxX = Math.max(...xs);
+	const minY = Math.min(...ys);
+	const maxY = Math.max(...ys);
+	if (![minX, minY, maxX, maxY].every(Number.isFinite)) return null;
+	const width = maxX - minX;
+	const height = maxY - minY;
+	if (width <= 0 || height <= 0) return null;
+	return { x: minX, y: minY, width, height };
+}
+
+function boxFromQuads(result: CdpResult | null): CaptureBox | null {
+	const quads = result && Array.isArray(result.quads) ? result.quads : [];
+	return boxFromQuad(quads[0]);
+}
+
+function boxFromBoxModel(result: CdpResult | null): CaptureBox | null {
+	const model = asRecord(result?.model);
+	if (!model) return null;
+	// Prefer the border box, then content, then padding.
+	for (const key of ["border", "content", "padding"]) {
+		const box = boxFromQuad(model[key]);
+		if (box) return box;
+	}
+	return null;
+}
+
+/** Move a staged download into the save folder (copy across volumes). */
+function moveFile(from: string, to: string): void {
+	try {
+		fs.renameSync(from, to);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "EXDEV" && code !== "EPERM" && code !== "EACCES") throw error;
+		fs.copyFileSync(from, to);
+		fs.rmSync(from, { force: true });
+	}
+}
+
 // ─── The engine ─────────────────────────────────────────────────────────────
 
-export function agentBrowser(signal: AbortSignal): AgentBrowser {
+/** Test seams for the save flow's timers (production uses the constants). */
+export interface AgentBrowserOptions {
+	fetchTimeoutMs?: number;
+	downloadStartTimeoutMs?: number;
+	downloadCompleteTimeoutMs?: number;
+	maxDownloadBytes?: number;
+	now?: () => Date;
+}
+
+export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions = {}): AgentBrowser {
+	const fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+	const downloadStartTimeoutMs = options.downloadStartTimeoutMs ?? DOWNLOAD_START_TIMEOUT_MS;
+	const downloadCompleteTimeoutMs = options.downloadCompleteTimeoutMs ?? DOWNLOAD_COMPLETE_TIMEOUT_MS;
+	const maxDownloadBytes = options.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES;
+	const now = options.now ?? (() => new Date());
 	/** ref → backendNodeId, valid until the next snapshot. */
 	const refs = new Map<number, number>();
 	const byRef = new Map<number, PageElement>();
 	/** sessionId → identifier of the installed blocker script. */
 	const blockerScripts = new Map<string, string>();
+	/** Where this run saves (null = saving refused), set by begin. */
+	let saveTarget: SaveTarget | null = null;
+	/** The run's private download staging folder, created on first save. */
+	let stagingDir: string | null = null;
 
 	function stoppedReason(): Error | null {
 		if (signal.aborted) return new BrowseStopped("The run was stopped.");
@@ -748,8 +859,10 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 		return `Switched to ${named(location.title)} — ${location.url}`;
 	}
 
-	async function begin(chatId: string, goal: string): Promise<void> {
+	async function begin(chatId: string, goal: string, save: SaveTarget | null): Promise<void> {
 		if (agentState() !== null) throw new BrowseRefusal("The browser is busy with another request.");
+		saveTarget = save;
+		stagingDir = null;
 		await browserDriver().open();
 		browserDriver().setController("agent");
 		setAgentState({ chatId, goal, activity: "Starting", waitingFor: null });
@@ -764,7 +877,18 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 			if (conn) await conn.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
 			await removeBlockers();
 		} finally {
-			// Whatever cleanup threw, the wheel always goes back to the owner.
+			// Whatever cleanup threw, the wheel always goes back to the owner
+			// and this run's staging folder is gone.
+			const staging = stagingDir;
+			stagingDir = null;
+			saveTarget = null;
+			if (staging) {
+				try {
+					fs.rmSync(staging, { recursive: true, force: true });
+				} catch (error) {
+					console.warn(`[browse] could not remove the download staging folder ${staging}:`, error);
+				}
+			}
 			setAgentState(null);
 			browserDriver().setController("owner");
 		}
@@ -789,5 +913,500 @@ export function agentBrowser(signal: AbortSignal): AgentBrowser {
 		if (resumed) setAgentState({ ...resumed, waitingFor: null });
 	}
 
-	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner };
+	// ─── Saving (stage 4) ────────────────────────────────────────────────────
+
+	type DownloadOutcome =
+		| { kind: "file"; path: string; suggestedFilename: string }
+		| { kind: "refused"; reason: string };
+
+	/**
+	 * Allow downloads into `staging` and open `url` in a background tab, then
+	 * wait for Chrome's download events. The caller sets/restores the download
+	 * behaviour; this only runs the one target and its events.
+	 */
+	function downloadViaChrome(conn: CdpConnection, url: string, staging: string): Promise<DownloadOutcome> {
+		let targetId = "";
+		return new Promise<DownloadOutcome>((resolve) => {
+			let guid = "";
+			let suggestedFilename = "";
+			let settled = false;
+			let startTimer: ReturnType<typeof setTimeout> | null = null;
+			let completeTimer: ReturnType<typeof setTimeout> | null = null;
+			const unsubs: Array<() => void> = [];
+
+			const cleanup = (): void => {
+				if (startTimer) clearTimeout(startTimer);
+				if (completeTimer) clearTimeout(completeTimer);
+				startTimer = null;
+				completeTimer = null;
+				for (const unsubscribe of unsubs) unsubscribe();
+			};
+			const finish = (outcome: DownloadOutcome): void => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				resolve(outcome);
+			};
+
+			unsubs.push(
+				conn.on("Browser.downloadWillBegin", (params) => {
+					const eventGuid = typeof params.guid === "string" ? params.guid : "";
+					if (!eventGuid) return;
+					guid = eventGuid;
+					suggestedFilename = typeof params.suggestedFilename === "string" ? params.suggestedFilename : "";
+					if (startTimer) {
+						clearTimeout(startTimer);
+						startTimer = null;
+					}
+					if (!completeTimer) {
+						completeTimer = setTimeout(() => {
+							finish({ kind: "refused", reason: "The file took too long to download." });
+						}, downloadCompleteTimeoutMs);
+						completeTimer.unref?.();
+					}
+				}),
+			);
+			unsubs.push(
+				conn.on("Browser.downloadProgress", (params) => {
+					const eventGuid = typeof params.guid === "string" ? params.guid : "";
+					if (guid && eventGuid && eventGuid !== guid) return;
+					const state = typeof params.state === "string" ? params.state : "";
+					if (state === "canceled") {
+						finish({ kind: "refused", reason: "The file couldn't be downloaded." });
+						return;
+					}
+					if (state !== "completed") return;
+					const explicit = typeof params.filePath === "string" ? params.filePath : "";
+					const file = explicit || (guid ? path.join(staging, guid) : "");
+					if (!file) {
+						finish({ kind: "refused", reason: "The download didn't finish." });
+						return;
+					}
+					finish({ kind: "file", path: file, suggestedFilename });
+				}),
+			);
+			// A redirect into mail/account/password pages is refused, like every
+			// other navigation. about:blank and other non-web initial states are
+			// not a navigation; ignore them.
+			unsubs.push(
+				conn.on("Target.targetInfoChanged", (params) => {
+					const info = asRecord(params.targetInfo);
+					const id = typeof info?.targetId === "string" ? info.targetId : "";
+					if (!targetId || id !== targetId) return;
+					const state = typeof info?.url === "string" ? info.url : "";
+					if (!/^https?:/i.test(state)) return;
+					const reason = agentNavigationReason(state);
+					if (reason) finish({ kind: "refused", reason });
+				}),
+			);
+
+			startTimer = setTimeout(() => {
+				finish({ kind: "refused", reason: "No download started — the file may need the learner to sign in." });
+			}, downloadStartTimeoutMs);
+			startTimer.unref?.();
+
+			conn
+				.send("Target.createTarget", { url, background: true })
+				.then((result) => {
+					targetId = typeof result.targetId === "string" ? result.targetId : "";
+					// A timeout/refusal may already have settled before the target
+					// id arrived; close it now so nothing is left open.
+					if (settled && targetId) void conn.send("Target.closeTarget", { targetId }).catch(() => {});
+				})
+				.catch(() => finish({ kind: "refused", reason: "Couldn't open the file link." }));
+		}).then(async (outcome) => {
+			if (targetId) await conn.send("Target.closeTarget", { targetId }).catch(() => {});
+			return outcome;
+		});
+	}
+
+	type FetchSaveOutcome =
+		| { kind: "saved"; name: string; path: string }
+		| { kind: "fallback" };
+
+	/**
+	 * Read the file at `url` at the network layer, so a linked PDF (which
+	 * Chrome would show in its viewer) is still saved. A fresh background
+	 * target navigates to the URL with Fetch intercepting Document responses:
+	 * SSO redirects are followed (and checked), the final body is captured,
+	 * validated and written, then the request is aborted so nothing renders.
+	 * Resolves "fallback" when no Document response was seen (a download
+	 * started directly) — the caller then uses Chrome's download manager.
+	 */
+	async function saveViaFetch(
+		conn: CdpConnection,
+		url: string,
+		staging: string,
+		target: SaveTarget,
+		pageTitle: string,
+	): Promise<FetchSaveOutcome> {
+		let targetId = "";
+		let sessionId = "";
+		try {
+			const created = await conn.send("Target.createTarget", { url: "about:blank", background: true });
+			targetId = typeof created.targetId === "string" ? created.targetId : "";
+			if (!targetId) return { kind: "fallback" };
+			const attached = await conn.send("Target.attachToTarget", { targetId, flatten: true });
+			sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
+			if (!sessionId) return { kind: "fallback" };
+			await conn.send("Page.enable", {}, sessionId).catch(() => {});
+			await conn.send(
+				"Fetch.enable",
+				{ patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }] },
+				sessionId,
+			);
+
+			const outcome = await new Promise<FetchSaveOutcome | { kind: "refused"; reason: string }>((resolve) => {
+				let settled = false;
+				let timer: ReturnType<typeof setTimeout> | null = null;
+				let unsubscribe = (): void => {};
+				const settle = (value: FetchSaveOutcome | { kind: "refused"; reason: string }): void => {
+					if (settled) return;
+					settled = true;
+					if (timer) clearTimeout(timer);
+					unsubscribe();
+					resolve(value);
+				};
+				const abort = (requestId: string): Promise<unknown> =>
+					conn.send("Fetch.failRequest", { requestId, errorReason: "Aborted" }, sessionId).catch(() => {});
+
+				const handlePaused = async (params: CdpResult): Promise<void> => {
+					if (settled) return;
+					const requestId = typeof params.requestId === "string" ? params.requestId : "";
+					if (!requestId) return;
+					const request = asRecord(params.request);
+					const requestUrl = typeof request?.url === "string" && request.url ? request.url : url;
+					const navigationReason = agentNavigationReason(requestUrl);
+					if (navigationReason) {
+						await abort(requestId);
+						settle({ kind: "refused", reason: navigationReason });
+						return;
+					}
+					const headers = params.responseHeaders;
+					const status = typeof params.responseStatusCode === "number" ? params.responseStatusCode : 0;
+					if (status >= 300 && status < 400) {
+						// SSO redirects are fine; an off-limits/attempt destination is not.
+						const location = headerValue(headers, "location");
+						if (location) {
+							let next = location;
+							try {
+								next = new URL(location, requestUrl).href;
+							} catch {
+								/* keep the raw value: the rule below refuses it */
+							}
+							const reason = agentNavigationReason(next);
+							if (reason) {
+								await abort(requestId);
+								settle({ kind: "refused", reason });
+								return;
+							}
+						}
+						await conn.send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
+						return;
+					}
+					if (status < 200 || status >= 300) {
+						await abort(requestId);
+						settle({ kind: "refused", reason: status ? `The file link answered ${status}.` : "The file link answered with an error." });
+						return;
+					}
+
+					const contentType = headerValue(headers, "content-type");
+					const disposition = headerValue(headers, "content-disposition");
+					const info = classifyResponseFile(requestUrl, contentType, disposition, pageTitle);
+					const notAFile = "That link opened a page, not a file. If it needs a sign-in, ask the learner.";
+					if (info.kind === "html") {
+						await abort(requestId);
+						settle({ kind: "refused", reason: notAFile });
+						return;
+					}
+					if (info.kind === "other") {
+						await abort(requestId);
+						settle({ kind: "refused", reason: "That link isn't a file that can be saved." });
+						return;
+					}
+					const declared = Number(headerValue(headers, "content-length"));
+					if (Number.isFinite(declared) && declared > maxDownloadBytes) {
+						await abort(requestId);
+						settle({ kind: "refused", reason: "That file is too large to save (over 50 MB)." });
+						return;
+					}
+
+					let body: CdpResult;
+					try {
+						body = await conn.send("Fetch.getResponseBody", { requestId }, sessionId);
+					} catch {
+						// A download response has no readable body; let Chrome's
+						// download manager handle it.
+						await abort(requestId);
+						settle({ kind: "fallback" });
+						return;
+					}
+					const encoded = typeof body.body === "string" ? body.body : "";
+					const bytes = body.base64Encoded === true ? Buffer.from(encoded, "base64") : Buffer.from(encoded, "utf-8");
+					if (bytes.length > maxDownloadBytes) {
+						await abort(requestId);
+						settle({ kind: "refused", reason: "That file is too large to save (over 50 MB)." });
+						return;
+					}
+					if (bytes.length === 0) {
+						await abort(requestId);
+						settle({ kind: "refused", reason: "The file was empty." });
+						return;
+					}
+					if (looksLikeHtml(bytes)) {
+						await abort(requestId);
+						settle({ kind: "refused", reason: notAFile });
+						return;
+					}
+
+					const tempPath = path.join(staging, `fetch-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+					try {
+						fs.writeFileSync(tempPath, bytes);
+					} catch {
+						await abort(requestId);
+						settle({ kind: "refused", reason: "The file couldn't be saved to this computer." });
+						return;
+					}
+					const verdict = validateDownloadedFile(tempPath, info.name, maxDownloadBytes);
+					if (!verdict.ok) {
+						fs.rmSync(tempPath, { force: true });
+						await abort(requestId);
+						settle({ kind: "refused", reason: verdict.reason });
+						return;
+					}
+					const finalName = uniqueFilename(target.dir, info.name);
+					const finalPath = path.join(target.dir, finalName);
+					try {
+						moveFile(tempPath, finalPath);
+					} catch {
+						fs.rmSync(tempPath, { force: true });
+						await abort(requestId);
+						settle({ kind: "refused", reason: "The file couldn't be saved to this computer." });
+						return;
+					}
+					// The bytes are ours now; do not let the page render them.
+					await abort(requestId);
+					settle({ kind: "saved", name: finalName, path: finalPath });
+				};
+
+				unsubscribe = conn.on(
+					"Fetch.requestPaused",
+					(params) => {
+						void handlePaused(params).catch((error) => settle({ kind: "refused", reason: error instanceof Error ? error.message : String(error) }));
+					},
+					sessionId,
+				);
+				timer = setTimeout(() => settle({ kind: "fallback" }), fetchTimeoutMs);
+				timer.unref?.();
+				conn.send("Page.navigate", { url }, sessionId).catch(() => {
+					/* a direct download may abort the navigation; the fallback handles it */
+				});
+			});
+			if (outcome.kind === "refused") throw new BrowseRefusal(outcome.reason);
+			return outcome;
+		} finally {
+			if (sessionId) await conn.send("Fetch.disable", {}, sessionId).catch(() => {});
+			if (targetId) await conn.send("Target.closeTarget", { targetId }).catch(() => {});
+		}
+	}
+
+	function requireSaveTarget(): SaveTarget {
+		if (!saveTarget) throw new BrowseRefusal("Saving isn't available for this request.");
+		return saveTarget;
+	}
+
+	function ensureStagingDir(): string {
+		if (!stagingDir) stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), "cramsesh-save-"));
+		return stagingDir;
+	}
+
+	async function saveFile(ref: number): Promise<SavedItem> {
+		await waitForWheel();
+		const target = requireSaveTarget();
+		const element = byRef.get(ref);
+		const backendNodeId = refs.get(ref);
+		if (element === undefined || backendNodeId === undefined) {
+			throw new BrowseRefusal("That number isn't on the latest snapshot; take a new snapshot.");
+		}
+		const href = element.href;
+		if (!href) throw new BrowseRefusal("That item isn't a file link.");
+		const hrefReason = agentNavigationReason(href);
+		if (hrefReason) throw new BrowseRefusal(hrefReason);
+		const downloadUrl = exportUrlFor(href);
+		const downloadReason = agentNavigationReason(downloadUrl);
+		if (downloadReason) throw new BrowseRefusal(downloadReason);
+
+		fs.mkdirSync(target.dir, { recursive: true });
+		const staging = ensureStagingDir();
+		// A previous save in this run must not leave a file to be mistaken for
+		// this one.
+		for (const name of fs.readdirSync(staging)) fs.rmSync(path.join(staging, name), { recursive: true, force: true });
+
+		const tab = await requireSession();
+		// First read the file at the network layer: a linked PDF opens in
+		// Chrome's viewer, so the download manager never sees it.
+		const sourceLocation = await readLocation(tab.conn, tab.sessionId);
+		const fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, sourceLocation.title);
+		if (fetched.kind === "saved") {
+			return { kind: "file", name: fetched.name, path: fetched.path, source: href };
+		}
+
+		// Fallback: the URL started a download rather than a document.
+		let outcome: DownloadOutcome;
+		try {
+			await tab.conn.send("Browser.setDownloadBehavior", {
+				behavior: "allowAndName",
+				downloadPath: staging,
+				eventsEnabled: true,
+			});
+			outcome = await downloadViaChrome(tab.conn, downloadUrl, staging);
+		} finally {
+			// Whatever happened, downloads go back to denied while the run is
+			// still active (end() restores the owner's default).
+			if (agentState() !== null) {
+				const live = agentConnection();
+				if (live) await live.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+			}
+		}
+		if (outcome.kind === "refused") throw new BrowseRefusal(outcome.reason);
+
+		let size = 0;
+		try {
+			size = fs.statSync(outcome.path).size;
+		} catch {
+			throw new BrowseRefusal("The download didn't finish.");
+		}
+		if (size > maxDownloadBytes) {
+			fs.rmSync(outcome.path, { force: true });
+			throw new BrowseRefusal("That file is too large to save (over 50 MB).");
+		}
+
+		const fallback = (() => {
+			try {
+				return decodeURIComponent(path.basename(new URL(downloadUrl).pathname));
+			} catch {
+				return "";
+			}
+		})();
+		const suggested = outcome.suggestedFilename.trim() || element.name.trim() || fallback || "download";
+		const cleanName = sanitizeWindowsFilename(suggested);
+		const verdict = validateDownloadedFile(outcome.path, cleanName, maxDownloadBytes);
+		if (!verdict.ok) {
+			fs.rmSync(outcome.path, { force: true });
+			throw new BrowseRefusal(verdict.reason);
+		}
+		const finalName = uniqueFilename(target.dir, cleanName);
+		const finalPath = path.join(target.dir, finalName);
+		moveFile(outcome.path, finalPath);
+		return { kind: "file", name: finalName, path: finalPath, source: href };
+	}
+
+	interface NormalizedProblem {
+		label: string;
+		text: string;
+		figures: number[];
+	}
+
+	function normalizeProblems(problems: ProblemInput[]): NormalizedProblem[] {
+		if (!Array.isArray(problems) || problems.length < 1 || problems.length > MAX_PROBLEMS) {
+			throw new BrowseRefusal(`Give between 1 and ${MAX_PROBLEMS} problems.`);
+		}
+		return problems.map((problem) => {
+			const text = typeof problem?.text === "string" ? problem.text : "";
+			if (text.trim().length === 0) throw new BrowseRefusal("Every problem needs its text.");
+			if (text.length > MAX_PROBLEM_TEXT) throw new BrowseRefusal(`That problem is too long (over ${MAX_PROBLEM_TEXT.toLocaleString("en-US")} characters).`);
+			const label = typeof problem?.label === "string" ? problem.label.replace(/\s+/g, " ").trim() : "";
+			const figures: number[] = [];
+			if (Array.isArray(problem?.figures)) {
+				for (const figure of problem.figures) {
+					if (!Number.isInteger(figure) || figure < 1) throw new BrowseRefusal("A picture number isn't valid; take a new snapshot.");
+					figures.push(figure);
+				}
+			}
+			return { label, text, figures };
+		});
+	}
+
+	/** Capture one snapshot element as a PNG, clipped to its box. */
+	async function captureFigure(conn: CdpConnection, sessionId: string, backendNodeId: number): Promise<Buffer> {
+		await conn.send("DOM.scrollIntoViewIfNeeded", { backendNodeId }, sessionId).catch(() => {});
+		let box = boxFromQuads(await conn.send("DOM.getContentQuads", { backendNodeId }, sessionId).catch(() => null));
+		if (!box) box = boxFromBoxModel(await conn.send("DOM.getBoxModel", { backendNodeId }, sessionId).catch(() => null));
+		if (!box) throw new BrowseRefusal("That picture can't be captured right now; take a new snapshot.");
+		const shot = await conn.send(
+			"Page.captureScreenshot",
+			{
+				format: "png",
+				clip: { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 },
+				captureBeyondViewport: true,
+			},
+			sessionId,
+		);
+		const data = typeof shot.data === "string" ? shot.data : "";
+		if (!data) throw new BrowseRefusal("That picture couldn't be captured; take a new snapshot.");
+		return Buffer.from(data, "base64");
+	}
+
+	async function saveProblems(problems: ProblemInput[]): Promise<SavedItem> {
+		await waitForWheel();
+		const target = requireSaveTarget();
+		const list = normalizeProblems(problems);
+		const tab = await requireSession();
+
+		// Every figure must be on the latest snapshot. Check all of them before
+		// writing anything, so a bad number leaves the folder untouched.
+		const unknown = new Set<number>();
+		for (const problem of list) {
+			for (const figure of problem.figures) {
+				if (!refs.has(figure) || !byRef.has(figure)) unknown.add(figure);
+			}
+		}
+		if (unknown.size > 0) {
+			throw new BrowseRefusal(`That number isn't on the latest snapshot: ${[...unknown].sort((a, b) => a - b).join(", ")}; take a new snapshot.`);
+		}
+
+		const location = await readLocation(tab.conn, tab.sessionId);
+		const date = now();
+		fs.mkdirSync(target.dir, { recursive: true });
+		const finalName = uniqueFilename(target.dir, problemsFilename(location.title, date));
+		const base = finalName.slice(0, -3); // strip ".md"
+		const mdPath = path.join(target.dir, finalName);
+
+		// Capture every figure into memory first; only then write.
+		const figures: Array<{ path: string; data: Buffer }> = [];
+		const parts: string[] = [];
+		let figureNumber = 0;
+		for (let index = 0; index < list.length; index++) {
+			const problem = list[index]!;
+			const heading = problem.label || `Problem ${index + 1}`;
+			parts.push(`## ${heading}\n\n${problem.text}\n`);
+			for (const ref of problem.figures) {
+				figureNumber++;
+				const backendNodeId = refs.get(ref);
+				if (backendNodeId === undefined) throw new BrowseRefusal("That picture isn't on the latest snapshot; take a new snapshot.");
+				const png = await captureFigure(tab.conn, tab.sessionId, backendNodeId);
+				const figureName = `${base}-fig-${figureNumber}.png`;
+				figures.push({ path: path.join(target.dir, figureName), data: png });
+				parts.push(`![Figure ${figureNumber}](${figureName})\n`);
+			}
+		}
+
+		const title = location.title.trim() || "the page";
+		const markdown = `# Problems from ${title}\n\nSource: ${location.url}\nSaved: ${date.toISOString()}\n\n${parts.join("\n")}`.trimEnd() + "\n";
+		const written: string[] = [];
+		try {
+			for (const figure of figures) {
+				fs.writeFileSync(figure.path, figure.data);
+				written.push(figure.path);
+			}
+			fs.writeFileSync(mdPath, markdown, "utf-8");
+		} catch {
+			for (const file of written) fs.rmSync(file, { force: true });
+			fs.rmSync(mdPath, { force: true });
+			throw new BrowseRefusal("The problems couldn't be saved to this computer.");
+		}
+		return { kind: "problems", name: finalName, path: mdPath, source: location.url };
+	}
+
+	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, saveFile, saveProblems };
 }

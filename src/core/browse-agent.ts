@@ -25,6 +25,33 @@ export interface PageSnapshot {
 	screenshot?: string;
 }
 
+/** Something the agent saved during a run (browser agent stage 4). */
+export interface SavedItem {
+	kind: "file" | "problems";
+	/** File name as saved (e.g. "Unit 4 Study Guide.pdf", "problems-unit-4-review.md"). */
+	name: string;
+	/** Absolute path on this computer. */
+	path: string;
+	/** The page or link it came from. */
+	source: string;
+}
+
+/** One problem the agent copies from the current page. */
+export interface ProblemInput {
+	/** Its number or label as shown ("3", "Q4b", "Practice 2"). */
+	label?: string;
+	/** The problem, copied exactly. */
+	text: string;
+	/** Numbers (refs) of pictures from the latest snapshot that the problem needs. */
+	figures?: number[];
+}
+
+/** Where a run saves (browser agent stage 4): a folder, or null when this
+ *  run may not save (saving is then refused with a plain reason). */
+export interface SaveTarget {
+	dir: string;
+}
+
 /** Thrown when a limit refuses an action; `message` is shown to the agent as is. */
 export class BrowseRefusal extends Error {}
 
@@ -33,7 +60,7 @@ export class BrowseStopped extends Error {}
 
 export interface AgentBrowser {
 	/** Take the wheel: opens the browser if needed, controller → agent, status.agent set, submit blocker on. */
-	begin(chatId: string, goal: string): Promise<void>;
+	begin(chatId: string, goal: string, save: SaveTarget | null): Promise<void>;
 	/** Give the wheel back: controller → owner, status.agent cleared, submit blocker off. Safe to call twice. */
 	end(): Promise<void>;
 	/** Update the one-line activity shown in the panel and chat. */
@@ -48,4 +75,8 @@ export interface AgentBrowser {
 	switchTab(id: string): Promise<string>;
 	/** Ask the learner to do something; resolves when they hand back (or BrowseStopped). */
 	askLearner(reason: string): Promise<void>;
+	/** Save the file a snapshot item links to (Google Docs/Slides/Sheets exported). BrowseRefusal when not allowed. */
+	saveFile(ref: number): Promise<SavedItem>;
+	/** Save problems copied from the current page as one Markdown file, with figure pictures beside it. */
+	saveProblems(problems: ProblemInput[]): Promise<SavedItem>;
 }

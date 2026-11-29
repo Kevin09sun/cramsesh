@@ -277,7 +277,7 @@ async function start(connection: FakeConnection, signal: AbortSignal = new Abort
 	resetBrowserForTests();
 	setBrowserConnectionForTests(connection);
 	const browser = agentBrowser(signal);
-	await browser.begin("chat-1", "Find the unit 4 study guide");
+	await browser.begin("chat-1", "Find the unit 4 study guide", null);
 	return browser;
 }
 
@@ -668,7 +668,7 @@ test("begin fills status.agent, setActivity updates it, and a second begin is re
 
 	const second = agentBrowser(new AbortController().signal);
 	await assert.rejects(
-		second.begin("chat-2", "Another goal"),
+		second.begin("chat-2", "Another goal", null),
 		(error: unknown) => error instanceof BrowseRefusal && /busy with another request/.test(error.message),
 	);
 

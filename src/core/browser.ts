@@ -137,3 +137,57 @@ export function sanitizeBrowserSettings(raw: unknown): BrowserSettings {
 	}
 	return { startingPlaces: out };
 }
+
+// ─── Class maps (browser agent stage 4) ─────────────────────────────────────
+
+/** One place a class's materials live. */
+export interface ClassMapEntry {
+	/** The site, e.g. "Canvas", "Google Classroom", "Nelson". */
+	site: string;
+	/** The account it's signed in with, when known (e.g. a school Google address). */
+	account?: string;
+	/** The page that matters (http/https). */
+	page: string;
+	/** What is there, e.g. "Modules → Unit 4", "posted worksheets". */
+	what: string;
+}
+
+/** Where one class's materials live, as confirmed by the learner. */
+export interface ClassMap {
+	id: string;
+	/** The class's name, e.g. "Chem P3". */
+	name: string;
+	entries: ClassMapEntry[];
+	updatedAt: string;
+}
+
+export const CLASS_MAP_ENTRIES_MAX = 12;
+export const CLASS_MAP_TEXT_MAX = 200;
+
+/** Strict parse of a proposed/edited map body; null when malformed. */
+export function parseClassMapInput(raw: unknown): { name: string; entries: ClassMapEntry[] } | null {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const r = raw as Record<string, unknown>;
+	const text = (v: unknown, required: boolean): string | null | undefined => {
+		if (v === undefined || v === null || v === "") return required ? null : undefined;
+		if (typeof v !== "string") return null;
+		const t = v.trim().replace(/\s+/g, " ");
+		if (t.length === 0) return required ? null : undefined;
+		return t.length <= CLASS_MAP_TEXT_MAX ? t : null;
+	};
+	const name = text(r.name, true);
+	if (!name) return null;
+	if (!Array.isArray(r.entries) || r.entries.length === 0 || r.entries.length > CLASS_MAP_ENTRIES_MAX) return null;
+	const entries: ClassMapEntry[] = [];
+	for (const e of r.entries) {
+		if (e === null || typeof e !== "object" || Array.isArray(e)) return null;
+		const x = e as Record<string, unknown>;
+		const site = text(x.site, true);
+		const what = text(x.what, true);
+		const account = text(x.account, false);
+		const page = normalizeBrowserUrl(x.page);
+		if (!site || !what || page === null || account === null) return null;
+		entries.push({ site, ...(account ? { account } : {}), page, what });
+	}
+	return { name, entries };
+}

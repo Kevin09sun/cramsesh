@@ -1,0 +1,337 @@
+/**
+ * Browser agent stage 4 — the small, testable pieces behind saving files and
+ * problems (src/server/browse-page.ts owns the CDP flow):
+ *
+ * - Google editors are not files; their export address is what downloads.
+ * - Chrome hands us the sender's suggested filename, which still has to be
+ *   made legal on Windows and made unique in the save folder.
+ * - A "successful download" is only accepted when its extension is one we
+ *   allow AND its first bytes agree (a `.pdf` that is really HTML is refused
+ *   and deleted).
+ *
+ * Nothing here talks to Chrome; it is filesystem + string work so the rules
+ * can be unit-tested without a browser.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+
+/** The largest file a run will save (50 MB). */
+export const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+
+/** Extensions the agent may save, lower-case. */
+export const ALLOWED_FILE_EXTENSIONS = new Set([
+	"pdf", "docx", "pptx", "doc", "ppt", "xlsx",
+	"png", "jpg", "jpeg", "gif", "webp",
+	"txt", "md", "csv",
+]);
+
+const GOOGLE_DOC = /^\/document\/d\/([\w-]+)/;
+const GOOGLE_SLIDES = /^\/presentation\/d\/([\w-]+)/;
+const GOOGLE_SHEETS = /^\/spreadsheets\/d\/([\w-]+)/;
+const GOOGLE_DRIVE_FILE = /^\/file\/d\/([\w-]+)/;
+const DRIVE_HOST = "drive.google.com";
+const DOCS_HOST = "docs.google.com";
+
+/**
+ * The address that actually downloads `href`. Google Docs/Slides/Sheets are
+ * edited as pages, so export them (PDF for documents and sheets, PowerPoint
+ * for slides); a Drive file downloads through its `uc` endpoint. Every other
+ * href is returned unchanged.
+ */
+export function exportUrlFor(href: string): string {
+	let url: URL;
+	try {
+		url = new URL(href);
+	} catch {
+		return href;
+	}
+	const host = url.hostname.toLowerCase();
+	if (host === DOCS_HOST) {
+		const doc = GOOGLE_DOC.exec(url.pathname);
+		if (doc?.[1]) return `https://docs.google.com/document/d/${doc[1]}/export?format=pdf`;
+		const slides = GOOGLE_SLIDES.exec(url.pathname);
+		if (slides?.[1]) return `https://docs.google.com/presentation/d/${slides[1]}/export/pptx`;
+		const sheets = GOOGLE_SHEETS.exec(url.pathname);
+		if (sheets?.[1]) return `https://docs.google.com/spreadsheets/d/${sheets[1]}/export?format=pdf`;
+		return href;
+	}
+	if (host === DRIVE_HOST) {
+		const file = GOOGLE_DRIVE_FILE.exec(url.pathname);
+		if (file?.[1]) return `https://drive.google.com/uc?export=download&id=${file[1]}`;
+	}
+	return href;
+}
+
+/** Characters Windows forbids in a file name, control characters, and the
+ *  invisible bidi overrides that make "gpj.exe" display as "exe.jpg". */
+const ILLEGAL_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g;
+const MAX_NAME_LENGTH = 120;
+
+/**
+ * Make `raw` a legal Windows file name: strip forbidden and control
+ * characters, trim leading/trailing dots and spaces, keep the extension, and
+ * fit within 120 characters. Empty results fall back to "download".
+ */
+export function sanitizeWindowsFilename(raw: string): string {
+	let name = raw.replace(ILLEGAL_NAME_CHARS, "");
+	name = name.trim().replace(/^[. ]+|[. ]+$/g, "");
+	if (!name) return "download";
+	const dot = name.lastIndexOf(".");
+	const hasExtension = dot > 0;
+	let base = hasExtension ? name.slice(0, dot) : name;
+	const extension = hasExtension ? name.slice(dot) : "";
+	base = base.replace(/[. ]+$/g, "") || "download";
+	const room = Math.max(1, MAX_NAME_LENGTH - extension.length);
+	if (base.length > room) base = base.slice(0, room).replace(/[. ]+$/g, "") || "download";
+	return `${base}${extension}`;
+}
+
+/** `name` if it is free in `dir`, else "name (2).ext", "name (3).ext"… */
+export function uniqueFilename(dir: string, name: string): string {
+	if (!fs.existsSync(path.join(dir, name))) return name;
+	const dot = name.lastIndexOf(".");
+	const base = dot > 0 ? name.slice(0, dot) : name;
+	const extension = dot > 0 ? name.slice(dot) : "";
+	for (let n = 2; n < 10_000; n++) {
+		const suffix = ` (${n})`;
+		const room = Math.max(1, MAX_NAME_LENGTH - extension.length - suffix.length);
+		const trimmed = base.length > room ? base.slice(0, room).replace(/[. ]+$/g, "") || "download" : base;
+		const candidate = `${trimmed}${suffix}${extension}`;
+		if (!fs.existsSync(path.join(dir, candidate))) return candidate;
+	}
+	return `${base} (${Date.now()})${extension}`;
+}
+
+/** A title reduced to a short file-name slug ("Unit 4 Review!" → "unit-4-review"). */
+export function slugForTitle(title: string): string {
+	const slug = title
+		.toLowerCase()
+		.normalize("NFKD")
+		.replace(/[̀-ͯ]/g, "")
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 40)
+		.replace(/-+$/g, "");
+	return slug || "page";
+}
+
+function two(n: number): string {
+	return String(n).padStart(2, "0");
+}
+
+/** "problems-<slug>-<yyyymmdd-hhmmss>.md" for the current local time. */
+export function problemsFilename(title: string, date: Date): string {
+	const stamp = `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`;
+	return `problems-${slugForTitle(title)}-${stamp}.md`;
+}
+
+function extensionOf(name: string): string {
+	const dot = name.lastIndexOf(".");
+	return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+function readFirstBytes(file: string, count: number): Buffer {
+	const buffer = Buffer.alloc(count);
+	let fd: number | null = null;
+	try {
+		fd = fs.openSync(file, "r");
+		const read = fs.readSync(fd, buffer, 0, count, 0);
+		return buffer.subarray(0, read);
+	} finally {
+		if (fd !== null) {
+			try {
+				fs.closeSync(fd);
+			} catch {
+				/* best effort */
+			}
+		}
+	}
+}
+
+function hasPrefix(bytes: Buffer, prefix: readonly number[]): boolean {
+	if (bytes.length < prefix.length) return false;
+	return prefix.every((value, index) => bytes[index] === value);
+}
+
+function hasAscii(bytes: Buffer, start: number, text: string): boolean {
+	if (bytes.length < start + text.length) return false;
+	for (let index = 0; index < text.length; index++) {
+		if (bytes[start + index] !== text.charCodeAt(index)) return false;
+	}
+	return true;
+}
+
+const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] as const;
+
+/** Does the file's first bytes agree with its extension? */
+function magicMatches(extension: string, bytes: Buffer): boolean {
+	switch (extension) {
+		case "pdf":
+			return hasAscii(bytes, 0, "%PDF");
+		case "docx":
+		case "pptx":
+		case "xlsx":
+			return hasPrefix(bytes, [0x50, 0x4b]);
+		case "doc":
+		case "ppt":
+			return hasPrefix(bytes, OLE_MAGIC);
+		case "png":
+			return hasPrefix(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		case "jpg":
+		case "jpeg":
+			return hasPrefix(bytes, [0xff, 0xd8, 0xff]);
+		case "gif":
+			return hasAscii(bytes, 0, "GIF8");
+		case "webp":
+			return hasAscii(bytes, 0, "RIFF") && hasAscii(bytes, 8, "WEBP");
+		case "txt":
+		case "md":
+		case "csv":
+			// Plain text has no signature; the extension is the whole rule.
+			return true;
+		default:
+			return false;
+	}
+}
+
+// ─── Network-layer saves (Fetch interception) ──────────────────────────────
+
+/** Content types that name exactly one allowed extension. */
+const CONTENT_TYPE_EXTENSION: Record<string, string> = {
+	"application/pdf": "pdf",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+	"application/msword": "doc",
+	"application/vnd.ms-powerpoint": "ppt",
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/jpg": "jpg",
+	"image/gif": "gif",
+	"image/webp": "webp",
+	"text/plain": "txt",
+	"text/markdown": "md",
+	"text/csv": "csv",
+};
+
+/** One CDP response header ({name,value}), or any equivalent shape. */
+export function headerValue(headers: unknown, name: string): string {
+	if (!Array.isArray(headers)) return "";
+	const wanted = name.toLowerCase();
+	for (const entry of headers) {
+		if (entry === null || typeof entry !== "object") continue;
+		const record = entry as Record<string, unknown>;
+		if (typeof record.name === "string" && record.name.toLowerCase() === wanted) {
+			return typeof record.value === "string" ? record.value : "";
+		}
+	}
+	return "";
+}
+
+/** The `filename` / RFC 5987 `filename*` from a Content-Disposition header. */
+export function contentDispositionName(header: string): string {
+	if (!header) return "";
+	const extended = /filename\*\s*=\s*([^;]+)/i.exec(header);
+	if (extended?.[1]) {
+		let value = extended[1].trim().replace(/^"|"$/g, "");
+		const parts = /^([^']*)'([^']*)'(.*)$/.exec(value);
+		if (parts) value = parts[3]!;
+		try {
+			return decodeURIComponent(value);
+		} catch {
+			return value;
+		}
+	}
+	const plain = /filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]+))/i.exec(header);
+	if (!plain) return "";
+	return (plain[1] ?? plain[2] ?? "").trim().replace(/\\(.)/g, "$1");
+}
+
+export function isHtmlContentType(contentType: string): boolean {
+	const value = contentType.split(";")[0]!.trim().toLowerCase();
+	return value === "text/html" || value === "application/xhtml+xml";
+}
+
+/** True when the bytes look like an HTML document (a sign-in or viewer page). */
+export function looksLikeHtml(bytes: Buffer): boolean {
+	const head = bytes.subarray(0, 64).toString("utf8").trimStart().toLowerCase();
+	return head.startsWith("<!doctype html") || head.startsWith("<html");
+}
+
+export type ResponseFileKind =
+	| { kind: "file"; extension: string; name: string }
+	| { kind: "html" }
+	| { kind: "other" };
+
+/** Replace a disallowed extension with `extension`, or append it. */
+function nameWithExtension(candidate: string, extension: string): string {
+	const clean = sanitizeWindowsFilename(candidate || "download");
+	const found = extensionOf(clean);
+	if (found && ALLOWED_FILE_EXTENSIONS.has(found)) return clean;
+	const dot = clean.lastIndexOf(".");
+	const base = (dot > 0 ? clean.slice(0, dot) : clean).replace(/[. ]+$/g, "") || "download";
+	return `${base}.${extension}`;
+}
+
+/**
+ * Decide what a Document response is from its headers and address:
+ * a savable file (with a final name), an HTML page, or something we can't save.
+ * A Content-Disposition name wins, then the URL's last segment, then the page
+ * title; the extension comes from that name when allowed, else the content type.
+ */
+export function classifyResponseFile(url: string, contentType: string, contentDisposition: string, pageTitle: string): ResponseFileKind {
+	if (isHtmlContentType(contentType)) return { kind: "html" };
+	const typeExtension = CONTENT_TYPE_EXTENSION[contentType.split(";")[0]!.trim().toLowerCase()] ?? "";
+	let urlName = "";
+	try {
+		const last = new URL(url).pathname.split("/").pop() ?? "";
+		urlName = decodeURIComponent(last);
+	} catch {
+		urlName = "";
+	}
+	const candidates = [contentDispositionName(contentDisposition), urlName, pageTitle.trim()].filter((name) => name.length > 0);
+	let extension = "";
+	let source = candidates[0] ?? "";
+	for (const candidate of candidates) {
+		const found = extensionOf(sanitizeWindowsFilename(candidate));
+		if (found && ALLOWED_FILE_EXTENSIONS.has(found)) {
+			extension = found;
+			source = candidate;
+			break;
+		}
+	}
+	if (!extension && typeExtension) extension = typeExtension;
+	if (!extension || !ALLOWED_FILE_EXTENSIONS.has(extension)) return { kind: "other" };
+	return { kind: "file", extension, name: nameWithExtension(source || "download", extension) };
+}
+
+export type FileVerdict = { ok: true; extension: string } | { ok: false; reason: string };
+
+/**
+ * Check a downloaded file before it is moved into the save folder: an
+ * allowed extension, at most `maxBytes`, non-empty, and a signature that
+ * agrees with the extension where one exists.
+ */
+export function validateDownloadedFile(file: string, name: string, maxBytes = MAX_DOWNLOAD_BYTES): FileVerdict {
+	const extension = extensionOf(name);
+	if (!extension || !ALLOWED_FILE_EXTENSIONS.has(extension)) {
+		return { ok: false, reason: "That file type can't be saved." };
+	}
+	let size: number;
+	try {
+		size = fs.statSync(file).size;
+	} catch {
+		return { ok: false, reason: "The download didn't finish." };
+	}
+	if (!Number.isFinite(size) || size === 0) return { ok: false, reason: "The file was empty." };
+	if (size > maxBytes) return { ok: false, reason: "That file is too large to save (over 50 MB)." };
+	let bytes: Buffer;
+	try {
+		bytes = readFirstBytes(file, 16);
+	} catch {
+		return { ok: false, reason: "The download couldn't be read." };
+	}
+	if (!magicMatches(extension, bytes)) return { ok: false, reason: `That file doesn't look like a real ${extension.toUpperCase()} file.` };
+	return { ok: true, extension };
+}

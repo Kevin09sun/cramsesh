@@ -10,6 +10,8 @@ import type { CallUsage } from "./chat.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
 import { newHandoffMessage } from "../native-messages.ts";
 import { coverageLine, type SweepCoverage } from "../test-prep.ts";
+import type { SavedItem } from "../browse-agent.ts";
+import type { ClassMapEntry } from "../browser.ts";
 
 // ─── Async sub-agent jobs (docs/archive/vision.md §2.5; docs/archive/plan.md Wave 0 protocol) ────────────
 
@@ -314,6 +316,10 @@ export interface BrowseResult {
 	/** Agent actions used (page views, clicks, scrolls). */
 	steps: number;
 	error?: string;
+	/** What it saved (stage 4): files and problem sets, with where they are. */
+	saved?: SavedItem[];
+	/** Where a class's materials live, proposed for the learner to confirm. */
+	proposedMaps?: Array<{ name: string; entries: ClassMapEntry[] }>;
 }
 
 /** Every sub-agent result shape (the kinds' union). */

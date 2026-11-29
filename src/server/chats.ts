@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { chatFilesLocation } from "../../config.ts";
 import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
@@ -147,6 +149,27 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
 }
 
+/**
+ * Remove the browsing agent's saved files for a deleted chat (browser agent
+ * stage 4). The folder is derived from the validated chat id, so this can
+ * only touch that chat's own folder; a locked folder is logged, never an
+ * error for the deletion.
+ */
+function removeChatFiles(chatId: string): void {
+	let dir: string;
+	try {
+		dir = chatFilesLocation(chatId);
+	} catch (error) {
+		console.error(`[chat ${chatId}] could not resolve its saved-files folder:`, error);
+		return;
+	}
+	try {
+		fs.rmSync(dir, { recursive: true, force: true });
+	} catch (error) {
+		console.error(`[chat ${chatId}] could not remove its saved files:`, error);
+	}
+}
+
 function finishChatRecordDeletion(chatId: string): number {
 	// Read the record before it is gone: an AP sitting's answers, and a
 	// linked Learn session's graded checks, live in its course (apCourseId
@@ -158,6 +181,7 @@ function finishChatRecordDeletion(chatId: string): number {
 	if (stores.chatStore.deleteChat(chatId)) {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
+		removeChatFiles(chatId);
 		if (record?.apCourseId) {
 			// The chat record is already gone: a locked or unwritable course
 			// file must not turn a completed deletion into an error.

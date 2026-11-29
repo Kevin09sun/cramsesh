@@ -44,8 +44,8 @@ import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
 import { runBrowseAgent } from "./browser-agent.ts";
-import type { AgentBrowser } from "../../core/browse-agent.ts";
-import type { StartingPlace } from "../../core/browser.ts";
+import type { AgentBrowser, SaveTarget } from "../../core/browse-agent.ts";
+import type { ClassMap, StartingPlace } from "../../core/browser.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 
 /**
@@ -143,6 +143,10 @@ export interface JobRunnerDeps {
 	browser?: {
 		forRun(signal: AbortSignal): AgentBrowser;
 		startingPlaces(): StartingPlace[];
+		/** Classes the learner confirmed (stage 4). */
+		classMaps(): ClassMap[];
+		/** Where a run for this chat saves (stage 4); null = no saving. */
+		saveTargetFor(chatId: string): SaveTarget | null;
 	};
 }
 
@@ -744,18 +748,24 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 		try {
 			jobStore.updateJob(jobId, { activity: "Starting the browser" });
-			const { report, steps } = await runBrowseAgent({
+			const outcome = await runBrowseAgent({
 				engine: model,
 				browser: deps.browser.forRun(loop.abortSignal),
 				chatId: ctx.job.chatId,
 				goal,
 				context,
 				startingPlaces: deps.browser.startingPlaces(),
+				knownClasses: deps.browser.classMaps(),
+				save: deps.browser.saveTargetFor(ctx.job.chatId),
 				abortSignal: loop.abortSignal,
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 				onActivity: (line) => { if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity: line }); },
 			});
-			const result: BrowseResult = { ok: true, goal, report, steps };
+			const result: BrowseResult = {
+				ok: true, goal, report: outcome.report, steps: outcome.steps,
+				...(outcome.saved.length > 0 ? { saved: outcome.saved } : {}),
+				...(outcome.proposedMaps.length > 0 ? { proposedMaps: outcome.proposedMaps } : {}),
+			};
 			await finishJob(jobId, result);
 		} catch (err) {
 			if (loop.abortSignal.aborted) return;

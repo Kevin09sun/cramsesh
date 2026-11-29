@@ -4,9 +4,11 @@ import {
 	STARTING_PLACES_MAX,
 	normalizeBrowserUrl,
 	normalizeStartingPlaceName,
+	type ClassMap,
 	type StartingPlace,
 	type UserSettings,
 } from "@/src/core";
+import { useServerEvent } from "@/components/server-events";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
 import { useBrowserPanel } from "@/components/browser-panel";
@@ -44,6 +46,26 @@ export function BrowserSection() {
 	}, []);
 	useEffect(() => { void readPlaces(); }, [readPlaces]);
 	useSettingsSaved((section) => { if (section === "browser") void readPlaces(); });
+
+	// Class maps (stage 4): where the agent found each class, as the learner confirmed.
+	const [classes, setClasses] = useState<ClassMap[]>([]);
+	const readClasses = useCallback(async () => {
+		try {
+			const response = await fetch("/api/browser/maps", { cache: "no-store" });
+			if (response.ok) setClasses(((await response.json()) as { classes: ClassMap[] }).classes);
+		} catch { /* keep the last list */ }
+	}, []);
+	useEffect(() => { void readClasses(); }, [readClasses]);
+	useServerEvent("browser-changed", () => void readClasses());
+	const removeClass = async (id: string) => {
+		try {
+			const response = await fetch(`/api/browser/maps/${encodeURIComponent(id)}`, { method: "DELETE" });
+			if (!response.ok) throw new Error();
+			setClasses((list) => list.filter((c) => c.id !== id));
+		} catch {
+			setError("Couldn't remove that class.");
+		}
+	};
 
 	const run = async (path: string, body?: object) => {
 		setBusy(true);
@@ -144,6 +166,19 @@ export function BrowserSection() {
 					disabled={!loaded || saving || name.trim() === "" || url.trim() === ""}>Add</Button>
 			</form>}
 		</SettingsGroup>
+
+		{classes.length > 0 && <SettingsGroup label="Your classes">
+			<p className="text-xs text-muted-foreground/70">Where the agent found each class. It goes straight there next time.</p>
+			<ul className="flex flex-col gap-1" data-testid="class-maps">
+				{classes.map((c) => <li key={c.id} className="flex items-start justify-between gap-3 py-0.5">
+					<span className="min-w-0">
+						<span className="block truncate font-prose text-(length:--lh-prose-size)">{c.name}</span>
+						<span className="block truncate text-xs text-muted-foreground/70">{c.entries.map((e) => `${e.site}: ${e.what}`).join(" · ")}</span>
+					</span>
+					<Button type="button" size="xs" variant="ghost" className={SMALL_BUTTON} onClick={() => void removeClass(c.id)} aria-label={`Remove ${c.name}`}>Remove</Button>
+				</li>)}
+			</ul>
+		</SettingsGroup>}
 		{error && <p role="alert" className="mt-3 text-xs text-red-400">{error}</p>}
 	</div>;
 }

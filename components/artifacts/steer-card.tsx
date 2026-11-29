@@ -8,6 +8,7 @@ import { DemoOutputCard } from "@/components/artifacts/demo-card";
 import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
 import { MessageResponse } from "@/components/ai-elements/message";
+import { BrowserMapCard } from "@/components/browser-map-card";
 
 /**
  * The sub-agent result delivery card (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -157,12 +158,14 @@ function BrowseSteerCard({ result }: { result: BrowseResult }) {
 			</div>
 		);
 	}
+	const saved = result.saved ?? [];
 	return (
+		<div className="flex w-full flex-col gap-2">
 		<details data-testid="browse-complete-badge" className="group w-full text-xs text-muted-foreground">
 			<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
 				<CheckIcon className="size-3.5" />
 				<span className="font-medium uppercase tracking-wide">Browsing</span>
-				<span>finished · {result.steps} step{result.steps === 1 ? "" : "s"}</span>
+				<span>finished · {result.steps} step{result.steps === 1 ? "" : "s"}{saved.length > 0 ? ` · saved ${saved.length}` : ""}</span>
 				<span className="ml-1 text-xs text-muted-foreground/70 group-open:hidden">view report</span>
 				<span className="ml-1 hidden text-xs text-muted-foreground/70 group-open:inline">hide report</span>
 			</summary>
@@ -170,6 +173,13 @@ function BrowseSteerCard({ result }: { result: BrowseResult }) {
 				<MessageResponse>{result.report}</MessageResponse>
 			</div>
 		</details>
+		{saved.length > 0 && <ul data-testid="browse-saved" className="flex flex-col gap-0.5 pl-5 text-xs text-muted-foreground">
+			{saved.map((item) => <li key={item.path} className="truncate" title={item.path}>
+				{item.kind === "problems" ? "Problems: " : ""}{item.name}
+			</li>)}
+		</ul>}
+		{(result.proposedMaps ?? []).map((proposal) => <BrowserMapCard key={proposal.name} proposal={proposal} />)}
+		</div>
 	);
 }
 

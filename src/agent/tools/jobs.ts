@@ -120,8 +120,8 @@ const BROWSE_DESCRIPTION =
 	"Send a background browsing agent into the learner's own Chrome, which is signed in to their class sites (Canvas, Schoology, " +
 	"Google Classroom, their textbook), to find class material: course pages, assignments, posted files, textbook problems. Give " +
 	"one goal and the class and unit. The call is fire-and-forget: it returns at once and your turn continues; the learner can " +
-	"watch or take over in the Browser panel. The agent's report arrives later as a new message. It only looks: it never types, " +
-	"submits, answers, posts or starts a quiz. Use it for the learner's class sites only; for the open web use web_search or research.";
+	"watch or take over in the Browser panel. The agent's report arrives later as a new message. It only looks and saves files and " +
+	"problems for studying: it never types, submits, answers, posts or starts a quiz. Use it for the learner's class sites only; for the open web use web_search or research.";
 const PDF_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
