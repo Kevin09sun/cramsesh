@@ -1,6 +1,5 @@
 # Test Material Sweep Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Test mode reads every file and page in the learner's materials folder (PDF, PPTX, DOCX, text, images — figures/scans via the vision slot), and proposes a plan of one point per skill archetype and one per must-know fact, with noise in a recoverable "Left out" list, a coverage line, and an incremental "Re-sweep folder" action.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** TypeScript, Next.js 16 App Router, pi-agent-core sub-agents (`runSubmitAgent`, `runSubagent`), pdfjs-dist + native render (`getHeadless().renderPdfPages`), new deps `jszip` (pptx) and `mammoth` (docx), node:test via tsx.
 
-**Spec:** `docs/superpowers/specs/2026-11-20-test-material-sweep-design.md`
+**Spec:** `docs/specs/2026-11-20-test-material-sweep-design.md`
 
 ## Global Constraints
 

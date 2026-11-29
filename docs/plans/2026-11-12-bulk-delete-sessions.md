@@ -1,6 +1,5 @@
 # Bulk Delete Sessions Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Let the user select many sessions in the sidebar and delete them in one action, and make every session delete erase the test-prep results that session produced.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** Next.js 16.4 (App Router, `params` is a Promise), React, TypeScript, `node --test` via `tsx`, SSR-only component tests.
 
-**Spec:** `docs/superpowers/specs/2026-11-12-bulk-delete-sessions-design.md`
+**Spec:** `docs/specs/2026-11-12-bulk-delete-sessions-design.md`
 
 ## Global Constraints
 

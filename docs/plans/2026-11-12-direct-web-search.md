@@ -1,6 +1,5 @@
 # Direct Web Search Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Give the four conversation tutors (teacher, prober, practice, test prep) the existing `web_search` and `web_fetch` tools directly, behind a Settings switch keyed `web` that is on by default.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** TypeScript, `@earendil-works/pi-agent-core` tools, `node:test` + `node:assert/strict`, React (settings and chat cards).
 
-**Spec:** `docs/superpowers/specs/2026-11-12-direct-web-search-design.md`
+**Spec:** `docs/specs/2026-11-12-direct-web-search-design.md`
 
 ## Global Constraints
 

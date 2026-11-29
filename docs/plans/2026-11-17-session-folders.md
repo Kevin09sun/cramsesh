@@ -1,6 +1,5 @@
 # Session Folders, AP Learn Linking, Graph Intake, Light Default — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** This plan makes six changes:
 - The sidebar's Tests and AP buttons start new sessions.
@@ -20,7 +19,7 @@
 - `node:test` with `renderToStaticMarkup` for tests.
 - TypeBox schemas for the agent tools.
 
-**Spec:** `docs/superpowers/specs/2026-11-17-session-folders-design.md`
+**Spec:** `docs/specs/2026-11-17-session-folders-design.md`
 
 ## Global Constraints
 

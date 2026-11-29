@@ -1,6 +1,5 @@
 # AP Prep Stage 1 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add an "AP" session mode: set up an AP course from the official course description in a chat, see units and topics with readiness, practise multiple-choice questions whose verdict the tutor gives, and open a pre-scoped Teach session with "Learn".
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** TypeScript, Next.js (this repo's version; read `node_modules/next/dist/docs/` before any route or page), `@earendil-works/pi-agent-core` tools, typebox schemas, `node:test`, React.
 
-**Spec:** `docs/superpowers/specs/2026-11-13-ap-prep-design.md` (stage 1 of three)
+**Spec:** `docs/specs/2026-11-13-ap-prep-design.md` (stage 1 of three)
 
 ## Global Constraints
 
