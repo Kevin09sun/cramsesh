@@ -4,12 +4,12 @@ import {
 	STARTING_PLACES_MAX,
 	normalizeBrowserUrl,
 	normalizeStartingPlaceName,
-	type BrowserStatus,
 	type StartingPlace,
 	type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
+import { useBrowserPanel } from "@/components/browser-panel";
 import { SettingsGroup } from "./controls";
 
 const FIELD = "h-7 min-w-0 rounded-sm border border-border bg-background px-2 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground/60";
@@ -22,7 +22,7 @@ async function errorOf(response: Response, fallback: string): Promise<string> {
 
 /** Settings → Browser: Cramsesh's own Chrome and where the owner's classes live. */
 export function BrowserSection() {
-	const [status, setStatus] = useState<BrowserStatus | null>(null);
+	const { status, act, setPanelOpen } = useBrowserPanel();
 	const [busy, setBusy] = useState(false);
 	const [places, setPlaces] = useState<StartingPlace[]>([]);
 	const [loaded, setLoaded] = useState(false);
@@ -31,12 +31,6 @@ export function BrowserSection() {
 	const [url, setUrl] = useState("");
 	const [error, setError] = useState<string | null>(null);
 
-	const readStatus = useCallback(async () => {
-		try {
-			const response = await fetch("/api/browser", { cache: "no-store" });
-			if (response.ok) setStatus(await response.json() as BrowserStatus);
-		} catch { /* keep the last known status */ }
-	}, []);
 	const readPlaces = useCallback(async () => {
 		try {
 			const response = await fetch("/api/settings", { cache: "no-store" });
@@ -48,31 +42,16 @@ export function BrowserSection() {
 			setError("Couldn't load your browser settings.");
 		}
 	}, []);
-	useEffect(() => {
-		void readStatus();
-		void readPlaces();
-		// The owner may close the Chrome window themselves; keep the label honest.
-		const timer = setInterval(() => void readStatus(), 5000);
-		return () => clearInterval(timer);
-	}, [readStatus, readPlaces]);
+	useEffect(() => { void readPlaces(); }, [readPlaces]);
 	useSettingsSaved((section) => { if (section === "browser") void readPlaces(); });
 
 	const run = async (path: string, body?: object) => {
 		setBusy(true);
-		setError(null);
-		try {
-			const response = await fetch(path, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body ?? {}),
-			});
-			if (!response.ok) throw new Error(await errorOf(response, "Something went wrong with the browser."));
-			setStatus(await response.json() as BrowserStatus);
-		} catch (failure) {
-			setError(failure instanceof Error ? failure.message : "Something went wrong with the browser.");
-		} finally {
-			setBusy(false);
-		}
+		const failure = await act(path, body);
+		setError(failure);
+		setBusy(false);
+		// Opening shows the live view; the real window stays out of the way.
+		if (failure === null && path === "/api/browser/open") setPanelOpen(true);
 	};
 
 	const save = async (next: StartingPlace[]): Promise<boolean> => {

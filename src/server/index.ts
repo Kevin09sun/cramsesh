@@ -63,7 +63,7 @@ export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from ".
 export * from "./observability.ts";
 export * from "./model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
-export { sameOriginAuthorized } from "./same-origin.ts";
+export { sameOriginAuthorized, sameOriginReadAuthorized } from "./same-origin.ts";
 export {
 	BrowserUnavailableError,
 	browserDriver,
