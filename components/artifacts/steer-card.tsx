@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckIcon, CircleX } from "lucide-react";
-import type { ApIndexResult, PdfResult, ResearchResult, SubagentArtifactData, SweepResult } from "@/src/core";
+import type { ApIndexResult, BrowseResult, PdfResult, ResearchResult, SubagentArtifactData, SweepResult } from "@/src/core";
 import type { LhViewMessage } from "@/src/core";
 import { coverageLine, isSubagentFailure } from "@/src/core";
 import { DemoOutputCard } from "@/components/artifacts/demo-card";
@@ -65,6 +65,8 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			// Test material sweep: the plan itself lives on the test page in
 			// review; the steer is the transcript's quiet summary.
 			return <SweepSteerCard result={data.result as SweepResult} />;
+		case "browse":
+			return <BrowseSteerCard result={data.result as BrowseResult} />;
 		case "demo":
 			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
 		case "visual":
@@ -143,6 +145,34 @@ function ApIndexBriefCard({ output }: { output: unknown }) {
 /** The sweep summary (test material sweep): how much the plan proposes and
  *  what the folder contained. The plan itself is reviewed on the test page,
  *  so the transcript stays a quiet card. Failure shows the error alone. */
+/** The browsing agent's outcome (browser agent stage 3): a failure states
+ *  why; a finished run is a quiet one-liner with the report on demand (the
+ *  tutor walks the learner through what it found). */
+function BrowseSteerCard({ result }: { result: BrowseResult }) {
+	if (isSubagentFailure("browse", result)) {
+		return (
+			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="browse-steer-card">
+				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Browsing stopped</div>
+				<div className="text-sm">{result.error ?? "unknown error"}</div>
+			</div>
+		);
+	}
+	return (
+		<details data-testid="browse-complete-badge" className="group w-full text-xs text-muted-foreground">
+			<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+				<CheckIcon className="size-3.5" />
+				<span className="font-medium uppercase tracking-wide">Browsing</span>
+				<span>finished · {result.steps} step{result.steps === 1 ? "" : "s"}</span>
+				<span className="ml-1 text-xs text-muted-foreground/70 group-open:hidden">view report</span>
+				<span className="ml-1 hidden text-xs text-muted-foreground/70 group-open:inline">hide report</span>
+			</summary>
+			<div className="mt-2 rounded-xl border bg-card p-4 text-sm text-card-foreground [&_p:first-child]:mt-0 [&_p:last-child]:mb-0">
+				<MessageResponse>{result.report}</MessageResponse>
+			</div>
+		</details>
+	);
+}
+
 function SweepSteerCard({ result }: { result: SweepResult }) {
 	if (isSubagentFailure("sweep", result)) {
 		return (

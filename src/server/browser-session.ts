@@ -27,7 +27,7 @@ import path from "node:path";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import { resolveChromeExecutablePath } from "../agent/subagents/headless.ts";
-import type { BrowserController, BrowserDialog, BrowserInput, BrowserStatus, BrowserTab } from "../core/browser.ts";
+import type { BrowserAgentState, BrowserController, BrowserDialog, BrowserInput, BrowserStatus, BrowserTab } from "../core/browser.ts";
 import { connectCdp, type CdpConnection, type CdpResult } from "./cdp-client.ts";
 
 // ─── Pure pieces (exported for tests) ───────────────────────────────────────
@@ -199,6 +199,8 @@ interface State {
 	activeTabId: string | null;
 
 	controller: BrowserController;
+	/** The browsing agent's run, when one is active (stage 3). */
+	agent: BrowserAgentState | null;
 	windowId?: number;
 	windowShown: boolean;
 	onScreenBounds: Bounds;
@@ -213,6 +215,9 @@ interface State {
 
 	closeUnsub?: () => void;
 	sessionUnsubs: Map<string, Array<() => void>>;
+
+	/** Synchronous observers of any browser state change (the agent's wheel). */
+	changeListeners: Set<() => void>;
 }
 
 function freshState(): State {
@@ -224,6 +229,7 @@ function freshState(): State {
 		activeTabId: null,
 		// The owner drives unless an agent run takes the wheel (stage 3).
 		controller: "owner",
+		agent: null,
 		windowShown: false,
 		onScreenBounds: { ...DEFAULT_ON_SCREEN },
 		dialog: null,
@@ -234,6 +240,7 @@ function freshState(): State {
 		screencastHandlers: new Set(),
 		subscribers: new Set(),
 		sessionUnsubs: new Map(),
+		changeListeners: new Set(),
 	};
 }
 
@@ -249,6 +256,15 @@ let emitTimer: ReturnType<typeof setTimeout> | null = null;
 let emitPending = false;
 
 function scheduleChanged(): void {
+	// The agent's wheel listens synchronously (no debounce): a hand-back must
+	// wake a waiting action at once.
+	for (const listener of [...state().changeListeners]) {
+		try {
+			listener();
+		} catch {
+			/* one bad listener must not break the state change */
+		}
+	}
 	emitPending = true;
 	if (emitTimer) return;
 	emitTimer = setTimeout(() => {
@@ -409,6 +425,7 @@ function handleConnectionClosed(conn: CdpConnection): void {
 	s.screencastSessionId = null;
 	s.screencastHandlers.clear();
 	s.controller = "owner";
+	s.agent = null;
 	scheduleChanged();
 }
 
@@ -850,7 +867,7 @@ const realDriver: BrowserDriver = {
 		}
 		const s = state();
 		if (!conn?.connected) {
-			return { available, open: false, tabs: [], controller: s.controller, windowShown: false, dialog: null, needsWindow: null };
+			return { available, open: false, tabs: [], controller: s.controller, windowShown: false, dialog: null, needsWindow: null, agent: s.agent };
 		}
 		await refreshTabs(conn).catch(() => {});
 		const tabs: BrowserTab[] = [...s.tabs.entries()].map(([id, tab]) => ({
@@ -867,6 +884,7 @@ const realDriver: BrowserDriver = {
 			windowShown: s.windowShown,
 			dialog: s.dialog?.dialog ?? null,
 			needsWindow: s.needsWindow,
+			agent: s.agent,
 		};
 	},
 
@@ -1118,6 +1136,61 @@ export function setBrowserDriverForTests(driver: BrowserDriver | null): void {
 
 export function browserDriver(): BrowserDriver {
 	return driverOverride ?? realDriver;
+}
+
+// ─── The browsing agent's access (stage 3) ──────────────────────────────────
+
+/** The live CDP connection, or null when the browser is not open. */
+export function agentConnection(): CdpConnection | null {
+	const s = state();
+	return s.conn?.connected ? s.conn : null;
+}
+
+/** Who holds the wheel right now. */
+export function agentController(): BrowserController {
+	return state().controller;
+}
+
+/** The active agent run, or null. */
+export function agentState(): BrowserAgentState | null {
+	return state().agent;
+}
+
+/** Replace the agent run state (null clears it) and notify everyone. */
+export function setAgentState(next: BrowserAgentState | null): void {
+	state().agent = next;
+	scheduleChanged();
+}
+
+/** Observe state changes synchronously (the agent waits on the wheel). */
+export function subscribeBrowserState(listener: () => void): () => void {
+	const listeners = state().changeListeners;
+	listeners.add(listener);
+	let active = true;
+	return () => {
+		if (!active) return;
+		active = false;
+		listeners.delete(listener);
+	};
+}
+
+/** The active tab's connection and attached session, or null when closed. */
+export async function agentTabSession(): Promise<{ conn: CdpConnection; targetId: string; sessionId: string } | null> {
+	const s = state();
+	const conn = s.conn;
+	if (!conn?.connected) return null;
+	try {
+		const targetId = await ensureActiveTab(conn);
+		const sessionId = await ensureSession(targetId);
+		return sessionId ? { conn, targetId, sessionId } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Every tab that currently has an attached CDP session. */
+export function agentAttachedSessions(): Array<{ targetId: string; sessionId: string }> {
+	return [...state().sessionByTarget.entries()].map(([targetId, sessionId]) => ({ targetId, sessionId }));
 }
 
 /**

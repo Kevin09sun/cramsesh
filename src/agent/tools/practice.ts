@@ -254,6 +254,8 @@ export function practiceTools(ctx: PracticeToolContext, enabled?: EnabledTools):
 		find: findTool,
 		grep: grepTool,
 		...(jobs?.research ? { research: jobs.research } : {}),
+		// The browsing agent (browser agent stage 3): every tutor.
+		...(jobs?.browse ? { browse: jobs.browse } : {}),
 		...(jobs ? { pdf: jobs.pdf! } : {}),
 		...(ctx.graph ? proberGraphTools(ctx.graph) : {}),
 		// Direct web tools (2026-11-12): the settings `web` switch is the

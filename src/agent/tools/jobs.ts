@@ -24,7 +24,7 @@ export interface JobToolContext {
 	/** Fire the background runner for a fresh job — fire-and-forget. The
 	 *  input rides along because the spawn happens MID-STREAM, before
 	 *  onFinish persists the tool part — a transcript scan would race it. */
-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput) => void;
+	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput | BrowseInput) => void;
 	/** Search-provider availability, retained for existing composition seams.
 	 *  Research dispatch does not depend on it: web_fetch is keyless and
 	 *  web_search reports a missing provider as a recoverable tool result. */
@@ -76,6 +76,17 @@ export const pdfInputSchema = Type.Object({
 	}),
 });
 
+/** The browsing agent (browser agent stage 3) — wording approved by the owner 2026-11-28. */
+export const browseInputSchema = Type.Object({
+	goal: Type.String({
+		minLength: 1,
+		description: "One specific goal, e.g. 'find the unit 4 study guide and practice problems for Chem P3'.",
+	}),
+	context: Type.Optional(
+		Type.String({ description: "Class, unit, test date, or anything else that helps it look in the right place." }),
+	),
+});
+
 /**
  * The per-call dispatch: create the job (idempotent by toolCallId), fire the
  * runner, and return the ack. Shared by all three tools — only kind differs.
@@ -85,7 +96,7 @@ export function dispatchJob(
 	kind: JobRecord["kind"],
 	toolCallId: string,
 	ack: string,
-	input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput,
+	input: ResearchInput | DemoInput | VisualInput | PdfInput | ApIndexToolInput | SweepToolInput | BrowseInput,
 ): string {
 	const existing = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
 	const job = existing ?? ctx.jobStore.createJob({ kind, chatId: ctx.chatId, toolCallId, input });
@@ -102,6 +113,15 @@ const DEMO_ACK =
 const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
+const BROWSE_ACK =
+	"Started. Continue your turn: say in one line that it's looking and that they can watch in the Browser panel, then go on — " +
+	"do not wait, poll, or mention waiting again. The report arrives as a new message; use what it found then.";
+const BROWSE_DESCRIPTION =
+	"Send a background browsing agent into the learner's own Chrome, which is signed in to their class sites (Canvas, Schoology, " +
+	"Google Classroom, their textbook), to find class material: course pages, assignments, posted files, textbook problems. Give " +
+	"one goal and the class and unit. The call is fire-and-forget: it returns at once and your turn continues; the learner can " +
+	"watch or take over in the Browser panel. The agent's report arrives later as a new message. It only looks: it never types, " +
+	"submits, answers, posts or starts a quiz. Use it for the learner's class sites only; for the open web use web_search or research.";
 const PDF_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
@@ -170,6 +190,15 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 				return dispatchJob(ctx, "visual", toolCallId, VISUAL_ACK, input);
 			}),
 		},
+		browse: {
+			name: "browse",
+			label: "browse",
+			description: BROWSE_DESCRIPTION,
+			parameters: browseInputSchema,
+			execute: serverExecute("browse", browseInputSchema, (input, { toolCallId }) =>
+				dispatchJob(ctx, "browse", toolCallId, BROWSE_ACK, input),
+			),
+		},
 		pdf: {
 			name: "pdf",
 			label: "pdf",
@@ -189,3 +218,4 @@ export type ResearchInput = Static<typeof researchInputSchema>;
 export type DemoInput = Static<typeof demoInputSchema>;
 export type VisualInput = Static<typeof visualInputSchema>;
 export type PdfInput = Static<typeof pdfInputSchema>;
+export type BrowseInput = Static<typeof browseInputSchema>;

@@ -29,6 +29,13 @@ export function PdfJobCard({ part }: ArtifactPartProps) {
 	return <DispatchCard toolCallId={part.toolCallId} kind="pdf" />;
 }
 
+/** The browsing agent's dispatch box (browser agent stage 3): the live
+ *  activity line while it runs; its report arrives in the steer below. */
+export function BrowseJobCard({ part }: ArtifactPartProps) {
+	if (part.state !== "output-available") return null;
+	return <DispatchCard toolCallId={part.toolCallId} kind="browse" />;
+}
+
 /**
  * The PDF reading brief (sources v0) — markdown body + the consulted-pages
  * line. Exported: the steer card renders it under the PDF-complete badge,

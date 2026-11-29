@@ -126,7 +126,10 @@ describe("AgentSection (thin SSR)", () => {
 		// carries a Default row (menu-default testid is retired).
 		assert.equal((html.match(/>Default<\/span>/g) ?? []).length, 0, "no Default trigger");
 		assert.ok(!html.includes('data-testid="menu-default"'), "no Default row");
-		assert.equal((html.match(/>—<\/span>/g) ?? []).length, 6, "three slots × two — triggers");
+		assert.equal((html.match(/>—<\/span>/g) ?? []).length, 7, "three slots × two — triggers, plus the Browse row's thinking trigger");
+		// The Browse row (browser agent stage 3): unset, it reads "Same as Cheap".
+		assert.ok(html.includes('data-testid="slot-row-browse"'), "Browse row");
+		assert.ok(html.includes(">Same as Cheap</span>"), "Browse row falls back to Cheap");
 		// the per-role rows are GONE (slots-only)
 		for (const role of ["researcher", "demoBuilder", "visualMaker"]) {
 			assert.ok(!html.includes(`data-testid="role-row-${role}"`), `${role} retired`);

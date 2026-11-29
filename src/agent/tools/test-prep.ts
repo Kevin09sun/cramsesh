@@ -440,6 +440,8 @@ export function testPrepTools(ctx: TestPrepToolContext, enabled?: EnabledTools):
 		find: findTool,
 		grep: grepTool,
 		...(jobs?.research ? { research: jobs.research } : {}),
+		// The browsing agent (browser agent stage 3): every tutor.
+		...(jobs?.browse ? { browse: jobs.browse } : {}),
 		...(jobs ? { pdf: jobs.pdf! } : {}),
 		// The material sweep (test prep, 2026-11-20) runs as a background job:
 		// present only when the jobs context is wired, like pdf.

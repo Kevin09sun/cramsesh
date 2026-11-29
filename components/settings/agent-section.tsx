@@ -181,6 +181,23 @@ export function composeSlotModel(
 	return next;
 }
 
+/** The Browse row (browser agent stage 3): the browsing agent's own model,
+ *  stored as the "browser" role override; empty = it runs on the Cheap slot.
+ *  Pure — exported for tests. */
+export function composeBrowseModel(agent: AgentSettings | undefined, provider: string, id: string, thinking: string): AgentSettings {
+	const models = { ...agent?.models };
+	if (!provider && !id && !thinking) {
+		delete models.browser;
+		return { ...agent, models };
+	}
+	const prev = models.browser;
+	models.browser = {
+		...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
+		...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
+	};
+	return { ...agent, models };
+}
+
 /** Retention is slot-only; selecting Pi default removes the field entirely. */
 export function composeSlotCacheRetention(models: ModelsSettings | undefined, slot: ModelSlotName, value: CacheRetention | undefined): ModelsSettings {
 	const next = { ...models?.[slot] };
@@ -361,7 +378,7 @@ export function AgentSection({
 	const [segmentStatus, setSegmentStatus] = useState<string | null>(null);
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search" | "browse"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
 
@@ -776,6 +793,84 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})}
+				{(() => {
+					// The Browse row: the browsing agent's model. Unset, it uses Cheap.
+					const override = agent?.models?.browser;
+					const modelId = override?.model?.id ?? "";
+					const provider = override?.model?.provider ?? "";
+					const thinking = override?.thinkingLevel ?? "";
+					const cheap = slots?.cheap;
+					const coord = override?.model ?? cheap?.model;
+					const chosen = coord ? catalog?.find((m) => m.id === coord.id && m.provider === coord.provider) : undefined;
+					const levels = chosen ? chosen.supportedLevels : THINKING_LEVELS;
+					const thisMenuOpen = openMenu?.target === "browse" ? openMenu.kind : null;
+					return (
+						<SettingsRow label="Browse" hint="The assistant that browses your class sites · uses Cheap when not set" testid="slot-row-browse">
+							<span ref={thisMenuOpen ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
+								{override && <button type="button" data-testid="browse-use-cheap"
+									className="text-xs text-muted-foreground hover:text-foreground"
+									onClick={() => { onSectionChange(composeBrowseModel(agent, "", "", "")); setOpenMenu(null); }}>Use Cheap</button>}
+								<MenuTrigger
+									value={modelId ? prettyModel(modelId) : ""}
+									hint={modelId ? `${provider}:${modelId}` : undefined}
+									emptyLabel="Same as Cheap"
+									ariaLabel="Browse model"
+									testid="slot-model-browse"
+									open={thisMenuOpen === "model"}
+									onClick={() => setOpenMenu(thisMenuOpen === "model" ? null : { target: "browse", kind: "model" })}
+									widthClass="min-w-20"
+								/>
+								<MenuTrigger
+									value={thinking || (override?.model && chosen ? defaultOrderLevel(levels) : "")}
+									emptyLabel="—"
+									ariaLabel="Browse thinking"
+									testid="slot-thinking-browse"
+									open={thisMenuOpen === "thinking"}
+									onClick={() => setOpenMenu(thisMenuOpen === "thinking" ? null : { target: "browse", kind: "thinking" })}
+									widthClass="w-20"
+								/>
+								{thisMenuOpen === "model" && (
+									<MenuShell
+										preferredSide="down"
+										anchorTestid="slot-model-browse"
+										testid="slot-model-menu-browse"
+										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									>
+										<ModelMenuList
+											models={catalog ?? undefined}
+											effectiveId={modelId}
+											effectiveProvider={provider}
+											vision={false}
+											onPick={(entry) => {
+												const next = populateLevel(thinking || undefined, entry.supportedLevels);
+												onSectionChange(composeBrowseModel(agent, entry.provider, entry.id, next));
+												setOpenMenu(null);
+											}}
+											footer={catalog && catalog.length === 0 ? "No models — add a provider key in Keys" : "Runs the browsing agent"}
+										/>
+									</MenuShell>
+								)}
+								{thisMenuOpen === "thinking" && (
+									<MenuShell
+										preferredSide="down"
+										anchorTestid="slot-thinking-browse"
+										testid="slot-thinking-menu-browse"
+										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									>
+										<ThinkingMenuList
+											levels={levels.map(String)}
+											effectiveLevel={thinking || (chosen ? defaultOrderLevel(levels) : undefined)}
+											onPick={(level) => {
+												onSectionChange(composeBrowseModel(agent, provider, modelId, level));
+												setOpenMenu(null);
+											}}
+										/>
+									</MenuShell>
+								)}
+							</span>
+						</SettingsRow>
+					);
+				})()}
 			</SettingsGroup>
 
 			<SettingsGroup label="Tools" testid="group-tools">

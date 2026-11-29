@@ -19,7 +19,7 @@ import { composeInstructions } from "../src/agent/teacher-agent.ts";
 const promptText = (relative: string) =>
 	readFileSync(new URL(`../src/agent/prompts/${relative}`, import.meta.url), "utf8").trim();
 
-const TESTPREP_SHARED = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-web.md", "40-formatting.md"];
+const TESTPREP_SHARED = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-web.md", "36-browse.md", "40-formatting.md"];
 
 describe("testprep prompt composition", () => {
 	it("composes the doctrine and the formatting appendix — never the teaching base or question mechanics", () => {
@@ -81,7 +81,7 @@ describe("testprep prompt composition", () => {
 		assert.doesNotMatch(doctrine, /outline first/i);
 	});
 
-	it("lists own fragments first, then exactly the five allowlisted shared files", () => {
+	it("lists own fragments first, then exactly the six allowlisted shared files", () => {
 		assert.deepEqual(
 			listSourceSegments("testprep").map((segment) => segment.path),
 			[

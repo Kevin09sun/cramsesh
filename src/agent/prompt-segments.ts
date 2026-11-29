@@ -41,21 +41,21 @@ const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
  *  thinking-fields doctrine and the web-lookup method are ONE law across
  *  every agent. The question/confidence/file mechanics stay out
  *  (practice has no such tools). */
-const PRACTICE_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "16-mental-model.md", "35-web.md", "40-formatting.md"];
+const PRACTICE_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "16-mental-model.md", "35-web.md", "36-browse.md", "40-formatting.md"];
 
 /** Shared fragments the TEST PREP agent composes: voice, accuracy, the
  *  learner-file mechanics (it reads the outline/slides), web lookups and
  *  formatting. The teaching base, question tools and confidence mechanics
  *  stay out — test prep has its own no-hints/no-explanation doctrine and
  *  no quiz or confidence tools (owner design, 2026-11-10). */
-const TESTPREP_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-web.md", "40-formatting.md"];
+const TESTPREP_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-web.md", "36-browse.md", "40-formatting.md"];
 
 /** Shared fragments the AP agent composes: voice, accuracy, the
  *  learner-file mechanics (it reads the saved course description), web
  *  lookups and formatting. The same curated appendix as test prep — the
  *  teaching base, question tools and confidence mechanics stay out; AP has
  *  its own doctrine (prompts/ap/, Task 7) and no quiz or confidence tools. */
-const AP_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-web.md", "40-formatting.md"];
+const AP_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-web.md", "36-browse.md", "40-formatting.md"];
 
 /** Absolute path for an override file (unchecked — validate first). */
 function overrideFileFor(segmentPath: string): string {
