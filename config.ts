@@ -193,6 +193,48 @@ export function chatFilesLocation(
 	return path.join(root, chatId);
 }
 
+/** Cramsesh's local app-data folder (the browser profile's parent). */
+function localAppRoot(env: Record<string, string | undefined>, platform: NodeJS.Platform, home: string): string {
+	return path.dirname(browserProfileLocation({ ...env, LH_BROWSER_PROFILE_DIR: undefined }, platform, home));
+}
+
+function checkedId(id: string, what: string): string {
+	if (!/^[\w-]{1,128}$/.test(id)) throw new Error(`Invalid ${what} for a files folder.`);
+	return id;
+}
+
+/**
+ * Materials the browsing agent saves for a test that has no folder of its
+ * own (browser agent stage 5): local app data, never the synced data folder.
+ * LH_TEST_MATERIALS_DIR relocates the root (tests).
+ */
+export function testMaterialsLocation(
+	testId: string,
+	env: Record<string, string | undefined> = process.env,
+	platform: NodeJS.Platform = process.platform,
+	home: string = os.homedir(),
+): string {
+	const root = env.LH_TEST_MATERIALS_DIR ? path.resolve(env.LH_TEST_MATERIALS_DIR) : path.join(localAppRoot(env, platform, home), "test-materials");
+	return path.join(root, checkedId(testId, "test id"));
+}
+
+/**
+ * AP practice problems pulled from the learner's class sites (browser agent
+ * stage 6), per course and unit ("general" when no unit was given): local
+ * app data, never the official papers or the synced data folder.
+ * LH_AP_PULLED_DIR relocates the root (tests).
+ */
+export function apPulledLocation(
+	courseId: string,
+	unitId: string | null,
+	env: Record<string, string | undefined> = process.env,
+	platform: NodeJS.Platform = process.platform,
+	home: string = os.homedir(),
+): string {
+	const root = env.LH_AP_PULLED_DIR ? path.resolve(env.LH_AP_PULLED_DIR) : path.join(localAppRoot(env, platform, home), "ap-pulled");
+	return path.join(root, checkedId(courseId, "course id"), unitId === null ? "general" : checkedId(unitId, "unit id"));
+}
+
 export const AUTH_FILE = process.env.LH_AUTH_FILE
 	? path.resolve(process.env.LH_AUTH_FILE)
 	: path.join(ROOT, "auth.json");
