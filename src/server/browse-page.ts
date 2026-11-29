@@ -848,6 +848,15 @@ async function enforceOffLimits(): Promise<void> {
 	throw new BrowseRefusal(reason);
 }
 
+/** Before a page is read: an off-limits address is left and refused, never read. */
+async function refuseOffLimits(url: string): Promise<void> {
+	if (!url || /^about:blank$/i.test(url)) return;
+	if (agentNavigationReason(url)) await enforceOffLimits();
+	// enforceOffLimits re-reads the address; if the page moved on again, refuse anyway.
+	const reason = agentNavigationReason(url);
+	if (reason) throw new BrowseRefusal(reason);
+}
+
 // ─── The submit blocker ─────────────────────────────────────────────────────
 
 const BLOCKER_SCRIPT = `(() => {
@@ -1091,9 +1100,14 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const tab = await requireSession();
 		await ensureBlocker(tab.conn, tab.sessionId);
 		const location = await readLocation(tab.conn, tab.sessionId);
+		await refuseOffLimits(location.url);
 
 		await tab.conn.send("Accessibility.enable", {}, tab.sessionId).catch(() => {});
 		const result = await tab.conn.send("Accessibility.getFullAXTree", {}, tab.sessionId);
+		// A page can send itself somewhere at any moment (a delayed redirect after
+		// the action settled — review finding): the address is checked again after
+		// reading, and an off-limits page is never handed to the agent.
+		await refuseOffLimits((await readLocation(tab.conn, tab.sessionId)).url);
 		const tree = buildTree(readAxNodes(result));
 
 		const rawText = collectText(tree);

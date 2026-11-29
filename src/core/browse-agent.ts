@@ -25,7 +25,6 @@ export interface PageSnapshot {
 	screenshot?: string;
 }
 
-/** Something the agent saved during a run (browser agent stage 4). */
 /** Where a browsing run's time went (seconds): in the browser, per tool, or waiting on the model. */
 export interface BrowseTiming {
 	seconds: number;
@@ -34,6 +33,7 @@ export interface BrowseTiming {
 	byTool: Record<string, { count: number; seconds: number }>;
 }
 
+/** Something the agent saved during a run (browser agent stage 4). */
 export interface SavedItem {
 	kind: "file" | "problems";
 	/** File name as saved (e.g. "Unit 4 Study Guide.pdf", "problems-unit-4-review.md"). */

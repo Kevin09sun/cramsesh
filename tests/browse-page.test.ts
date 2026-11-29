@@ -57,6 +57,8 @@ class FakeConnection implements CdpConnection {
 	windowId = 1;
 	windowBounds: Record<string, unknown> = { left: 80, top: 60, width: 1280, height: 900 };
 	doc: { title: string; url: string };
+	/** The page sends itself here while being read (a delayed redirect). */
+	redirectDuringRead: { title: string; url: string } | null = null;
 	axNodes: unknown[] = [];
 	domNodes = new Map<number, FakeNode>();
 	quads = new Map<number, number[][]>();
@@ -152,6 +154,7 @@ class FakeConnection implements CdpConnection {
 				return { identifier };
 			}
 			case "Accessibility.getFullAXTree":
+				if (this.redirectDuringRead) { this.doc = { ...this.redirectDuringRead }; this.redirectDuringRead = null; }
 				return { nodes: this.axNodes };
 			case "Accessibility.getPartialAXTree": {
 				const backend = Number(params.backendNodeId);
@@ -1270,4 +1273,20 @@ test("typeIn: a bare 'q'/'query' name or an answer label never makes a box typea
 		await assert.rejects(browser.typeIn(1, "B"), (error: unknown) => error instanceof BrowseRefusal, JSON.stringify(attributes));
 		assert.equal(connection.sentOf("Input.insertText").length, 0);
 	}
+});
+
+test("snapshot never hands over a page that redirected itself off-limits while being read", async () => {
+	const connection = makeConnection([pageTarget("t1", "Course", "https://canvas.example/courses/1")]);
+	connection.axNodes = [ax("RootWebArea", "Inbox", { id: "root" }), ax("StaticText", "Private email subject", { id: "t", parent: "root" })];
+	const browser = await start(connection);
+	connection.redirectDuringRead = { title: "Inbox", url: "https://mail.google.com/mail/u/0/#inbox" };
+	await assert.rejects(browser.snapshot(), (error: unknown) => error instanceof BrowseRefusal);
+	assertNoRuntimeEnable(connection);
+});
+
+test("snapshot refuses an off-limits page it lands on", async () => {
+	const connection = makeConnection([pageTarget("t1", "Account", "https://myaccount.google.com/security")]);
+	const browser = await start(connection);
+	await assert.rejects(browser.snapshot(), BrowseRefusal);
+	assert.equal(connection.sentOf("Accessibility.getFullAXTree").length, 0, "the page is never read");
 });

@@ -205,6 +205,7 @@ export function createBrowseTools(
 			view = await pageView();
 		} catch (error) {
 			if (error instanceof BrowseStopped) throw error;
+			if (error instanceof BrowseRefusal) return `${outcome}\n\n${error.message}`;
 			return `${outcome}\n\n(The page couldn't be read just now; take a snapshot.)`;
 		}
 		return typeof view === "string" ? `${outcome}\n\n${view}` : { ...view, text: `${outcome}\n\n${view.text}` };
