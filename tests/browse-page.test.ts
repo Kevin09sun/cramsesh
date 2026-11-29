@@ -9,7 +9,7 @@ const testData = mkdtempSync(join(tmpdir(), "lh-browse-data-"));
 process.env.LH_DATA_DIR = testData;
 after(() => rmSync(testData, { recursive: true, force: true }));
 
-const { agentBrowser } = await import("../src/server/browse-page.ts");
+const { agentBrowser, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
 const { BrowseRefusal, BrowseStopped } = await import("../src/server/browse-page.contract.ts");
 const {
 	setBrowserDriverForTests,
@@ -275,6 +275,7 @@ function settle(ms = 10): Promise<void> {
 async function start(connection: FakeConnection, signal: AbortSignal = new AbortController().signal) {
 	setBrowserDriverForTests(null);
 	resetBrowserForTests();
+	resetBrowserRunQueueForTests();
 	setBrowserConnectionForTests(connection);
 	const browser = agentBrowser(signal);
 	await browser.begin("chat-1", "Find the unit 4 study guide", null);
@@ -666,13 +667,25 @@ test("begin fills status.agent, setActivity updates it, and a second begin is re
 	status = await browserDriver().status();
 	assert.equal(status.agent?.activity, "Reading the modules");
 
+	// A second run waits its turn (two grabs started together must not share
+	// the browser), and a stopped waiter never takes the wheel.
 	const second = agentBrowser(new AbortController().signal);
-	await assert.rejects(
-		second.begin("chat-2", "Another goal", null),
-		(error: unknown) => error instanceof BrowseRefusal && /busy with another request/.test(error.message),
-	);
+	let secondStarted = false;
+	const secondBegin = second.begin("chat-2", "Another goal", null).then(() => { secondStarted = true; });
+	const stopped = new AbortController();
+	const third = agentBrowser(stopped.signal);
+	const thirdBegin = third.begin("chat-3", "Third goal", null);
+	await settle(30);
+	assert.equal(secondStarted, false, "the second run waits while the first drives");
+	assert.equal((await browserDriver().status()).agent?.chatId, "chat-1");
+	stopped.abort();
+	await assert.rejects(thirdBegin, BrowseStopped);
 
 	await browser.end();
+	await secondBegin;
+	assert.equal(secondStarted, true);
+	assert.equal((await browserDriver().status()).agent?.chatId, "chat-2");
+	await second.end();
 	assert.equal((await browserDriver().status()).agent, null);
 	assertNoRuntimeEnable(connection);
 });

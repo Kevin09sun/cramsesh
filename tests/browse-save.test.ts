@@ -16,7 +16,7 @@ const testData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-save-data-"));
 process.env.LH_DATA_DIR = testData;
 after(() => fs.rmSync(testData, { recursive: true, force: true }));
 
-const { agentBrowser } = await import("../src/server/browse-page.ts");
+const { agentBrowser, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
 const { BrowseRefusal } = await import("../src/server/browse-page.contract.ts");
 type SaveTarget = import("../src/server/browse-page.contract.ts").SaveTarget;
 const {
@@ -360,6 +360,7 @@ async function start(
 ) {
 	setBrowserDriverForTests(null);
 	resetBrowserForTests();
+	resetBrowserRunQueueForTests();
 	setBrowserConnectionForTests(connection);
 	const browser = agentBrowser(new AbortController().signal, {
 		// The Fetch path has no response in the fallback tests; time it out
@@ -868,4 +869,18 @@ test("file names lose invisible bidi overrides", async () => {
 	const { sanitizeWindowsFilename } = await import("../src/server/browse-save.ts");
 	const name = sanitizeWindowsFilename("study‮fdp.exe guide.pdf");
 	assert.ok(!/[‪-‮⁦-⁩]/.test(name), name);
+});
+
+test("form-encoded names get their spaces back; real pluses next to spaces stay", async () => {
+	const { classifyResponseFile } = await import("../src/server/browse-save.ts");
+	const a = classifyResponseFile("https://s.example/attachment/1/source/abc.pdf", "application/pdf", 'attachment; filename="SPH4U+Chapter+3+Test+Outline.pdf"', "");
+	assert.deepEqual(a, { kind: "file", extension: "pdf", name: "SPH4U Chapter 3 Test Outline.pdf" });
+	const b = classifyResponseFile("https://s.example/f.pdf", "application/pdf", 'attachment; filename="3.2 + 3.3 Presentation.pdf"', "");
+	assert.equal(b.kind === "file" && b.name, "3.2 + 3.3 Presentation.pdf");
+});
+
+test("a real plus in a web address stays", async () => {
+	const { classifyResponseFile } = await import("../src/server/browse-save.ts");
+	const c = classifyResponseFile("https://s.example/books/C++Primer.pdf", "application/pdf", "", "");
+	assert.equal(c.kind === "file" && c.name, "C++Primer.pdf");
 });

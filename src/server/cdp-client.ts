@@ -17,6 +17,8 @@
  * after a 15 s timeout, so callers never hang on a half-dead browser.
  */
 
+import WebSocket from "ws";
+
 export type CdpParams = Record<string, unknown>;
 export type CdpResult = Record<string, unknown>;
 export type CdpEventHandler = (params: CdpResult, sessionId?: string) => void;
@@ -57,11 +59,14 @@ export interface CdpConnectOptions {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const SOCKET_OPEN = 1;
 
-/** The global WebSocket (Node ≥22 / browsers). Throws when unavailable. */
+/** The largest single message we accept from Chrome. Node's built-in
+ *  WebSocket drops the connection on messages over ~4 MB (measured
+ *  2026-11-29: a 3 MB PDF body or a huge page snapshot killed the run), so
+ *  the `ws` client is used with room for a 50 MB file sent as base64. */
+export const CDP_MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
+
 function defaultSocketFactory(url: string): CdpSocket {
-	const ctor = (globalThis as { WebSocket?: new (url: string) => unknown }).WebSocket;
-	if (!ctor) throw new Error("This runtime has no WebSocket; Node 22 or newer is required.");
-	return new ctor(url) as CdpSocket;
+	return new WebSocket(url, { maxPayload: CDP_MAX_MESSAGE_BYTES, perMessageDeflate: false }) as unknown as CdpSocket;
 }
 
 interface Pending {
