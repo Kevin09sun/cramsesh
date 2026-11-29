@@ -128,7 +128,7 @@ export function parseBrowserSettingsBody(body: unknown): SettingsBodyResult<Brow
 		const name = place ? normalizeStartingPlaceName(place.name) : null;
 		if (name === null) return { ok: false, error: `each starting place needs a name of 1–${STARTING_PLACE_NAME_MAX} characters` };
 		const url = normalizeBrowserUrl(place?.url);
-		if (url === null) return { ok: false, error: `"${name}" needs a web address starting with https://` };
+		if (url === null) return { ok: false, error: `"${name}" needs a web address starting with https:// or http://` };
 		startingPlaces.push({ name, url });
 	}
 	return { ok: true, settings: { startingPlaces } };

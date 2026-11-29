@@ -12,7 +12,7 @@ export async function POST(request: Request): Promise<Response> {
 	let url: string | undefined;
 	if (body?.url !== undefined) {
 		const normalized = normalizeBrowserUrl(body.url);
-		if (normalized === null) return Response.json({ error: "That isn't a web address starting with https://" }, { status: 400 });
+		if (normalized === null) return Response.json({ error: "That isn't a web address starting with https:// or http://" }, { status: 400 });
 		url = normalized;
 	}
 	try {

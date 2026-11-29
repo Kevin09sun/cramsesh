@@ -7,6 +7,10 @@ export async function POST(request: Request): Promise<Response> {
 	if (!sameOriginAuthorized(request)) {
 		return Response.json({ error: "Closing the browser requires a trusted same-origin request." }, { status: 403 });
 	}
-	await browserDriver().close();
+	try {
+		await browserDriver().close();
+	} catch (error) {
+		return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+	}
 	return Response.json(await browserDriver().status());
 }
