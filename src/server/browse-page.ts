@@ -598,6 +598,41 @@ export interface AgentBrowserOptions {
 	now?: () => Date;
 }
 
+// ─── One run at a time ──────────────────────────────────────────────────────
+// A tutor can start two grabs at once (seen live 2026-11-29: Nelson and
+// Schoology together). They must not share the browser: each run waits its
+// turn here. The queue lives on globalThis — Next compiles routes as
+// separate module instances, and every one must see the same queue.
+
+const RUN_QUEUE_KEY = Symbol.for("cramsesh.browseRunQueue");
+function runQueue(): { tail: Promise<void> } {
+	const global = globalThis as typeof globalThis & { [RUN_QUEUE_KEY]?: { tail: Promise<void> } };
+	return global[RUN_QUEUE_KEY] ??= { tail: Promise.resolve() };
+}
+
+/** Test seam: forget any run that a test left holding the browser. */
+export function resetBrowserRunQueueForTests(): void {
+	runQueue().tail = Promise.resolve();
+}
+
+/** Wait for the browser to be free; resolves with this run's release. */
+export async function claimBrowserRun(signal: AbortSignal): Promise<() => void> {
+	const queue = runQueue();
+	const previous = queue.tail;
+	let release!: () => void;
+	const mine = new Promise<void>((resolve) => { release = resolve; });
+	queue.tail = previous.then(() => mine);
+	let released = false;
+	const releaseOnce = () => { if (!released) { released = true; release(); } };
+	if (signal.aborted) { void previous.then(releaseOnce); throw new BrowseStopped("The run was stopped."); }
+	await new Promise<void>((resolve, reject) => {
+		const onAbort = () => { void previous.then(releaseOnce); reject(new BrowseStopped("The run was stopped.")); };
+		signal.addEventListener("abort", onAbort, { once: true });
+		void previous.then(() => { signal.removeEventListener("abort", onAbort); resolve(); });
+	});
+	return releaseOnce;
+}
+
 export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions = {}): AgentBrowser {
 	const fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
 	const downloadStartTimeoutMs = options.downloadStartTimeoutMs ?? DOWNLOAD_START_TIMEOUT_MS;
@@ -859,16 +894,25 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return `Switched to ${named(location.title)} — ${location.url}`;
 	}
 
+	let releaseRun: (() => void) | null = null;
+
 	async function begin(chatId: string, goal: string, save: SaveTarget | null): Promise<void> {
-		if (agentState() !== null) throw new BrowseRefusal("The browser is busy with another request.");
-		saveTarget = save;
-		stagingDir = null;
-		await browserDriver().open();
-		browserDriver().setController("agent");
-		setAgentState({ chatId, goal, activity: "Starting", waitingFor: null });
-		const conn = agentConnection();
-		if (conn) await conn.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
-		await installBlockers();
+		// Wait for any other run to finish before taking the wheel.
+		if (!releaseRun) releaseRun = await claimBrowserRun(signal);
+		try {
+			saveTarget = save;
+			stagingDir = null;
+			await browserDriver().open();
+			browserDriver().setController("agent");
+			setAgentState({ chatId, goal, activity: "Starting", waitingFor: null });
+			const conn = agentConnection();
+			if (conn) await conn.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+			await installBlockers();
+		} catch (error) {
+			// A run that never started must not keep the next one waiting.
+			await end().catch(() => {});
+			throw error;
+		}
 	}
 
 	async function end(): Promise<void> {
@@ -891,6 +935,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			}
 			setAgentState(null);
 			browserDriver().setController("owner");
+			const release = releaseRun;
+			releaseRun = null;
+			release?.();
 		}
 	}
 
