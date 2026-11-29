@@ -864,3 +864,8 @@ test("no test sends Runtime.enable, and every Fetch.enable is disabled with its 
 	}
 	await assert.rejects(new FakeConnection([]).send("Runtime.enable"), /must never be sent/);
 });
+test("file names lose invisible bidi overrides", async () => {
+	const { sanitizeWindowsFilename } = await import("../src/server/browse-save.ts");
+	const name = sanitizeWindowsFilename("study‮fdp.exe guide.pdf");
+	assert.ok(!/[‪-‮⁦-⁩]/.test(name), name);
+});
