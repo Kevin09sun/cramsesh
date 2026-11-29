@@ -5,6 +5,7 @@ import {
 	BROWSE_STEP_LIMIT,
 	browseInstructions,
 	createBrowseTools,
+	newRunState,
 	formatSnapshot,
 	runBrowseAgent,
 } from "../src/agent/subagents/browser-agent.ts";
@@ -29,7 +30,7 @@ const SNAP: PageSnapshot = {
 function fakeBrowser(overrides: Partial<AgentBrowser> = {}) {
 	const calls: string[] = [];
 	const browser: AgentBrowser = {
-		async begin(chatId, goal) { calls.push(`begin ${chatId} ${goal}`); },
+		async begin(chatId, goal, save) { calls.push(`begin ${chatId} ${goal} ${save?.dir ?? "no-save"}`); },
 		async end() { calls.push("end"); },
 		setActivity(line) { calls.push(`activity ${line}`); },
 		async snapshot() { calls.push("snapshot"); return SNAP; },
@@ -40,11 +41,14 @@ function fakeBrowser(overrides: Partial<AgentBrowser> = {}) {
 		async tabs() { calls.push("tabs"); return [{ id: "T1", title: "Canvas", url: "https://canvas.example/", active: true }]; },
 		async switchTab(id) { calls.push(`switch ${id}`); return `Switched to ${id}.`; },
 		async askLearner(reason) { calls.push(`ask ${reason}`); },
+		async saveFile(ref) { calls.push(`save-file ${ref}`); return { kind: "file", name: "Unit 4 Study Guide.pdf", path: "C:\files\Unit 4 Study Guide.pdf", source: "https://canvas.example/files/9/download" }; },
+		async saveProblems(problems) { calls.push(`save-problems ${problems.length}`); return { kind: "problems", name: "problems-modules.md", path: "C:\files\problems-modules.md", source: SNAP.url }; },
 		...overrides,
 	};
 	return { browser, calls };
 }
 
+const runState = newRunState;
 const tool = (tools: ReturnType<typeof createBrowseTools>, name: string) => {
 	const found = tools.find((t) => t.name === name);
 	assert.ok(found, name);
@@ -55,8 +59,8 @@ const text = (result: { content: Array<{ type: string; text?: string }> }) => re
 describe("browsing agent tools", () => {
 	it("has exactly the approved tools", () => {
 		const { browser } = fakeBrowser();
-		const names = createBrowseTools(browser, { steps: 0, report: null }, { canSeeImages: false }).map((t) => t.name);
-		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "ask_learner", "done"]);
+		const names = createBrowseTools(browser, runState(), { canSeeImages: false }).map((t) => t.name);
+		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "save_file", "save_problems", "propose_map", "ask_learner", "done"]);
 	});
 
 	it("fences page text as information and attaches the picture only for image-capable models", async () => {
@@ -65,26 +69,26 @@ describe("browsing agent tools", () => {
 		assert.match(formatted, /\[1\] link "Unit 4 Study Guide.pdf" → https:\/\/canvas.example\/files\/9\/download \(file\)/);
 		assert.match(formatted, /\[2\] button "Unit 4" \(expands\)/);
 		const { browser } = fakeBrowser();
-		const blind = await tool(createBrowseTools(browser, { steps: 0, report: null }, { canSeeImages: false }), "snapshot").execute("c1", {});
+		const blind = await tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "snapshot").execute("c1", {});
 		assert.equal(blind.content.some((c: { type: string }) => c.type === "image"), false);
-		const seeing = await tool(createBrowseTools(browser, { steps: 0, report: null }, { canSeeImages: true }), "snapshot").execute("c2", {});
+		const seeing = await tool(createBrowseTools(browser, runState(), { canSeeImages: true }), "snapshot").execute("c2", {});
 		assert.equal(seeing.content.some((c: { type: string }) => c.type === "image"), true);
 	});
 
 	it("a refusal is a plain tool result, never an error that ends the run", async () => {
 		const { browser } = fakeBrowser({ async click() { throw new BrowseRefusal('"Submit" may submit, start or change something. Ask the learner if it\'s needed.'); } });
-		const result = await tool(createBrowseTools(browser, { steps: 0, report: null }, { canSeeImages: false }), "click").execute("c", { ref: 3 });
+		const result = await tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "click").execute("c", { ref: 3 });
 		assert.match(text(result), /may submit/);
 	});
 
 	it("a stopped run unwinds (BrowseStopped is rethrown)", async () => {
 		const { browser } = fakeBrowser({ async open() { throw new BrowseStopped("stopped"); } });
-		await assert.rejects(tool(createBrowseTools(browser, { steps: 0, report: null }, { canSeeImages: false }), "open").execute("c", { url: "https://x.example" }), BrowseStopped);
+		await assert.rejects(tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "open").execute("c", { url: "https://x.example" }), BrowseStopped);
 	});
 
 	it("counts actions, stops at the limit with the approved message; ask_learner and done never count", async () => {
 		const { browser, calls } = fakeBrowser();
-		const state = { steps: BROWSE_STEP_LIMIT - 1, report: null as string | null };
+		const state = { ...runState(), steps: BROWSE_STEP_LIMIT - 1 };
 		const tools = createBrowseTools(browser, state, { canSeeImages: false });
 		await tool(tools, "scroll").execute("a", { direction: "down" });
 		assert.equal(state.steps, BROWSE_STEP_LIMIT);
@@ -123,9 +127,10 @@ describe("runBrowseAgent", () => {
 			goal: "find the unit 4 study guide",
 			context: "Chem P3",
 			startingPlaces: [{ name: "Canvas", url: "https://canvas.example/" }],
+			save: { dir: "/tmp/chat-files" },
 		});
-		assert.deepEqual(result, { report: "Unit 4 study guide: https://canvas.example/files/9", steps: 2 });
-		assert.equal(calls[0], "begin chat-1 find the unit 4 study guide");
+		assert.deepEqual(result, { report: "Unit 4 study guide: https://canvas.example/files/9", steps: 2, saved: [], proposedMaps: [] });
+		assert.equal(calls[0], "begin chat-1 find the unit 4 study guide /tmp/chat-files");
 		assert.ok(calls.includes("click 2"));
 		assert.equal(calls.at(-1), "end");
 	});
@@ -136,7 +141,7 @@ describe("runBrowseAgent", () => {
 		faux.setResponses([() => fauxAssistantMessage([fauxToolCall("snapshot", {}, { id: "s1" })], { stopReason: "toolUse" })]);
 		await assert.rejects(runBrowseAgent({
 			engine: { model: faux.getModel(), streamFn: faux.streamSimple },
-			browser, chatId: "c", goal: "g", startingPlaces: [],
+			browser, chatId: "c", goal: "g", startingPlaces: [], save: null,
 		}));
 		assert.equal(calls.at(-1), "end");
 	});
@@ -180,5 +185,48 @@ describe("Settings → Models: the Browse row", () => {
 		assert.equal(level.models?.browser?.thinkingLevel, "high");
 		const cleared = composeBrowseModel(set, "", "", "");
 		assert.deepEqual(cleared, { tools: { web: true }, models: {} });
+	});
+});
+
+describe("stage 4: saving and class maps", () => {
+	it("save_file and save_problems record what was saved and say where", async () => {
+		const { browser, calls } = fakeBrowser();
+		const state = runState();
+		const tools = createBrowseTools(browser, state, { canSeeImages: false });
+		assert.match(text(await tool(tools, "save_file").execute("a", { ref: 1 })), /^Saved "Unit 4 Study Guide.pdf" to /);
+		assert.match(text(await tool(tools, "save_problems").execute("b", { problems: [{ label: "1", text: "Balance: H2 + O2 -> H2O", figures: [2] }] })), /^Saved 1 problem to /);
+		assert.deepEqual(state.saved.map((s) => s.kind), ["file", "problems"]);
+		assert.deepEqual(calls.filter((c) => c.startsWith("save")), ["save-file 1", "save-problems 1"]);
+		assert.equal(state.steps, 2, "saves count as actions");
+	});
+
+	it("propose_map keeps one proposal per class, refuses incomplete maps, and does not count as an action", async () => {
+		const { browser } = fakeBrowser();
+		const state = runState();
+		const tools = createBrowseTools(browser, state, { canSeeImages: false });
+		const entry = { site: "Canvas", account: "me@school.example", page: "https://canvas.example/courses/1/modules", what: "Modules → Unit 4" };
+		assert.match(text(await tool(tools, "propose_map").execute("a", { class: "Chem P3", entries: [entry] })), /Proposed the map for Chem P3/);
+		await tool(tools, "propose_map").execute("b", { class: "chem p3", entries: [{ ...entry, what: "Files" }] });
+		assert.equal(state.proposedMaps.length, 1);
+		assert.equal(state.proposedMaps[0]?.entries[0]?.what, "Files");
+		assert.match(text(await tool(tools, "propose_map").execute("c", { class: "Bio", entries: [{ site: "Canvas", page: "javascript:x", what: "x" }] })), /isn't complete/);
+		assert.equal(state.steps, 0);
+	});
+
+	it("confirmed classes come before the starting places in the instructions", () => {
+		const text = browseInstructions([{ name: "Canvas", url: "https://canvas.example/" }], [
+			{ id: "c1", name: "Chem P3", updatedAt: "", entries: [{ site: "Canvas", account: "me@school.example", page: "https://canvas.example/courses/1/modules", what: "Modules → Unit 4" }] },
+		]);
+		assert.ok(text.includes("You can only look and save: open pages, click links, tabs and next/previous buttons, scroll, go back, switch tabs, save files and save problems."));
+		assert.ok(text.includes(
+			"Known classes (confirmed by the learner):\n- Chem P3:\n  - Canvas (me@school.example): Modules → Unit 4 — https://canvas.example/courses/1/modules\n\nThe learner's starting places:",
+		));
+	});
+
+	it("a proposal matching a saved class reads as saved", async () => {
+		const { sameMap } = await import("../components/browser-map-card.tsx");
+		const e = { site: "Canvas", page: "https://c.example/", what: "Modules" };
+		assert.equal(sameMap({ name: "Chem P3", entries: [e] }, { name: "chem p3", entries: [e] }), true);
+		assert.equal(sameMap({ name: "Chem P3", entries: [e] }, { name: "Chem P3", entries: [{ ...e, what: "Files" }] }), false);
 	});
 });

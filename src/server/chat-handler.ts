@@ -46,6 +46,8 @@ import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { agentBrowser } from "./browse-page.ts";
+import { listClassMaps } from "../store/browser-maps.ts";
+import { chatFilesLocation } from "../../config.ts";
 import { settingsStore } from "../store/settings.ts";
 // The shared role→engine resolution (also the sweep's launch wiring): the
 // chain (role override → slot → NOTHING) read FRESH so a settings PUT
@@ -190,6 +192,10 @@ const jobRunner = createJobRunner({
 	browser: {
 		forRun: (signal) => agentBrowser(signal),
 		startingPlaces: () => settingsStore.readSettings()?.browser?.startingPlaces ?? [],
+		classMaps: () => listClassMaps(),
+		// Stage 4: every chat saves into its private per-chat folder (outside
+		// the synced data folder); Tests and AP get their own folders later.
+		saveTargetFor: (chatId) => ({ dir: chatFilesLocation(chatId) }),
 	},
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:

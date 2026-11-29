@@ -70,6 +70,9 @@ export {
 	setBrowserDriverForTests,
 	type BrowserDriver,
 } from "./browser-session.ts";
+// Where each class's materials live (browser agent stage 4): the store behind
+// GET/POST/DELETE /api/browser/maps.
+export * from "../store/browser-maps.ts";
 export { sessionCost } from "./pricing.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export { chatTokens } from "./session-tokens.ts";
