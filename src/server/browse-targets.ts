@@ -16,6 +16,8 @@ import type { SaveTarget } from "../core/browse-agent.ts";
 import type { BrowseResult } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { TestRecord } from "../core/test-prep.ts";
+import { stores } from "./stores.ts";
+import { recoverInterruptedSweep, startResweep } from "./sweep-engines.ts";
 
 export interface BrowseTargetDeps {
 	chatStore: Pick<ChatStore, "getChat">;
@@ -28,6 +30,23 @@ export interface BrowseTargetDeps {
 	/** Starts a re-sweep when the test is free for one (stage 5). */
 	resweep(testId: string): "started" | "busy";
 	now?: () => Date;
+}
+
+/** The live wiring: the app's stores and the real re-sweep starter. */
+export function liveBrowseTargetDeps(): BrowseTargetDeps {
+	return {
+		chatStore: stores.chatStore,
+		tests: stores.testStore,
+		courses: stores.apCourseStore,
+		resweep: (testId) => {
+			const current = stores.testStore.get(testId);
+			if (!current) return "busy";
+			const record = recoverInterruptedSweep(testId, current);
+			if (record.sweep?.status === "running" || record.pendingAdditions) return "busy";
+			startResweep(testId);
+			return "started";
+		},
+	};
 }
 
 /** yyyy-mm-dd in local time: one pulled/ folder per day. */
@@ -65,5 +84,7 @@ export function afterBrowseRun(chatId: string, result: BrowseResult, deps: Brows
 	const test = deps.tests.get(chat.testId);
 	if (!test || test.sections.length === 0) return; // no plan yet: the tutor sweeps the folder its report names
 	if (!test.folder) deps.tests.setFolder(test.id, testMaterialsLocation(test.id));
-	deps.resweep(test.id);
+	if (deps.resweep(test.id) === "busy") {
+		console.info(`[browse] test ${test.id}: re-sweep skipped (one is running or additions await review)`);
+	}
 }

@@ -63,8 +63,9 @@ export function exportUrlFor(href: string): string {
 	return href;
 }
 
-/** Characters Windows forbids in a file name, plus control characters. */
-const ILLEGAL_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f\u007f]/g;
+/** Characters Windows forbids in a file name, control characters, and the
+ *  invisible bidi overrides that make "gpj.exe" display as "exe.jpg". */
+const ILLEGAL_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g;
 const MAX_NAME_LENGTH = 120;
 
 /**
