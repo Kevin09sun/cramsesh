@@ -41,6 +41,8 @@ function fakeBrowser(overrides: Partial<AgentBrowser> = {}) {
 		async tabs() { calls.push("tabs"); return [{ id: "T1", title: "Canvas", url: "https://canvas.example/", active: true }]; },
 		async switchTab(id) { calls.push(`switch ${id}`); return `Switched to ${id}.`; },
 		async askLearner(reason) { calls.push(`ask ${reason}`); },
+		async clickAt(x, y) { calls.push(`click-at ${x} ${y}`); return `Clicked at ${x}, ${y}`; },
+		async typeIn(ref, text) { calls.push(`type-in ${ref} ${text}`); return `Typed "${text}"`; },
 		async saveFile(ref) { calls.push(`save-file ${ref}`); return { kind: "file", name: "Unit 4 Study Guide.pdf", path: "C:\files\Unit 4 Study Guide.pdf", source: "https://canvas.example/files/9/download" }; },
 		async saveProblems(problems) { calls.push(`save-problems ${problems.length}`); return { kind: "problems", name: "problems-modules.md", path: "C:\files\problems-modules.md", source: SNAP.url }; },
 		...overrides,
@@ -60,7 +62,7 @@ describe("browsing agent tools", () => {
 	it("has exactly the approved tools", () => {
 		const { browser } = fakeBrowser();
 		const names = createBrowseTools(browser, runState(), { canSeeImages: false }).map((t) => t.name);
-		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "save_file", "save_problems", "propose_map", "ask_learner", "done"]);
+		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "click_at", "type_in", "save_file", "save_problems", "propose_map", "ask_learner", "done"]);
 	});
 
 	it("fences page text as information and attaches the picture only for image-capable models", async () => {
@@ -217,7 +219,8 @@ describe("stage 4: saving and class maps", () => {
 		const text = browseInstructions([{ name: "Canvas", url: "https://canvas.example/" }], [
 			{ id: "c1", name: "Chem P3", updatedAt: "", entries: [{ site: "Canvas", account: "me@school.example", page: "https://canvas.example/courses/1/modules", what: "Modules → Unit 4" }] },
 		]);
-		assert.ok(text.includes("You can only look and save: open pages, click links, tabs and next/previous buttons, scroll, go back, switch tabs, save files and save problems."));
+		assert.ok(text.includes("You can only look and save: open pages, click links, tabs and next/previous buttons, scroll, go back, switch tabs, save files and save problems, click controls drawn in a page picture, and type a page number or a search. You cannot type anything except a page number or a search, and you cannot submit, answer, post or start an attempt"));
+		assert.ok(text.includes("7. For an e-book shown as page pictures, use click_at on its drawn controls and type_in on its page box, and read each page from its picture."));
 		assert.ok(text.includes(
 			"Known classes (confirmed by the learner):\n- Chem P3:\n  - Canvas (me@school.example): Modules → Unit 4 — https://canvas.example/courses/1/modules\n\nThe learner's starting places:",
 		));
@@ -228,5 +231,22 @@ describe("stage 4: saving and class maps", () => {
 		const e = { site: "Canvas", page: "https://c.example/", what: "Modules" };
 		assert.equal(sameMap({ name: "Chem P3", entries: [e] }, { name: "chem p3", entries: [e] }), true);
 		assert.equal(sameMap({ name: "Chem P3", entries: [e] }, { name: "Chem P3", entries: [{ ...e, what: "Files" }] }), false);
+	});
+});
+
+describe("e-book pictures: click_at and type_in", () => {
+	it("pass through to the browser and count as actions", async () => {
+		const { browser, calls } = fakeBrowser();
+		const state = runState();
+		const tools = createBrowseTools(browser, state, { canSeeImages: true });
+		assert.equal(text(await tool(tools, "click_at").execute("a", { x: 0.95, y: 0.5 })), "Clicked at 0.95, 0.5");
+		assert.equal(text(await tool(tools, "type_in").execute("b", { ref: 4, text: "142" })), 'Typed "142"');
+		assert.deepEqual(calls.filter((c) => c.startsWith("click-at") || c.startsWith("type-in")), ["click-at 0.95 0.5", "type-in 4 142"]);
+		assert.equal(state.steps, 2);
+	});
+	it("a refusal from the browser reaches the agent as a plain result", async () => {
+		const { browser } = fakeBrowser({ async typeIn() { throw new BrowseRefusal("Only page-number and search boxes can be typed into."); } });
+		const result = await tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "type_in").execute("c", { ref: 2, text: "B" });
+		assert.equal(text(result), "Only page-number and search boxes can be typed into.");
 	});
 });
