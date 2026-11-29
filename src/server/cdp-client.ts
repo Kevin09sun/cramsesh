@@ -59,7 +59,6 @@ export interface CdpConnectOptions {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const SOCKET_OPEN = 1;
 
-/** The global WebSocket (Node ≥22 / browsers). Throws when unavailable. */
 /** The largest single message we accept from Chrome. Node's built-in
  *  WebSocket drops the connection on messages over ~4 MB (measured
  *  2026-11-29: a 3 MB PDF body or a huge page snapshot killed the run), so

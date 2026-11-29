@@ -293,7 +293,7 @@ export function classifyResponseFile(url: string, contentType: string, contentDi
 	// Some sites (Schoology) send names form-encoded: "Chapter+3+Test.pdf".
 	// A name with no spaces but pluses gets its spaces back.
 	const spaced = (name: string) => (name.includes(" ") || !name.includes("+") ? name : name.replaceAll("+", " "));
-	const candidates = [contentDispositionName(contentDisposition), urlName, pageTitle.trim()].map(spaced).filter((name) => name.length > 0);
+	const candidates = [spaced(contentDispositionName(contentDisposition)), urlName, pageTitle.trim()].filter((name) => name.length > 0);
 	let extension = "";
 	let source = candidates[0] ?? "";
 	for (const candidate of candidates) {

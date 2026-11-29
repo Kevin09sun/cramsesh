@@ -878,3 +878,9 @@ test("form-encoded names get their spaces back; real pluses next to spaces stay"
 	const b = classifyResponseFile("https://s.example/f.pdf", "application/pdf", 'attachment; filename="3.2 + 3.3 Presentation.pdf"', "");
 	assert.equal(b.kind === "file" && b.name, "3.2 + 3.3 Presentation.pdf");
 });
+
+test("a real plus in a web address stays", async () => {
+	const { classifyResponseFile } = await import("../src/server/browse-save.ts");
+	const c = classifyResponseFile("https://s.example/books/C++Primer.pdf", "application/pdf", "", "");
+	assert.equal(c.kind === "file" && c.name, "C++Primer.pdf");
+});
