@@ -17,11 +17,11 @@ function Fail($message) {
 }
 
 Write-Host 'Getting the newest version from GitHub...'
-$lockBefore = (Get-FileHash package-lock.json).Hash
 git pull --ff-only origin main
 if ($LASTEXITCODE -ne 0) { Fail 'Could not get the newest version. Local changes or a different branch may be in the way.' }
 $head = git rev-parse HEAD
 $builtFile = '.next\BUILT_COMMIT'
+$installedFile = 'node_modules\.cramsesh-installed-lock'
 $built = if (Test-Path $builtFile) { (Get-Content $builtFile -Raw).Trim() } else { '' }
 $changed = $built -ne $head
 
@@ -31,10 +31,16 @@ Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue
 	ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 
 if ($changed) {
-	if ((Get-FileHash package-lock.json).Hash -ne $lockBefore) {
+	# Install whenever the lockfile differs from the one last installed, not
+	# only when this run pulled a change: a run stopped after its pull must not
+	# leave the next run building against old packages.
+	$lock = (Get-FileHash package-lock.json).Hash
+	$installed = if (Test-Path $installedFile) { (Get-Content $installedFile -Raw).Trim() } else { '' }
+	if ($lock -ne $installed) {
 		Write-Host 'Installing new dependencies...'
 		npm ci --no-fund --no-audit
 		if ($LASTEXITCODE -ne 0) { Fail 'Installing dependencies failed.' }
+		Set-Content $installedFile $lock
 	}
 	Write-Host 'Building (takes a minute or two). A "Next.js security vulnerability" error may appear; it retries on its own, so keep this window open.' -ForegroundColor Yellow
 	npm run build

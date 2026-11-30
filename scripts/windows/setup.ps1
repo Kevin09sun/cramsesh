@@ -21,6 +21,8 @@ if (-not $TasksOnly) {
 	}
 	npm ci --no-fund --no-audit
 	if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+	# update.ps1 reinstalls whenever the lockfile differs from this record.
+	Set-Content 'node_modules\.cramsesh-installed-lock' (Get-FileHash package-lock.json).Hash
 	npm run build
 	if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 }
