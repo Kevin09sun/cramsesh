@@ -57,6 +57,8 @@ class FakeConnection implements CdpConnection {
 	windowId = 1;
 	windowBounds: Record<string, unknown> = { left: 80, top: 60, width: 1280, height: 900 };
 	doc: { title: string; url: string };
+	/** The page sends itself here while being read (a delayed redirect). */
+	redirectDuringRead: { title: string; url: string } | null = null;
 	axNodes: unknown[] = [];
 	domNodes = new Map<number, FakeNode>();
 	quads = new Map<number, number[][]>();
@@ -74,6 +76,16 @@ class FakeConnection implements CdpConnection {
 	scriptSources = new Map<string, string>();
 	activeTargetId: string;
 	clickRedirect: ClickRedirect | null = null;
+	/** An XHR that starts when the next mouseReleased click is dispatched. */
+	xhrOnClick: string | null = null;
+	/** An iframe reports frameStartedLoading on the next mouseReleased click. */
+	iframeLoadingOnClick = false;
+	/** How the DOM-quiet script answers: true at once, a delay in ms, or "hang". */
+	quietBehavior: boolean | number | "hang" = true;
+	/** Increments for each Document request the fake reports. */
+	navRequests = 0;
+	/** Every event the fake has emitted (for asserting what settling needed). */
+	emittedMethods: string[] = [];
 
 	private handlers: Array<{ method: string; sessionId?: string; handler: (params: CdpResult, sessionId?: string) => void }> = [];
 	private closeHandlers = new Set<() => void>();
@@ -130,6 +142,7 @@ class FakeConnection implements CdpConnection {
 			case "Browser.setWindowBounds":
 			case "Browser.setDownloadBehavior":
 			case "Page.enable":
+			case "Network.enable":
 			case "Accessibility.enable":
 			case "DOM.scrollIntoViewIfNeeded":
 			case "Runtime.addBinding":
@@ -141,6 +154,7 @@ class FakeConnection implements CdpConnection {
 				return { identifier };
 			}
 			case "Accessibility.getFullAXTree":
+				if (this.redirectDuringRead) { this.doc = { ...this.redirectDuringRead }; this.redirectDuringRead = null; }
 				return { nodes: this.axNodes };
 			case "Accessibility.getPartialAXTree": {
 				const backend = Number(params.backendNodeId);
@@ -222,11 +236,19 @@ class FakeConnection implements CdpConnection {
 				return {};
 			}
 			case "Input.dispatchMouseEvent": {
-				if (params.type === "mouseReleased" && this.clickRedirect) {
-					const redirect = this.clickRedirect;
-					this.history = { currentIndex: 1, entries: [{ id: redirect.safeEntryId, url: redirect.safeUrl }, { id: 101, url: redirect.url }] };
-					this.setDocument(redirect.url, redirect.title);
-					this.fireNavigation(sessionId);
+				if (params.type === "mouseReleased") {
+					if (this.xhrOnClick) {
+						this.emit("Network.requestWillBeSent", { requestId: this.xhrOnClick, type: "XHR", request: { url: "https://canvas.example/data.json" } }, sessionId);
+					}
+					if (this.iframeLoadingOnClick) {
+						this.emit("Page.frameStartedLoading", { frameId: "iframe-1" }, sessionId);
+					}
+					if (this.clickRedirect) {
+						const redirect = this.clickRedirect;
+						this.history = { currentIndex: 1, entries: [{ id: redirect.safeEntryId, url: redirect.safeUrl }, { id: 101, url: redirect.url }] };
+						this.setDocument(redirect.url, redirect.title);
+						this.fireNavigation(sessionId);
+					}
 				}
 				return {};
 			}
@@ -251,6 +273,11 @@ class FakeConnection implements CdpConnection {
 				if (expression.includes("__cramseshAgentAllowSubmitOnce")) {
 					this.allowSubmitOnce = /=\s*true/.test(expression);
 					return { result: { type: "boolean", value: this.allowSubmitOnce } };
+				}
+				if (expression.includes("MutationObserver")) {
+					if (this.quietBehavior === "hang") return new Promise<CdpResult>(() => {});
+					if (typeof this.quietBehavior === "number") await settle(this.quietBehavior);
+					return { result: { type: "boolean", value: this.quietBehavior !== false } };
 				}
 				return { result: { value: { title: this.doc.title, url: this.doc.url } } };
 			}
@@ -303,11 +330,21 @@ class FakeConnection implements CdpConnection {
 
 	private fireNavigation(sessionId?: string): void {
 		const session = sessionId ?? this.sessionFor(this.activeTargetId);
-		this.emit("Page.frameNavigated", { frame: { id: "main", url: this.doc.url } }, session);
-		this.emit("Page.loadEventFired", {}, session);
+		const targetId = [...this.sessions.entries()].find(([, id]) => id === session)?.[0] ?? this.activeTargetId;
+		const requestId = `nav-doc-${++this.navRequests}`;
+		// The real event order: the frame is asked to navigate, starts loading,
+		// requests its document, commits, finishes the document, then parses.
+		// The load event is deliberately never sent: content-in is what settles.
+		this.emit("Page.frameRequestedNavigation", { frameId: targetId, reason: "scriptInitiated", url: this.doc.url }, session);
+		this.emit("Page.frameStartedLoading", { frameId: targetId }, session);
+		this.emit("Network.requestWillBeSent", { requestId, type: "Document", request: { url: this.doc.url } }, session);
+		this.emit("Page.frameNavigated", { frame: { id: targetId, url: this.doc.url } }, session);
+		this.emit("Network.loadingFinished", { requestId }, session);
+		this.emit("Page.domContentEventFired", { timestamp: Date.now() / 1000 }, session);
 	}
 
 	emit(method: string, params: CdpResult = {}, sessionId?: string): void {
+		this.emittedMethods.push(method);
 		for (const subscription of [...this.handlers]) {
 			if (subscription.method !== method) continue;
 			if (subscription.sessionId !== undefined && subscription.sessionId !== sessionId) continue;
@@ -556,6 +593,127 @@ test("a download link click reports that saving comes later without clicking", a
 	const outcome = await browser.click(1);
 	assert.equal(outcome, "That's a file; saving files comes later — note its name and link in your report.");
 	assert.equal(connection.sentOf("Input.dispatchMouseEvent").length, 0);
+	assertNoRuntimeEnable(connection);
+});
+
+// ─── Settling ───────────────────────────────────────────────────────────────
+
+/** A plain navigation button that the classifier allows. */
+function addShowMoreButton(connection: FakeConnection, backend = 500): void {
+	connection.axNodes = [
+		ax("RootWebArea", "Canvas", { id: "root", children: ["more"] }),
+		ax("button", "Show more", { id: "more", parent: "root", backend }),
+	];
+	connection.domNodes.set(backend, { nodeName: "BUTTON", attributes: ["type", "button"] });
+	connection.quads.set(backend, [[10, 20, 110, 20, 110, 40, 10, 40]]);
+}
+
+test("a quiet click settles well under 1.5 s and enables Network once", async () => {
+	const connection = makeConnection();
+	addShowMoreButton(connection);
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const began = Date.now();
+	const outcome = await browser.click(1);
+	const elapsed = Date.now() - began;
+	assert.match(outcome, /Show more/);
+	assert.ok(elapsed < 1_000, `settled in ${elapsed} ms, not the old fixed 1,500 ms`);
+	assert.equal(connection.sentOf("Network.enable").length, 1, "Network.enable is sent once");
+
+	// A second action reuses the enabled session.
+	await browser.click(1);
+	assert.equal(connection.sentOf("Network.enable").length, 1);
+	assertNoRuntimeEnable(connection);
+});
+
+test("a navigation settles on domContentEventFired without the load event", async () => {
+	const connection = makeConnection();
+	addShowMoreButton(connection);
+	connection.clickRedirect = {
+		url: "https://canvas.example/next",
+		title: "Next",
+		safeEntryId: 100,
+		safeUrl: "https://canvas.example/courses/1",
+	};
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const began = Date.now();
+	const outcome = await browser.click(1);
+	const elapsed = Date.now() - began;
+	assert.match(outcome, /Next/);
+	assert.ok(elapsed < 1_000, `settled in ${elapsed} ms`);
+	assert.ok(connection.emittedMethods.includes("Page.domContentEventFired"), "content-in settled it");
+	assert.ok(!connection.emittedMethods.includes("Page.loadEventFired"), "the load event was never needed");
+	assertNoRuntimeEnable(connection);
+});
+
+test("an XHR started by the action delays settling until it finishes", async () => {
+	const connection = makeConnection();
+	addShowMoreButton(connection);
+	connection.xhrOnClick = "xhr-1";
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const began = Date.now();
+	let settledAt = 0;
+	const click = browser.click(1).then((value) => {
+		settledAt = Date.now();
+		return value;
+	});
+	await settle(400);
+	assert.equal(settledAt, 0, "still waiting while the XHR is pending");
+	assert.ok(connection.emittedMethods.includes("Network.requestWillBeSent"), "the XHR was seen");
+
+	const sessionId = connection.sessionFor("t1");
+	assert.ok(sessionId, "the tab has a session");
+	connection.emit("Network.loadingFinished", { requestId: "xhr-1" }, sessionId);
+	await click;
+	const elapsed = settledAt - began;
+	assert.ok(elapsed >= 400, `waited for the XHR (${elapsed} ms)`);
+	assert.ok(elapsed < 1_500, `then settled without the old fixed wait (${elapsed} ms)`);
+	assertNoRuntimeEnable(connection);
+});
+
+test("an iframe starting to load is not a navigation", async () => {
+	const connection = makeConnection();
+	addShowMoreButton(connection);
+	connection.iframeLoadingOnClick = true;
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const began = Date.now();
+	const outcome = await browser.click(1);
+	const elapsed = Date.now() - began;
+	assert.match(outcome, /Show more/);
+	assert.ok(connection.emittedMethods.includes("Page.frameStartedLoading"), "the iframe event arrived");
+	assert.ok(elapsed < 1_000, `the iframe did not extend the wait (${elapsed} ms)`);
+	assertNoRuntimeEnable(connection);
+});
+
+test("the cap ends the wait when the DOM never goes quiet", async () => {
+	const connection = makeConnection();
+	addShowMoreButton(connection);
+	connection.quietBehavior = "hang";
+	const browser = await start(connection);
+	await browser.snapshot();
+
+	const began = Date.now();
+	const outcome = await browser.click(1);
+	const elapsed = Date.now() - began;
+	assert.match(outcome, /Show more/);
+	assert.ok(elapsed >= 1_500, `waited out the action cap (${elapsed} ms)`);
+	assert.ok(elapsed < 4_000, `the cap ended it, not a hang (${elapsed} ms)`);
+	assertNoRuntimeEnable(connection);
+});
+
+test("settling never sends Runtime.enable", async () => {
+	const connection = makeConnection();
+	addShowMoreButton(connection);
+	const browser = await start(connection);
+	await browser.snapshot();
+	await browser.click(1);
 	assertNoRuntimeEnable(connection);
 });
 
@@ -1115,4 +1273,20 @@ test("typeIn: a bare 'q'/'query' name or an answer label never makes a box typea
 		await assert.rejects(browser.typeIn(1, "B"), (error: unknown) => error instanceof BrowseRefusal, JSON.stringify(attributes));
 		assert.equal(connection.sentOf("Input.insertText").length, 0);
 	}
+});
+
+test("snapshot never hands over a page that redirected itself off-limits while being read", async () => {
+	const connection = makeConnection([pageTarget("t1", "Course", "https://canvas.example/courses/1")]);
+	connection.axNodes = [ax("RootWebArea", "Inbox", { id: "root" }), ax("StaticText", "Private email subject", { id: "t", parent: "root" })];
+	const browser = await start(connection);
+	connection.redirectDuringRead = { title: "Inbox", url: "https://mail.google.com/mail/u/0/#inbox" };
+	await assert.rejects(browser.snapshot(), (error: unknown) => error instanceof BrowseRefusal);
+	assertNoRuntimeEnable(connection);
+});
+
+test("snapshot refuses an off-limits page it lands on", async () => {
+	const connection = makeConnection([pageTarget("t1", "Account", "https://myaccount.google.com/security")]);
+	const browser = await start(connection);
+	await assert.rejects(browser.snapshot(), BrowseRefusal);
+	assert.equal(connection.sentOf("Accessibility.getFullAXTree").length, 0, "the page is never read");
 });

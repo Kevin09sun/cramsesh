@@ -5,6 +5,8 @@ import {
 	BROWSE_STEP_LIMIT,
 	browseInstructions,
 	createBrowseTools,
+	dropOldPictures,
+	PICTURES_KEPT,
 	newRunState,
 	formatSnapshot,
 	runBrowseAgent,
@@ -131,7 +133,9 @@ describe("runBrowseAgent", () => {
 			startingPlaces: [{ name: "Canvas", url: "https://canvas.example/" }],
 			save: { dir: "/tmp/chat-files" },
 		});
-		assert.deepEqual(result, { report: "Unit 4 study guide: https://canvas.example/files/9", steps: 2, saved: [], proposedMaps: [] });
+		const { timing, ...rest } = result;
+		assert.deepEqual(rest, { report: "Unit 4 study guide: https://canvas.example/files/9", steps: 2, saved: [], proposedMaps: [] });
+		assert.ok(timing.seconds >= timing.browserSeconds && timing.modelSeconds >= 0, "the run says where its time went");
 		assert.equal(calls[0], "begin chat-1 find the unit 4 study guide /tmp/chat-files");
 		assert.ok(calls.includes("click 2"));
 		assert.equal(calls.at(-1), "end");
@@ -195,7 +199,7 @@ describe("stage 4: saving and class maps", () => {
 		const { browser, calls } = fakeBrowser();
 		const state = runState();
 		const tools = createBrowseTools(browser, state, { canSeeImages: false });
-		assert.match(text(await tool(tools, "save_file").execute("a", { ref: 1 })), /^Saved "Unit 4 Study Guide.pdf" to /);
+		assert.match(text(await tool(tools, "save_file").execute("a", { refs: [1] })), /^Saved "Unit 4 Study Guide.pdf" to /);
 		assert.match(text(await tool(tools, "save_problems").execute("b", { problems: [{ label: "1", text: "Balance: H2 + O2 -> H2O", figures: [2] }] })), /^Saved 1 problem to /);
 		assert.deepEqual(state.saved.map((s) => s.kind), ["file", "problems"]);
 		assert.deepEqual(calls.filter((c) => c.startsWith("save")), ["save-file 1", "save-problems 1"]);
@@ -239,8 +243,8 @@ describe("e-book pictures: click_at and type_in", () => {
 		const { browser, calls } = fakeBrowser();
 		const state = runState();
 		const tools = createBrowseTools(browser, state, { canSeeImages: true });
-		assert.equal(text(await tool(tools, "click_at").execute("a", { x: 0.95, y: 0.5 })), "Clicked at 0.95, 0.5");
-		assert.equal(text(await tool(tools, "type_in").execute("b", { ref: 4, text: "142" })), 'Typed "142"');
+		assert.match(text(await tool(tools, "click_at").execute("a", { x: 0.95, y: 0.5 })), /^Clicked at 0.95, 0.5\n\nTitle: Chem P3/);
+		assert.match(text(await tool(tools, "type_in").execute("b", { ref: 4, text: "142" })), /^Typed "142"\n\nTitle: /);
 		assert.deepEqual(calls.filter((c) => c.startsWith("click-at") || c.startsWith("type-in")), ["click-at 0.95 0.5", "type-in 4 142"]);
 		assert.equal(state.steps, 2);
 	});
@@ -248,5 +252,70 @@ describe("e-book pictures: click_at and type_in", () => {
 		const { browser } = fakeBrowser({ async typeIn() { throw new BrowseRefusal("Only page-number and search boxes can be typed into."); } });
 		const result = await tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "type_in").execute("c", { ref: 2, text: "B" });
 		assert.equal(text(result), "Only page-number and search boxes can be typed into.");
+	});
+});
+
+describe("speed: the page comes back with each action", () => {
+	it("open, click, scroll, back and switch_tab return their outcome then the page, without counting a snapshot step", async () => {
+		const { browser, calls } = fakeBrowser();
+		const state = runState();
+		const tools = createBrowseTools(browser, state, { canSeeImages: false });
+		for (const [name, args] of [["open", { url: "https://canvas.example" }], ["click", { ref: 2 }], ["scroll", { direction: "down" }], ["back", {}], ["switch_tab", { id: "t1" }]] as const) {
+			const result = text(await tool(tools, name).execute(name, args));
+			assert.match(result, /\n\nTitle: Chem P3 — Modules\n/, name);
+			assert.match(result, /\[1\] link "Unit 4 Study Guide.pdf"/, name);
+		}
+		assert.equal(calls.filter((c) => c === "snapshot").length, 5);
+		assert.equal(state.steps, 5, "only the actions count");
+	});
+	it("a refused action shows no page; a page that can't be read still returns the outcome", async () => {
+		const refused = fakeBrowser({ async click() { throw new BrowseRefusal("That button submits a form."); } });
+		const tools = createBrowseTools(refused.browser, runState(), { canSeeImages: false });
+		assert.equal(text(await tool(tools, "click").execute("a", { ref: 1 })), "That button submits a form.");
+		assert.ok(!refused.calls.includes("snapshot"));
+		const unreadable = fakeBrowser({ async snapshot() { throw new Error("target closed"); } });
+		const result = text(await tool(createBrowseTools(unreadable.browser, runState(), { canSeeImages: false }), "back").execute("b", {}));
+		assert.match(result, /\n\n\(The page couldn't be read just now; take a snapshot\.\)$/);
+	});
+	it("a stop during the page read still stops the run", async () => {
+		const { browser } = fakeBrowser({ async snapshot() { throw new BrowseStopped("The run was stopped."); } });
+		await assert.rejects(tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "click").execute("a", { ref: 2 }), BrowseStopped);
+	});
+});
+
+describe("speed: several files in one save_file", () => {
+	it("saves each in order, reports a refused one and keeps going, as one action", async () => {
+		const { browser, calls } = fakeBrowser({
+			async saveFile(ref) {
+				calls.push(`save-file ${ref}`);
+				if (ref === 2) throw new BrowseRefusal("That link isn't a file that can be saved.");
+				return { kind: "file", name: `File ${ref}.pdf`, path: `C:\files\File ${ref}.pdf`, source: "https://canvas.example/files" };
+			},
+		});
+		const state = runState();
+		const result = text(await tool(createBrowseTools(browser, state, { canSeeImages: false }), "save_file").execute("a", { refs: [1, 2, 3, 3] }));
+		assert.equal(result.split("\n").length, 3);
+		assert.match(result, /^Saved "File 1.pdf" to .*\n2: That link isn't a file that can be saved\.\nSaved "File 3.pdf" to /);
+		assert.deepEqual(calls.filter((c) => c.startsWith("save-file")), ["save-file 1", "save-file 2", "save-file 3"]);
+		assert.deepEqual(state.saved.map((s) => s.name), ["File 1.pdf", "File 3.pdf"]);
+		assert.equal(state.steps, 1);
+	});
+	it("takes at most 10 files", () => {
+		const schema = tool(createBrowseTools(fakeBrowser().browser, runState(), { canSeeImages: false }), "save_file").parameters as { properties: { refs: { maxItems: number; minItems: number } } };
+		assert.equal(schema.properties.refs.maxItems, 10);
+		assert.equal(schema.properties.refs.minItems, 1);
+	});
+});
+
+describe("speed: only recent page pictures stay in the transcript", () => {
+	const picture = (n: number) => ({ role: "toolResult", toolCallId: `c${n}`, toolName: "snapshot", isError: false, timestamp: n, content: [{ type: "text", text: `page ${n}` }, { type: "image", data: `img${n}`, mimeType: "image/jpeg" }] });
+	it("keeps the latest two pictures, notes the dropped ones, and leaves the original untouched", () => {
+		const messages = [{ role: "user", content: "go", timestamp: 0 }, picture(1), picture(2), picture(3)] as never[];
+		const out = dropOldPictures(messages) as unknown as Array<{ content: Array<{ type: string; text?: string }> }>;
+		assert.deepEqual(out[1]!.content, [{ type: "text", text: "page 1" }, { type: "text", text: "(An earlier page picture, removed to save room.)" }]);
+		assert.equal(out[2]!.content[1]!.type, "image");
+		assert.equal(out[3]!.content[1]!.type, "image");
+		assert.equal((messages[1]! as unknown as { content: Array<{ type: string }> }).content[1]!.type, "image", "input not mutated");
+		assert.equal(PICTURES_KEPT, 2);
 	});
 });

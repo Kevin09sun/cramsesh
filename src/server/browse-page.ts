@@ -57,8 +57,16 @@ const ELEMENT_CAP = 300;
 const TEXT_CAP = 12_000;
 const TEXT_COLLECT_CAP = 24_000;
 const SPARSE_TEXT = 400;
-const SETTLE_QUIET_MS = 1_500;
+/** How long the DOM must stay still before an action counts as settled. */
+const QUIET_MS = 300;
+/** An action that starts no navigation settles within this window. */
+const ACTION_SETTLE_CAP_MS = 1_500;
+/** A navigation gets this long to reach DOMContentLoaded and go quiet. */
 const NAVIGATION_TIMEOUT_MS = 10_000;
+/** How often to re-check navigation/pending-request state while waiting. */
+const SETTLE_POLL_MS = 50;
+/** Extra time the server gives the in-page quiet check before giving up on it. */
+const QUIET_RACE_CUSHION_MS = 500;
 const DESCRIBE_CONCURRENCY = 25;
 const FALLBACK_VIEWPORT = { width: 1280, height: 900 };
 const DOWNLOAD_OUTCOME = "That's a file; saving files comes later — note its name and link in your report.";
@@ -648,69 +656,166 @@ async function activeLocation(): Promise<PageLocation> {
 
 // ─── Navigation settling ────────────────────────────────────────────────────
 
-/**
- * Run `act`, then wait for the main frame to navigate and load (up to 10 s),
- * or resolve after 1.5 s when nothing navigates. Events are observed on the
- * session the action started on.
- */
-function waitForNavigation(conn: CdpConnection, sessionId: string, act: () => Promise<unknown>): Promise<boolean> {
-	return new Promise<boolean>((resolve, reject) => {
-		let navigated = false;
-		let settled = false;
-		let quietTimer: ReturnType<typeof setTimeout> | null = null;
-		let navigationTimer: ReturnType<typeof setTimeout> | null = null;
-		let unsubscribeNavigated = (): void => {};
-		let unsubscribeLoaded = (): void => {};
+/** Sessions where Network.enable was already sent, per connection. */
+const networkEnabled = new WeakMap<CdpConnection, Set<string>>();
 
-		function cleanup(): void {
+async function enableNetwork(conn: CdpConnection, sessionId: string): Promise<void> {
+	let sessions = networkEnabled.get(conn);
+	if (!sessions) {
+		sessions = new Set<string>();
+		networkEnabled.set(conn, sessions);
+	}
+	if (sessions.has(sessionId)) return;
+	try {
+		await conn.send("Network.enable", {}, sessionId);
+		sessions.add(sessionId);
+	} catch {
+		/* no network view: settle on the DOM alone */
+	}
+}
+
+/** The in-page quiet check: resolve after QUIET_MS with no DOM mutation, or at `capMs`. */
+function quietExpression(capMs: number): string {
+	return `(() => new Promise((resolve) => {
+		let finished = false;
+		let observer = null;
+		let quietTimer = null;
+		let capTimer = null;
+		const finish = () => {
+			if (finished) return;
+			finished = true;
 			if (quietTimer) clearTimeout(quietTimer);
-			if (navigationTimer) clearTimeout(navigationTimer);
-			quietTimer = null;
-			navigationTimer = null;
-			unsubscribeNavigated();
-			unsubscribeLoaded();
+			if (capTimer) clearTimeout(capTimer);
+			if (observer) observer.disconnect();
+			resolve(true);
+		};
+		const doc = document.documentElement;
+		if (!doc) { finish(); return; }
+		const arm = () => {
+			if (quietTimer) clearTimeout(quietTimer);
+			quietTimer = setTimeout(finish, ${QUIET_MS});
+		};
+		try {
+			observer = new MutationObserver(arm);
+			observer.observe(doc, {
+				subtree: true,
+				childList: true,
+				characterData: true,
+				attributes: true,
+				attributeFilter: ["class", "hidden", "aria-hidden", "aria-expanded", "aria-busy"],
+			});
+		} catch (error) {
+			finish();
+			return;
 		}
+		const quietCap = ${Math.max(0, Math.round(capMs))};
+		capTimer = setTimeout(finish, quietCap);
+		arm();
+	}))()`;
+}
 
-		function finish(value: boolean): void {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			resolve(value);
-		}
-
-		function fail(error: unknown): void {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			reject(error instanceof Error ? error : new Error(String(error)));
-		}
-
-		unsubscribeNavigated = conn.on(
-			"Page.frameNavigated",
-			(params) => {
-				const frame = asRecord(params.frame);
-				if (frame && typeof frame.parentId === "string") return;
-				navigated = true;
-				if (quietTimer) {
-					clearTimeout(quietTimer);
-					quietTimer = null;
-				}
-				if (!navigationTimer) navigationTimer = setTimeout(() => finish(true), NAVIGATION_TIMEOUT_MS);
-			},
-			sessionId,
-		);
-		unsubscribeLoaded = conn.on(
-			"Page.loadEventFired",
-			() => {
-				if (navigated) finish(true);
-			},
-			sessionId,
-		);
-		quietTimer = setTimeout(() => finish(false), SETTLE_QUIET_MS);
-		Promise.resolve()
-			.then(act)
-			.catch(fail);
+/** Resolve when the DOM has stopped changing (or the cap wins); false when the context is gone. */
+async function domQuiet(conn: CdpConnection, sessionId: string, capMs: number): Promise<boolean> {
+	const cap = Math.max(1, Math.round(capMs));
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const evaluate = conn
+		.send("Runtime.evaluate", { expression: quietExpression(cap), awaitPromise: true, returnByValue: true }, sessionId)
+		.then((result) => asRecord(result.result)?.value === true)
+		.catch(() => false);
+	const timeout = new Promise<boolean>((resolve) => {
+		timer = setTimeout(() => resolve(false), cap + QUIET_RACE_CUSHION_MS);
 	});
+	try {
+		return await Promise.race([evaluate, timeout]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+/**
+ * Run `act`, then wait until the page has stopped changing. The main frame
+ * counts as loaded once its content is in (Page.domContentEventFired, not the
+ * load event with every ad and tracker); the action is settled when no
+ * XHR/Fetch/Document request it started is still running and the DOM has been
+ * quiet for QUIET_MS. A quiet page settles in ~QUIET_MS, an action that starts
+ * nothing waits no longer than ACTION_SETTLE_CAP_MS, and a navigation no
+ * longer than NAVIGATION_TIMEOUT_MS. Resolves true when the main frame
+ * navigated. Events are observed on the session the action started on;
+ * `targetId` names the main frame (a page target's main frame id is its id).
+ */
+async function waitForNavigation(
+	conn: CdpConnection,
+	sessionId: string,
+	act: () => Promise<unknown>,
+	targetId: string,
+): Promise<boolean> {
+	await enableNetwork(conn, sessionId);
+
+	const start = Date.now();
+	let deadline = start + ACTION_SETTLE_CAP_MS;
+	let actStarted = false;
+	let navigationStarted = false;
+	let navigated = false;
+	let contentIn = false;
+	/** XHR/Fetch/Document requests that arrived after act started. */
+	const pending = new Set<string>();
+
+	const beginNavigation = (): void => {
+		navigationStarted = true;
+		deadline = start + NAVIGATION_TIMEOUT_MS;
+	};
+	const requestEnded = (params: CdpResult): void => {
+		if (typeof params.requestId === "string") pending.delete(params.requestId);
+	};
+
+	const unsubscribers: Array<() => void> = [
+		conn.on("Page.frameRequestedNavigation", (params) => {
+			if (params.frameId === targetId) beginNavigation();
+		}, sessionId),
+		conn.on("Page.frameStartedLoading", (params) => {
+			if (params.frameId !== targetId) return;
+			contentIn = false;
+			beginNavigation();
+		}, sessionId),
+		conn.on("Page.frameNavigated", (params) => {
+			const frame = asRecord(params.frame);
+			if (frame && typeof frame.parentId === "string") return;
+			contentIn = false;
+			navigated = true;
+			beginNavigation();
+		}, sessionId),
+		conn.on("Page.domContentEventFired", () => {
+			contentIn = true;
+		}, sessionId),
+		conn.on("Network.requestWillBeSent", (params) => {
+			if (!actStarted) return;
+			const type = typeof params.type === "string" ? params.type : "";
+			if (type !== "XHR" && type !== "Fetch" && type !== "Document") return;
+			if (typeof params.requestId === "string") pending.add(params.requestId);
+		}, sessionId),
+		conn.on("Network.loadingFinished", requestEnded, sessionId),
+		conn.on("Network.loadingFailed", requestEnded, sessionId),
+	];
+
+	try {
+		actStarted = true;
+		await act();
+		for (;;) {
+			const now = Date.now();
+			if (now >= deadline) return navigated;
+			const loaded = !navigationStarted || contentIn;
+			if (loaded && pending.size === 0) {
+				const quiet = await domQuiet(conn, sessionId, deadline - now);
+				// A navigation or request during the check makes it stale: go again.
+				if (quiet && (!navigationStarted || contentIn) && pending.size === 0) return navigated;
+				continue;
+			}
+			const wait = Math.max(1, Math.min(SETTLE_POLL_MS, deadline - Date.now()));
+			await new Promise<void>((resolve) => setTimeout(resolve, wait));
+		}
+	} finally {
+		for (const unsubscribe of unsubscribers) unsubscribe();
+	}
 }
 
 // ─── Off-limits enforcement after the fact ──────────────────────────────────
@@ -741,6 +846,15 @@ async function enforceOffLimits(): Promise<void> {
 	if (!reason) return;
 	await goBackQuiet(tab.conn, tab.sessionId);
 	throw new BrowseRefusal(reason);
+}
+
+/** Before a page is read: an off-limits address is left and refused, never read. */
+async function refuseOffLimits(url: string): Promise<void> {
+	if (!url || /^about:blank$/i.test(url)) return;
+	if (agentNavigationReason(url)) await enforceOffLimits();
+	// enforceOffLimits re-reads the address; if the page moved on again, refuse anyway.
+	const reason = agentNavigationReason(url);
+	if (reason) throw new BrowseRefusal(reason);
 }
 
 // ─── The submit blocker ─────────────────────────────────────────────────────
@@ -986,9 +1100,14 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const tab = await requireSession();
 		await ensureBlocker(tab.conn, tab.sessionId);
 		const location = await readLocation(tab.conn, tab.sessionId);
+		await refuseOffLimits(location.url);
 
 		await tab.conn.send("Accessibility.enable", {}, tab.sessionId).catch(() => {});
 		const result = await tab.conn.send("Accessibility.getFullAXTree", {}, tab.sessionId);
+		// A page can send itself somewhere at any moment (a delayed redirect after
+		// the action settled — review finding): the address is checked again after
+		// reading, and an off-limits page is never handed to the agent.
+		await refuseOffLimits((await readLocation(tab.conn, tab.sessionId)).url);
 		const tree = buildTree(readAxNodes(result));
 
 		const rawText = collectText(tree);
@@ -1058,7 +1177,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, clickCount: 0 }, tab.sessionId);
 			await tab.conn.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, tab.sessionId);
 			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, tab.sessionId);
-		});
+		}, tab.targetId);
 
 		await enforceOffLimits();
 		const location = await activeLocation();
@@ -1108,7 +1227,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, clickCount: 0 }, tab.sessionId);
 			await tab.conn.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, tab.sessionId);
 			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, tab.sessionId);
-		});
+		}, tab.targetId);
 		await enforceOffLimits();
 		const now = await activeLocation();
 		return `Clicked at ${fractionX.toFixed(2)}, ${fractionY.toFixed(2)} on ${named(now.title)} — ${now.url}`;
@@ -1165,7 +1284,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		await waitForNavigation(tab.conn, tab.sessionId, async () => {
 			await tab.conn.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" }, tab.sessionId);
 			await tab.conn.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, tab.sessionId);
-		});
+		}, tab.targetId);
 		// If no navigation happened, the one-shot allowance must not linger.
 		if (allowSubmit) {
 			await tab.conn.send("Runtime.evaluate", { expression: `window.${ALLOWANCE_FLAG} = false;` }, tab.sessionId).catch(() => {});
@@ -1181,7 +1300,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		if (reason) throw new BrowseRefusal(reason);
 		const tab = await requireSession();
 		await ensureBlocker(tab.conn, tab.sessionId);
-		await waitForNavigation(tab.conn, tab.sessionId, () => tab.conn.send("Page.navigate", { url }, tab.sessionId));
+		await waitForNavigation(tab.conn, tab.sessionId, () => tab.conn.send("Page.navigate", { url }, tab.sessionId), tab.targetId);
 		await enforceOffLimits();
 		const location = await activeLocation();
 		return `Opened ${named(location.title)} — ${location.url}`;
@@ -1227,7 +1346,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			const reason = agentNavigationReason(previousUrl);
 			if (reason) throw new BrowseRefusal(reason);
 		}
-		await waitForNavigation(tab.conn, tab.sessionId, () => tab.conn.send("Page.navigateToHistoryEntry", { entryId: previous.id }, tab.sessionId));
+		await waitForNavigation(tab.conn, tab.sessionId, () => tab.conn.send("Page.navigateToHistoryEntry", { entryId: previous.id }, tab.sessionId), tab.targetId);
 		await enforceOffLimits();
 		const location = await activeLocation();
 		return `Went back to ${named(location.title)} — ${location.url}`;

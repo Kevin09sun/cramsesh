@@ -767,6 +767,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				ok: true, goal, report: outcome.report, steps: outcome.steps,
 				...(outcome.saved.length > 0 ? { saved: outcome.saved } : {}),
 				...(outcome.proposedMaps.length > 0 ? { proposedMaps: outcome.proposedMaps } : {}),
+				timing: outcome.timing,
 			};
 			try {
 				deps.browser.afterRun?.(ctx.job.chatId, result);
