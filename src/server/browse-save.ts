@@ -63,6 +63,92 @@ export function exportUrlFor(href: string): string {
 	return href;
 }
 
+// ─── Folder saves ───────────────────────────────────────────────────────────
+
+/** How many folder levels below the starting folder a folder save goes. */
+export const FOLDER_DEPTH = 2;
+
+/** Canvas file pages ("/courses/1/files/22") download at ".../download". */
+const CANVAS_FILE = /^(\/courses\/\d+)?\/files\/(\d+)(\/download|\/preview)?\/?$/;
+/** Pages that hold one class item and its attached files. */
+const ITEM_PAGE = [
+	/\/materials\/gp\/\d+\/?$/, // Schoology material (file, page)
+	/\/materials\/link\/view\/\d+\/?$/, // Schoology link material
+	/\/assignment\/\d+\/?$/, // Schoology assignment
+	/\/page\/\d+\/?$/, // Schoology page
+	/^\/courses\/\d+\/(modules\/items|assignments|pages)\/[^/]+\/?$/, // Canvas
+];
+
+export type FolderLinkKind = "file" | "subfolder" | "item";
+
+function parseHttp(href: string): URL | null {
+	try {
+		const url = new URL(href);
+		return url.protocol === "https:" || url.protocol === "http:" ? url : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A link's address without its #fragment, so one item is listed once. */
+export function withoutFragment(href: string): string {
+	const url = parseHttp(href);
+	if (!url) return href;
+	url.hash = "";
+	return url.href;
+}
+
+/**
+ * What a link on a folder page is, for a folder save: a file to save, a
+ * subfolder to go into, an item page whose files are saved, or null (left
+ * alone). Subfolders are only ever below the folder: a Schoology folder is the
+ * same page with another `f`, a Canvas folder is a longer ".../folder/..." path.
+ */
+export function folderLinkKind(href: string, folderHref: string): FolderLinkKind | null {
+	const url = parseHttp(href);
+	const folder = parseHttp(folderHref);
+	if (!url || !folder) return null;
+	if (isFileAddress(url)) return "file";
+	if (url.origin !== folder.origin) return null;
+	const f = url.searchParams.get("f");
+	if (url.pathname === folder.pathname && f && f !== folder.searchParams.get("f")) return "subfolder";
+	const base = folder.pathname.replace(/\/+$/, "");
+	if (/\/folder\//.test(url.pathname) && url.pathname.startsWith(`${base}/`)) return "subfolder";
+	if (ITEM_PAGE.some((pattern) => pattern.test(url.pathname))) return "item";
+	return null;
+}
+
+/** Whether a link points at a file by its address alone. */
+export function isFileAddress(url: URL | string): boolean {
+	const parsed = typeof url === "string" ? parseHttp(url) : url;
+	if (!parsed) return false;
+	if (exportUrlFor(parsed.href) !== parsed.href) return true;
+	if (CANVAS_FILE.test(parsed.pathname)) return true;
+	if (/\/attachment\/\d+\//.test(parsed.pathname)) return true;
+	let last = "";
+	try {
+		last = decodeURIComponent(parsed.pathname.split("/").pop() ?? "");
+	} catch {
+		last = parsed.pathname.split("/").pop() ?? "";
+	}
+	const ext = last.includes(".") ? last.split(".").pop()!.toLowerCase() : "";
+	return ALLOWED_FILE_EXTENSIONS.has(ext);
+}
+
+/** The address that downloads a file link: Google exports, Canvas ".../download". */
+export function fileDownloadUrl(href: string): string {
+	const url = parseHttp(href);
+	if (!url) return href;
+	const canvas = CANVAS_FILE.exec(url.pathname);
+	if (canvas && canvas[3] !== "/download") {
+		url.pathname = `${canvas[1] ?? ""}/files/${canvas[2]}/download`;
+		url.search = "?download_frd=1";
+		url.hash = "";
+		return url.href;
+	}
+	return exportUrlFor(href);
+}
+
 /** Characters Windows forbids in a file name, control characters, and the
  *  invisible bidi overrides that make "gpj.exe" display as "exe.jpg". */
 const ILLEGAL_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g;

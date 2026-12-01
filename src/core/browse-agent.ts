@@ -44,6 +44,15 @@ export interface SavedItem {
 	source: string;
 }
 
+/** What one folder save did. */
+export interface FolderSave {
+	/** The folder's page title (or address). */
+	folder: string;
+	saved: SavedItem[];
+	/** One line per page or file that couldn't be read or saved, with why. */
+	failed: string[];
+}
+
 /** One problem the agent copies from the current page. */
 export interface ProblemInput {
 	/** Its number or label as shown ("3", "Q4b", "Practice 2"). */
@@ -90,8 +99,12 @@ export interface AgentBrowser {
 	 *  like they take an answer or a message, and forms that post, are refused (BrowseRefusal).
 	 *  Returns a one-line outcome. */
 	typeIn(ref: number, text: string): Promise<string>;
-	/** Save the file a snapshot item links to (Google Docs/Slides/Sheets exported). BrowseRefusal when not allowed. */
-	saveFile(ref: number): Promise<SavedItem>;
+	/** Save the file a snapshot item links to (Google Docs/Slides/Sheets exported). An item that
+	 *  opens a page holding its files (a Schoology or Canvas file page) saves those files.
+	 *  BrowseRefusal when not allowed. */
+	saveFile(ref: number): Promise<SavedItem[]>;
+	/** Save every file in the folder `ref` links to (or the page now open), subfolders included. */
+	saveFolder(ref?: number): Promise<FolderSave>;
 	/** Save problems copied from the current page as one Markdown file, with figure pictures beside it. */
 	saveProblems(problems: ProblemInput[]): Promise<SavedItem>;
 }

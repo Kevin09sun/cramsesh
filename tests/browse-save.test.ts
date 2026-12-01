@@ -366,6 +366,7 @@ async function start(
 		// The Fetch path has no response in the fallback tests; time it out
 		// quickly so the download-manager path runs.
 		fetchTimeoutMs: 150,
+		pageLoadTimeoutMs: 100,
 		downloadStartTimeoutMs: 250,
 		downloadCompleteTimeoutMs: 1_000,
 		...options,
@@ -401,7 +402,7 @@ test("saveFile downloads a Google Doc through its export address", async () => {
 	try {
 		connection.plan = { outcome: "completed", suggestedFilename: "Unit 4 Notes.pdf", bytes: PDF_BYTES };
 		await browser.snapshot();
-		const item = await browser.saveFile(1);
+		const item = (await browser.saveFile(1))[0]!;
 		const created = connection.sentOf("Target.createTarget").at(-1);
 		assert.equal(created?.params.url, "https://docs.google.com/document/d/DOC1/export?format=pdf");
 		assert.equal(created?.params.background, true);
@@ -423,7 +424,7 @@ test("an inline PDF is read at the network layer and saved (no download manager)
 	try {
 		connection.fetchPlan = { steps: [{ status: 200, contentType: "application/pdf", body: PDF_BYTES }] };
 		await browser.snapshot();
-		const item = await browser.saveFile(1);
+		const item = (await browser.saveFile(1))[0]!;
 		assert.equal(item.name, "study-guide.pdf", "the name comes from the address when there is no Content-Disposition");
 		assert.equal(fs.readFileSync(item.path).subarray(0, 4).toString(), "%PDF");
 		assert.equal(connection.fetchBodies, 1);
@@ -450,7 +451,7 @@ test("a Content-Disposition filename names the saved file", async () => {
 			steps: [{ status: 200, contentType: "application/pdf", contentDisposition: 'attachment; filename="Unit 4 Guide.pdf"', body: PDF_BYTES }],
 		};
 		await browser.snapshot();
-		const item = await browser.saveFile(1);
+		const item = (await browser.saveFile(1))[0]!;
 		assert.equal(item.name, "Unit 4 Guide.pdf");
 		assert.ok(fs.existsSync(item.path));
 	} finally {
@@ -471,7 +472,7 @@ test("a 302 SSO redirect is followed and the final file saved", async () => {
 			],
 		};
 		await browser.snapshot();
-		const item = await browser.saveFile(1);
+		const item = (await browser.saveFile(1))[0]!;
 		assert.equal(connection.fetchContinues, 1, "the redirect was continued");
 		assert.equal(item.name, "final.pdf");
 		assert.equal(fs.readFileSync(item.path).subarray(0, 4).toString(), "%PDF");
@@ -678,7 +679,7 @@ test("allowed types pass extension + signature checks", async () => {
 		try {
 			connection.plan = { outcome: "completed", suggestedFilename: name, bytes };
 			await browser.snapshot();
-			const item = await browser.saveFile(1);
+			const item = (await browser.saveFile(1))[0]!;
 			assert.equal(item.name, name);
 			assert.ok(fs.existsSync(item.path), name);
 		} finally {
