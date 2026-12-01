@@ -171,6 +171,20 @@ describe("browse job messages (approved wording)", () => {
 		assert.equal(buildAbortSteer(job).content,
 			"The browsing job was stopped by the learner — no report is coming. Acknowledge it in one line and continue without it (offer to try again if they want).");
 	});
+	it("carries a reading of each saved PDF after the report", () => {
+		const ok: BrowseResult = {
+			ok: true, goal: "g", report: "REPORT", steps: 3,
+			readings: [
+				{ path: "C:/m/3.1.pdf", brief: "BRIEF ONE" },
+				{ path: "C:/m/locked.pdf", brief: "PDF failed: the file is encrypted" },
+			],
+		};
+		assert.equal(buildSubagentSteer(job, ok).content, [
+			"Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:\n\nREPORT",
+			"PDF reading complete — the reader's brief on \"C:/m/3.1.pdf\" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\nBRIEF ONE",
+			"PDF failed on \"C:/m/locked.pdf\": the file is encrypted",
+		].join("\n\n"));
+	});
 });
 
 describe("tutor instructions", () => {

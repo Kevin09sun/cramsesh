@@ -29,7 +29,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
-import type { DemoResult, JobUsage, PdfResult, ResearchResult, SubagentArtifactData, SteerMessage, VisualResult } from "../src/core/contracts.ts";
+import type { BrowseResult, DemoResult, JobUsage, PdfResult, ResearchResult, SubagentArtifactData, SteerMessage, VisualResult } from "../src/core/contracts.ts";
 import type { TurnRunner } from "../src/server/jobs.ts";
 import type { ModelSlotName } from "../src/core/settings.ts";
 import type { PiEngine } from "../src/agent/models.ts";
@@ -809,6 +809,62 @@ describe("pdf runner (sources v0)", () => {
 		const steer = delivery.steers[0]!;
 		assert.equal((steer.details as { kind: string }).kind, "pdf");
 		assert.ok(steer.content.includes("integral rule"), "steer text carries the brief");
+	});
+
+	it("a browse job reads each PDF it saves while it runs, and hands the readings over with its report", async () => {
+		const chat = chatStore.createChat("Test: browse reads its saves");
+		trackChat(chat.id);
+		const input = { goal: "Get the Chapter 3 notes" };
+		chatStore.saveMessages(chat.id, nativeToolMessages("get chapter 3", "browse", "call-browse1", input));
+		const job = jobStore.createJob({ kind: "browse", chatId: chat.id, toolCallId: "call-browse1" });
+		trackJob(job.id);
+
+		const browseModel = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("save_file", { refs: [1, 2] }, { id: "s1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("done", { report: "Saved the notes." }, { id: "d1" })], { stopReason: "toolUse" }),
+		]);
+		const saves = [
+			{ kind: "file" as const, name: "notes.pdf", path: PDF_FIXTURE, source: "https://school.example/a.pdf" },
+			{ kind: "problems" as const, name: "problems.md", path: path.join(os.tmpdir(), "problems.md"), source: "https://school.example/p" },
+		];
+		const snapshot = { title: "Chapter 3", url: "https://school.example/c3", text: "", elements: [], truncated: false };
+		const browser = {
+			async begin() {}, async end() {}, setActivity() {},
+			async snapshot() { return snapshot; },
+			async click() { return ""; }, async open() { return ""; }, async scroll() { return ""; }, async back() { return ""; },
+			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
+			async clickAt() { return ""; }, async typeIn() { return ""; },
+			async saveFile(ref: number) { return [saves[ref - 1]!]; },
+			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async saveProblems() { return saves[1]!; },
+		};
+		const delivery = fakeDeliver();
+		const runner = createJobRunner({
+			chatStore, jobStore, deliver: delivery.deliver,
+			engineFor: (role) => (role === "browser" ? browseModel : undefined),
+			browser: {
+				forRun: () => browser,
+				startingPlaces: () => [],
+				classMaps: () => [],
+				saveTargetFor: () => ({ dir: os.tmpdir() }),
+			},
+		});
+		pdfModelOverride.current = pdfReaderModel();
+		try {
+			await runner.runJob(job.id);
+		} finally {
+			pdfModelOverride.current = undefined;
+		}
+
+		const done = jobStore.getJob(job.id)!;
+		assert.equal(done.status, "done", JSON.stringify(done.result));
+		const result = done.result as BrowseResult;
+		assert.equal(result.readings?.length, 1, "only the PDF is read");
+		assert.equal(result.readings![0]!.path, PDF_FIXTURE);
+		assert.match(result.readings![0]!.brief, /integral rule/);
+		assert.equal(delivery.steers.length, 1, "one message for the run and its readings");
+		assert.match(delivery.steers[0]!.content, /Saved the notes\.[\s\S]*PDF reading complete — the reader's brief on/);
+		assert.ok((done.usage?.steps ?? 0) >= 5, "the reading's model calls count under the browse job");
 	});
 
 	for (const mode of ["dispatch", "recovery"] as const) {
