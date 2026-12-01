@@ -12,7 +12,7 @@
 import { Type, type TSchema, type Static } from "typebox";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
-import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseTiming, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
+import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseTiming, type PageCapture, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
 import { parseClassMapInput, type ClassMap, type ClassMapEntry, type StartingPlace } from "../../core/browser.ts";
 import type { PiEngine } from "../models.ts";
 import { toToolResult } from "../tool-execute.ts";
@@ -36,14 +36,19 @@ How to work:
 4. Stay on the goal. Do not open other classes, messages, grades or account pages.
 5. When you find material the goal asks for, save it: a whole folder with save_folder, single files with save_file, problems with save_problems. Save only what serves the goal.
 6. The first time you find a class, or when its pages have moved, call propose_map with where its materials live.
-7. For an e-book shown as page pictures, use click_at on its drawn controls and type_in on its page box, and read each page from its picture.
+{{EBOOK_STEP}}
 8. If you need the learner (a sign-in, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
 9. Stop when you have what the goal asks for, when you have checked the likely places and it is not there, or when you run out of steps.
 
 Finish with done: a short report for the tutor: what you found, with page titles and links and the text of any problems or key content it needs; what you saved; where it lives; and what you could not reach, and why.`;
 
+/** Step 7 without a copier: the agent reads each page from its picture itself. */
+const EBOOK_READ = "7. For an e-book shown as page pictures, use click_at on its drawn controls and type_in on its page box, and read each page from its picture.";
+/** Step 7 with copiers (owner, 2026-12-01): jump, capture, move on. */
+const EBOOK_COPY = "7. For an e-book shown as page pictures, type the page number into its page box to jump there, then call copy_pages on each spread you need and move on; copiers write out its problems while you turn pages. Use click_at only for controls drawn in the picture.";
+
 /** The instructions plus the facts: confirmed class maps and starting places. */
-export function browseInstructions(places: StartingPlace[], classes: ClassMap[] = []): string {
+export function browseInstructions(places: StartingPlace[], classes: ClassMap[] = [], canCopy = false): string {
 	const list = places.length > 0
 		? places.map((p) => `- ${p.name}: ${p.url}`).join("\n")
 		: "- (none listed)";
@@ -52,7 +57,7 @@ export function browseInstructions(places: StartingPlace[], classes: ClassMap[] 
 			`- ${c.name}:\n` + c.entries.map((e) => `  - ${e.site}${e.account ? ` (${e.account})` : ""}: ${e.what} — ${e.page}`).join("\n"),
 		).join("\n")
 		: "";
-	return `${INSTRUCTIONS}${known}\n\nThe learner's starting places:\n${list}`;
+	return `${INSTRUCTIONS.replace("{{EBOOK_STEP}}", canCopy ? EBOOK_COPY : EBOOK_READ)}${known}\n\nThe learner's starting places:\n${list}`;
 }
 
 /** The task message for one run. */
@@ -95,6 +100,7 @@ function activityFor(tool: string, args: Record<string, unknown>): string {
 		case "type_in": return `Typing "${String(args.text ?? "").slice(0, 40)}"`;
 		case "save_file": return Array.isArray(args.refs) && args.refs.length > 1 ? `Saving ${args.refs.length} files` : "Saving a file";
 		case "save_folder": return "Saving a folder";
+		case "copy_pages": return "Capturing the pages";
 		case "save_problems": return "Saving problems";
 		case "propose_map": return "Noting where the class lives";
 		case "done": return "Writing the report";
@@ -145,7 +151,7 @@ export const SAVE_FILES_AT_ONCE = 10;
 export function createBrowseTools(
 	browser: AgentBrowser,
 	state: BrowseRunState,
-	opts: { canSeeImages: boolean; onActivity?: (line: string) => void; onSaved?: (item: SavedItem) => void },
+	opts: { canSeeImages: boolean; onActivity?: (line: string) => void; onSaved?: (item: SavedItem) => void; onPagesCaptured?: (capture: PageCapture) => void },
 ): AgentTool<any>[] {
 	/** Keep a saved item and pass it on at once (its reading starts while the run goes on). */
 	const record = (item: SavedItem): void => {
@@ -297,6 +303,15 @@ export function createBrowseTools(
 				record(item);
 				return `Saved ${problems.length} problem${problems.length === 1 ? "" : "s"} to ${item.path}`;
 			}),
+		// Only when a copier can run (a picture-reading model is set up).
+		...(opts.onPagesCaptured
+			? [tool("copy_pages", "Capture the e-book pages now on screen and hand them to a copier, which saves their problems while you go on. Returns at once.",
+				Type.Object({}),
+				async () => {
+					opts.onPagesCaptured?.(await browser.capturePages());
+					return "Captured; a copier is saving their problems.";
+				})]
+			: []),
 		tool("propose_map", "Record where this class's materials live — the site, the Google account, and the pages that matter — so later runs can go straight there. The learner confirms or fixes it.",
 			Type.Object({
 				class: Type.String({ minLength: 1, description: "The class's name as the learner's sites show it." }),
@@ -346,6 +361,8 @@ export interface BrowseRunOptions {
 	onActivity?: (line: string) => void;
 	/** Each item as soon as it is saved (files are read while the run goes on). */
 	onSaved?: (item: SavedItem) => void;
+	/** Set when copiers can run: offers copy_pages, and each capture goes here. */
+	onPagesCaptured?: (capture: PageCapture) => void;
 }
 
 export interface BrowseRunOutcome {
@@ -372,11 +389,11 @@ export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunO
 	const canSeeImages = opts.engine?.model.input.includes("image") ?? false;
 	await opts.browser.begin(opts.chatId, opts.goal, opts.save);
 	try {
-		const { text } = await runSubagent(createBrowseTools(opts.browser, state, { canSeeImages, onActivity: opts.onActivity, onSaved: opts.onSaved }), {
+		const { text } = await runSubagent(createBrowseTools(opts.browser, state, { canSeeImages, onActivity: opts.onActivity, onSaved: opts.onSaved, onPagesCaptured: opts.onPagesCaptured }), {
 			role: "browser",
 			prompt: browsePrompt(opts.goal, opts.context),
 			engine: opts.engine,
-			systemPrompt: browseInstructions(opts.startingPlaces, opts.knownClasses ?? []),
+			systemPrompt: browseInstructions(opts.startingPlaces, opts.knownClasses ?? [], opts.onPagesCaptured !== undefined),
 			// Model calls: the action budget plus room to snapshot and report.
 			maxTurns: BROWSE_STEP_LIMIT + 20,
 			abortSignal: opts.abortSignal,

@@ -326,6 +326,17 @@ export interface BrowseResult {
 	timing?: BrowseTiming;
 	/** A reading of each PDF it saved, made while the run went on. */
 	readings?: BrowseReading[];
+	/** Problems copied from e-book page pictures while the run went on. */
+	copies?: BrowseCopy[];
+	/** Why a copy of some pages couldn't be made. */
+	copyFailures?: string[];
+}
+
+/** One copied e-book spread: the problems file and its text. */
+export interface BrowseCopy {
+	path: string;
+	pages: string;
+	markdown: string;
 }
 
 /** One saved PDF's reading: the PDF reader's brief ("PDF failed: …" when it couldn't). */
@@ -462,9 +473,12 @@ Tell the learner plainly what couldn't be done and what they can do about it (fo
 
 ${reading.brief}`,
 		);
+		const copies = (r.copies ?? []).map((copy) =>
+			`Problems copied from pages ${copy.pages || "(unnumbered)"}, saved to "${copy.path}":\n\n${copy.markdown}`);
+		const copyFailures = (r.copyFailures ?? []).map((reason) => `Copying one spread of pages failed: ${reason}`);
 		return [`Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:
 
-${r.report}`, ...readings].join("\n\n");
+${r.report}`, ...readings, ...copies, ...copyFailures].join("\n\n");
 	}
 	if (kind === "pdf")
 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;

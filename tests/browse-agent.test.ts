@@ -46,6 +46,7 @@ function fakeBrowser(overrides: Partial<AgentBrowser> = {}) {
 		async clickAt(x, y) { calls.push(`click-at ${x} ${y}`); return `Clicked at ${x}, ${y}`; },
 		async typeIn(ref, text) { calls.push(`type-in ${ref} ${text}`); return `Typed "${text}"`; },
 		async saveFile(ref) { calls.push(`save-file ${ref}`); return [{ kind: "file", name: "Unit 4 Study Guide.pdf", path: "C:\files\Unit 4 Study Guide.pdf", source: "https://canvas.example/files/9/download" }]; },
+		async capturePages() { calls.push("capture-pages"); return { png: "UE5H", url: SNAP.url, title: "Physics 12" }; },
 		async saveFolder(ref) { calls.push(`save-folder ${ref ?? "here"}`); return { folder: "Chapter 3", saved: [{ kind: "file", name: "3.1.pdf", path: "C:/files/3.1.pdf", source: "https://school.example/a/1/source/x.pdf" }], failed: [] }; },
 		async saveProblems(problems) { calls.push(`save-problems ${problems.length}`); return { kind: "problems", name: "problems-modules.md", path: "C:\files\problems-modules.md", source: SNAP.url }; },
 		...overrides,
@@ -295,6 +296,32 @@ describe("speed: the page comes back with each action", () => {
 	it("a stop during the page read still stops the run", async () => {
 		const { browser } = fakeBrowser({ async snapshot() { throw new BrowseStopped("The run was stopped."); } });
 		await assert.rejects(tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "click").execute("a", { ref: 2 }), BrowseStopped);
+	});
+});
+
+describe("speed: e-book pages go to copiers", () => {
+	it("copy_pages is offered only when a copier can run, and hands the capture over at once", async () => {
+		const { browser, calls } = fakeBrowser();
+		const without = createBrowseTools(browser, runState(), { canSeeImages: true }).map((t) => t.name);
+		assert.ok(!without.includes("copy_pages"));
+
+		const captures: string[] = [];
+		const state = runState();
+		const tools = createBrowseTools(browser, state, { canSeeImages: true, onPagesCaptured: (capture) => captures.push(capture.title) });
+		const result = text(await tool(tools, "copy_pages").execute("c", {}));
+		assert.equal(result, "Captured; a copier is saving their problems.");
+		assert.deepEqual(captures, ["Physics 12"]);
+		assert.ok(calls.includes("capture-pages"));
+		assert.equal(state.steps, 1);
+	});
+
+	it("step 7 tells the agent to jump and capture when copiers can run, and to read pages itself otherwise", () => {
+		const copy = "7. For an e-book shown as page pictures, type the page number into its page box to jump there, then call copy_pages on each spread you need and move on; copiers write out its problems while you turn pages. Use click_at only for controls drawn in the picture.";
+		const read = "7. For an e-book shown as page pictures, use click_at on its drawn controls and type_in on its page box, and read each page from its picture.";
+		assert.ok(browseInstructions([], [], true).includes(copy));
+		assert.ok(!browseInstructions([], [], true).includes(read));
+		assert.ok(browseInstructions([]).includes(read));
+		assert.ok(!browseInstructions([]).includes("{{"));
 	});
 });
 

@@ -49,6 +49,7 @@ import { agentBrowser } from "./browse-page.ts";
 import { apPulled } from "./ap-pulled.ts";
 import { listClassMaps } from "../store/browser-maps.ts";
 import { afterBrowseRun, browseSaveTarget, liveBrowseTargetDeps } from "./browse-targets.ts";
+import { writeCopiedProblems } from "./browse-save.ts";
 import { settingsStore } from "../store/settings.ts";
 // The shared role→engine resolution (also the sweep's launch wiring): the
 // chain (role override → slot → NOTHING) read FRESH so a settings PUT
@@ -201,6 +202,7 @@ const jobRunner = createJobRunner({
 		// private folder — never the synced data folder (browse-targets.ts).
 		saveTargetFor: (chatId, input) => browseSaveTarget(chatId, browseTargetDeps, input.unit),
 		afterRun: (chatId, result) => afterBrowseRun(chatId, result, browseTargetDeps),
+		saveCopiedPages: (save, capture, copied) => writeCopiedProblems(save.dir, capture, copied, new Date()),
 	},
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:

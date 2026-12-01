@@ -310,3 +310,57 @@ test("saveFolder refuses to start on an off-limits page and reports pages it cou
 		fs.rmSync(dir2, { recursive: true, force: true });
 	}
 });
+
+// ─── Copied e-book pages: the problems file, the page picture, figure crops ─
+
+const { writeCopiedProblems, figureRect } = await import("../src/server/browse-save.ts");
+
+test("figure boxes are clamped to the picture and tiny boxes dropped", () => {
+	assert.deepEqual(figureRect({ left: 0.1, top: 0.2, width: 0.5, height: 0.5 }, 200, 100), { x: 20, y: 20, width: 100, height: 50 });
+	assert.deepEqual(figureRect({ left: 0.8, top: 0.8, width: 0.5, height: 0.5 }, 200, 100), { x: 160, y: 80, width: 40, height: 20 }, "clamped at the edge");
+	assert.equal(figureRect({ left: 0.5, top: 0.5, width: 0.01, height: 0.01 }, 200, 100), null, "too small");
+	assert.equal(figureRect({ left: Number.NaN, top: 0, width: 1, height: 1 }, 200, 100), null);
+});
+
+test("writeCopiedProblems writes the Markdown, the page picture and each figure crop; nothing when there are no problems", async () => {
+	const { createCanvas } = await import("@napi-rs/canvas");
+	const canvas = createCanvas(200, 100);
+	const ctx = canvas.getContext("2d");
+	ctx.fillStyle = "#fff";
+	ctx.fillRect(0, 0, 200, 100);
+	ctx.fillStyle = "#000";
+	ctx.fillRect(20, 20, 100, 50);
+	const png = canvas.toBuffer("image/png").toString("base64");
+	const capture = { png, url: "https://www.mynelson.com/book", title: "Physics 12" };
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-copy-"));
+	try {
+		const date = new Date("2026-12-01T15:00:00Z");
+		assert.equal(await writeCopiedProblems(dir, capture, { pages: "142–143", problems: [] }, date), null);
+		assert.deepEqual(fs.readdirSync(dir), []);
+
+		const written = await writeCopiedProblems(dir, capture, {
+			pages: "142–143",
+			problems: [
+				{ label: "12", text: "A 1200 kg car rounds a curve.", figures: [{ left: 0.1, top: 0.2, width: 0.5, height: 0.5 }] },
+				{ text: "Explain why the passenger feels pushed outward." },
+			],
+		}, date);
+		assert.ok(written);
+		assert.equal(written.item.kind, "problems");
+		const md = fs.readFileSync(written.item.path, "utf8");
+		assert.match(md, /^# Problems from Physics 12, pages 142–143\n\nSource: https:\/\/www\.mynelson\.com\/book\n/);
+		assert.match(md, /## 12\n\nA 1200 kg car rounds a curve\.\n/);
+		assert.match(md, /## Problem 2\n\nExplain why/);
+		const base = written.item.name.slice(0, -3);
+		assert.ok(md.includes(`Page picture: ![Pages](${base}-pages.png)`));
+		assert.ok(md.includes(`![Figure 1](${base}-fig-1.png)`));
+		const { loadImage } = await import("@napi-rs/canvas");
+		const figure = await loadImage(fs.readFileSync(path.join(dir, `${base}-fig-1.png`)));
+		assert.equal(figure.width, 100);
+		assert.equal(figure.height, 50);
+		assert.ok(fs.existsSync(path.join(dir, `${base}-pages.png`)));
+		assert.equal(written.markdown, md);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});

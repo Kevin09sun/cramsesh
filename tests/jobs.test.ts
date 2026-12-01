@@ -836,6 +836,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile(ref: number) { return [saves[ref - 1]!]; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { return saves[1]!; },
 		};
 		const delivery = fakeDeliver();
@@ -865,6 +866,71 @@ describe("pdf runner (sources v0)", () => {
 		assert.equal(delivery.steers.length, 1, "one message for the run and its readings");
 		assert.match(delivery.steers[0]!.content, /Saved the notes\.[\s\S]*PDF reading complete — the reader's brief on/);
 		assert.ok((done.usage?.steps ?? 0) >= 5, "the reading's model calls count under the browse job");
+	});
+
+	it("a browse job hands each captured e-book spread to a copier and brings the problems back with its report", async () => {
+		const chat = chatStore.createChat("Test: browse copies pages");
+		trackChat(chat.id);
+		chatStore.saveMessages(chat.id, nativeToolMessages("copy pp 142-143", "browse", "call-browse-copy", { goal: "Copy the problems on pp. 142-143" }));
+		const job = jobStore.createJob({ kind: "browse", chatId: chat.id, toolCallId: "call-browse-copy" });
+		trackJob(job.id);
+
+		const browseModel = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("copy_pages", {}, { id: "c1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("done", { report: "Captured pp. 142-143." }, { id: "d1" })], { stopReason: "toolUse" }),
+		]);
+		const copierModel = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("save_copy", {
+				pages: "142–143",
+				problems: [{ label: "1", text: "A car rounds a curve of radius 50 m.", figures: [{ left: 0.1, top: 0.1, width: 0.3, height: 0.2 }] }],
+			}, { id: "s1" })], { stopReason: "toolUse" }),
+		]);
+		const capture = { png: "UE5H", url: "https://www.mynelson.com/book", title: "Physics 12" };
+		const browser = {
+			async begin() {}, async end() {}, setActivity() {},
+			async snapshot() { return { title: "Physics 12", url: capture.url, text: "", elements: [], truncated: false }; },
+			async click() { return ""; }, async open() { return ""; }, async scroll() { return ""; }, async back() { return ""; },
+			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
+			async clickAt() { return ""; }, async typeIn() { return ""; },
+			async saveFile() { return []; },
+			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async capturePages() { return capture; },
+			async saveProblems() { throw new Error("not used"); },
+		};
+		const written: Array<{ dir: string; pages: string }> = [];
+		const delivery = fakeDeliver();
+		const runner = createJobRunner({
+			chatStore, jobStore, deliver: delivery.deliver,
+			engineFor: (role) => (role === "browser" ? browseModel : undefined),
+			browser: {
+				forRun: () => browser,
+				startingPlaces: () => [],
+				classMaps: () => [],
+				saveTargetFor: () => ({ dir: "C:/materials" }),
+				async saveCopiedPages(save, _capture, copied) {
+					written.push({ dir: save.dir, pages: copied.pages });
+					return {
+						item: { kind: "problems", name: "problems-142.md", path: "C:/materials/problems-142.md", source: capture.url },
+						markdown: `# Problems from Physics 12, pages ${copied.pages}\n\n## 1\n\n${copied.problems[0]!.text}\n`,
+					};
+				},
+			},
+		});
+		pdfModelOverride.current = copierModel;
+		try {
+			await runner.runJob(job.id);
+		} finally {
+			pdfModelOverride.current = undefined;
+		}
+
+		const done = jobStore.getJob(job.id)!;
+		assert.equal(done.status, "done", JSON.stringify(done.result));
+		const result = done.result as BrowseResult;
+		assert.deepEqual(written, [{ dir: "C:/materials", pages: "142–143" }]);
+		assert.equal(result.copies?.[0]?.pages, "142–143");
+		assert.ok(result.saved?.some((item) => item.path === "C:/materials/problems-142.md"), "the copy is listed with what the run saved");
+		assert.match(delivery.steers[0]!.content, /Problems copied from pages 142–143, saved to "C:\/materials\/problems-142\.md":\n\n# Problems from Physics 12/);
+		assert.match(delivery.steers[0]!.content, /A car rounds a curve of radius 50 m\./);
 	});
 
 	for (const mode of ["dispatch", "recovery"] as const) {

@@ -15,6 +15,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import type { CopiedPages, FigureBox, PageCapture, SavedItem } from "../core/browse-agent.ts";
 
 /** The largest file a run will save (50 MB). */
 export const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
@@ -423,4 +424,103 @@ export function validateDownloadedFile(file: string, name: string, maxBytes = MA
 	}
 	if (!magicMatches(extension, bytes)) return { ok: false, reason: `That file doesn't look like a real ${extension.toUpperCase()} file.` };
 	return { ok: true, extension };
+}
+// ─── Copied e-book pages ────────────────────────────────────────────────────
+
+/** Smallest figure crop kept, in pixels of the captured picture. */
+const MIN_FIGURE_PIXELS = 12;
+
+/** A figure box clamped to the picture, in whole pixels; null when it is too small or not a box. */
+export function figureRect(box: FigureBox, imageWidth: number, imageHeight: number): { x: number; y: number; width: number; height: number } | null {
+	const values = [box?.left, box?.top, box?.width, box?.height];
+	if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) return null;
+	const left = Math.min(1, Math.max(0, box.left));
+	const top = Math.min(1, Math.max(0, box.top));
+	const right = Math.min(1, Math.max(left, box.left + box.width));
+	const bottom = Math.min(1, Math.max(top, box.top + box.height));
+	const x = Math.round(left * imageWidth);
+	const y = Math.round(top * imageHeight);
+	const width = Math.round(right * imageWidth) - x;
+	const height = Math.round(bottom * imageHeight) - y;
+	return width >= MIN_FIGURE_PIXELS && height >= MIN_FIGURE_PIXELS ? { x, y, width, height } : null;
+}
+
+/**
+ * Write what a copier read off a page picture: a problems Markdown file (the
+ * same shape save_problems writes), the page picture beside it, and each
+ * figure cropped from that picture. Nothing is written when there are no
+ * problems. A figure that can't be cropped points at the page picture instead.
+ */
+export async function writeCopiedProblems(
+	dir: string,
+	capture: PageCapture,
+	copied: CopiedPages,
+	date: Date,
+): Promise<{ item: SavedItem; markdown: string } | null> {
+	const problems = copied.problems.filter((problem) => typeof problem?.text === "string" && problem.text.trim().length > 0);
+	if (problems.length === 0) return null;
+	fs.mkdirSync(dir, { recursive: true });
+	const pages = copied.pages.trim();
+	const finalName = uniqueFilename(dir, problemsFilename(pages ? `${capture.title} pages ${pages}` : capture.title, date));
+	const base = finalName.slice(0, -3); // strip ".md"
+	const pageImage = Buffer.from(capture.png, "base64");
+	const files: Array<{ path: string; data: Buffer }> = [{ path: path.join(dir, `${base}-pages.png`), data: pageImage }];
+
+	let cropper: ((rect: { x: number; y: number; width: number; height: number }) => Buffer) | null = null;
+	let imageSize = { width: 0, height: 0 };
+	try {
+		const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+		const image = await loadImage(pageImage);
+		imageSize = { width: image.width, height: image.height };
+		cropper = (rect) => {
+			const canvas = createCanvas(rect.width, rect.height);
+			canvas.getContext("2d").drawImage(image, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+			return canvas.toBuffer("image/png");
+		};
+	} catch {
+		cropper = null;
+	}
+
+	const parts: string[] = [];
+	let figureNumber = 0;
+	problems.forEach((problem, index) => {
+		const heading = problem.label?.trim() || `Problem ${index + 1}`;
+		parts.push(`## ${heading}\n\n${problem.text.trim()}\n`);
+		for (const box of problem.figures ?? []) {
+			const rect = figureRect(box, imageSize.width, imageSize.height);
+			if (!rect) continue;
+			figureNumber++;
+			let png: Buffer | null = null;
+			try {
+				png = cropper ? cropper(rect) : null;
+			} catch {
+				png = null;
+			}
+			if (png) {
+				const figureName = `${base}-fig-${figureNumber}.png`;
+				files.push({ path: path.join(dir, figureName), data: png });
+				parts.push(`![Figure ${figureNumber}](${figureName})\n`);
+			} else {
+				parts.push(`(Figure ${figureNumber}: see the page picture.)\n`);
+			}
+		}
+	});
+
+	const title = capture.title.trim() || "the e-book";
+	const heading = pages ? `# Problems from ${title}, pages ${pages}` : `# Problems from ${title}`;
+	const markdown = `${heading}\n\nSource: ${capture.url}\nSaved: ${date.toISOString()}\nPage picture: ![Pages](${base}-pages.png)\n\n${parts.join("\n")}`.trimEnd() + "\n";
+	const mdPath = path.join(dir, finalName);
+	const written: string[] = [];
+	try {
+		for (const file of files) {
+			fs.writeFileSync(file.path, file.data);
+			written.push(file.path);
+		}
+		fs.writeFileSync(mdPath, markdown, "utf-8");
+	} catch (error) {
+		for (const file of written) fs.rmSync(file, { force: true });
+		fs.rmSync(mdPath, { force: true });
+		throw error;
+	}
+	return { item: { kind: "problems", name: finalName, path: mdPath, source: capture.url }, markdown };
 }
