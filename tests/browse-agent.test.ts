@@ -223,7 +223,7 @@ describe("stage 4: saving and class maps", () => {
 		const text = browseInstructions([{ name: "Canvas", url: "https://canvas.example/" }], [
 			{ id: "c1", name: "Chem P3", updatedAt: "", entries: [{ site: "Canvas", account: "me@school.example", page: "https://canvas.example/courses/1/modules", what: "Modules → Unit 4" }] },
 		]);
-		assert.ok(text.includes("You can only look and save: open pages, click links, tabs and next/previous buttons, scroll, go back, switch tabs, save files and save problems, click controls drawn in a page picture, and type a page number or a search. You cannot type anything except a page number or a search, and you cannot submit, answer, post or start an attempt"));
+		assert.ok(text.includes("You can only look and save: open pages, click links, tabs and next/previous buttons, scroll, go back, switch tabs, save files and save problems, click controls drawn in a page picture, and type a page number, a search or a filter. You can type a short entry, like a page number, a search or a filter, into a one-line box, but never an answer or a message, and you cannot submit, answer, post or start an attempt"));
 		assert.ok(text.includes("7. For an e-book shown as page pictures, use click_at on its drawn controls and type_in on its page box, and read each page from its picture."));
 		assert.ok(text.includes(
 			"Known classes (confirmed by the learner):\n- Chem P3:\n  - Canvas (me@school.example): Modules → Unit 4 — https://canvas.example/courses/1/modules\n\nThe learner's starting places:",
@@ -249,9 +249,9 @@ describe("e-book pictures: click_at and type_in", () => {
 		assert.equal(state.steps, 2);
 	});
 	it("a refusal from the browser reaches the agent as a plain result", async () => {
-		const { browser } = fakeBrowser({ async typeIn() { throw new BrowseRefusal("Only page-number and search boxes can be typed into."); } });
+		const { browser } = fakeBrowser({ async typeIn() { throw new BrowseRefusal("That box looks like it takes an answer or a message; typing there isn't allowed."); } });
 		const result = await tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "type_in").execute("c", { ref: 2, text: "B" });
-		assert.equal(text(result), "Only page-number and search boxes can be typed into.");
+		assert.equal(text(result), "That box looks like it takes an answer or a message; typing there isn't allowed.");
 	});
 });
 

@@ -9,8 +9,8 @@
  *   and Accessibility.enable are allowed.
  * - The owner always wins the wheel: every action waits while the owner is
  *   driving and resumes when they hand back.
- * - The only typing is a page number or a search into a box that proves it is
- *   one; the only submit it lets through is a checked GET form, one at a time.
+ * - Typing goes only into one-line boxes that do not look like they take an
+ *   answer or a message, never into a posting form; the only submit it lets through is a checked GET form, one at a time.
  *   Everything else is refused; the classification lives in
  *   src/core/browse-safety.ts.
  */
@@ -73,12 +73,11 @@ const DOWNLOAD_OUTCOME = "That's a file; saving files comes later — note its n
 const BLOCKER_FLAG = "__cramseshAgentBlocker";
 /** Set before pressing Enter in a checked GET form; the blocker consumes it once. */
 const ALLOWANCE_FLAG = "__cramseshAgentAllowSubmitOnce";
-const PAGE_BOX_REFUSAL = "Only page-number and search boxes can be typed into.";
-// Clear page/search words only: a bare "q" or "query" is also a common quiz
-// answer name (review finding), so it never qualifies a box on its own.
-const PAGE_OR_SEARCH_NAME = /\b(page|pg|go ?to|jump|search|find)\b/i;
-/** Words that mark a box as an answer, whatever else it claims to be. */
-const ANSWER_WORDS = /\b(answer|answers|response|solution|your work|reply|comment|explain)\b/i;
+const ANSWER_BOX_REFUSAL = "That box looks like it takes an answer or a message; typing there isn't allowed.";
+/** Words that mark a box as taking an answer or a message, in its own names. */
+const ANSWER_WORDS = /\b(answers?|responses?|solutions?|your work|reply|replies|comments?|explain|messages?|chat|feedback|essay)\b/i;
+/** Its surroundings may also mark it: a box inside a question or quiz. */
+const ANSWER_SURROUNDINGS = /\b(answers?|responses?|solutions?|reply|replies|comments?|messages?|chat|feedback|essay|questions?|quiz(zes)?|assessments?|exams?|submissions?)\b/i;
 const TYPEABLE_ROLES = new Set(["textbox", "searchbox", "spinbutton", "combobox"]);
 const TYPEABLE_INPUT_TYPES = new Set(["", "text", "search", "number"]);
 /** A page is picture-based when one picture covers this much of the viewport. */
@@ -526,9 +525,9 @@ const SUBMISSION_URL_FN = `function (value) {
 	if (!form) return null;
 	var data = new FormData(form);
 	if (this.name) data.set(this.name, value);
-	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"]');
+	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]');
 	if (button && button.name) data.append(button.name, button.value || "");
-	var url = new URL(form.getAttribute("action") || location.href, location.href);
+	var url = new URL((button && button.getAttribute("formaction")) || form.getAttribute("action") || location.href, location.href);
 	var query = new URLSearchParams();
 	data.forEach(function (v, k) { if (typeof v === "string") query.append(k, v); });
 	url.search = query.toString();
@@ -553,23 +552,59 @@ async function getSubmissionUrl(conn: CdpConnection, sessionId: string, backendN
 	}
 }
 
-function pageBoxProblem(element: PageElement, attributes: Record<string, string>): string | null {
+/** The form method Enter would use for this box: the default button's own
+ *  formmethod wins over the form's. null = not in a form. Runs in the page
+ *  via callFunctionOn (no Runtime.enable); reaches a form at any depth. */
+const FORM_METHOD_FN = `function () {
+	var form = this.form;
+	if (!form) return null;
+	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]');
+	var override = button && button.getAttribute("formmethod");
+	return String(override || form.getAttribute("method") || "get").trim().toLowerCase() || "get";
+}`;
+
+/** Splits joined identifiers ("currentPageIndexTextField", "input_search")
+ *  into words so word tests see them. */
+function identifierWords(value: string): string {
+	return value.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([a-zA-Z])(\d)/g, "$1 $2").replace(/[_\-.:]+/g, " ");
+}
+
+/** Why this snapshot element may not be typed into, or null when it is a
+ *  one-line box that does not look like it takes an answer or a message. */
+function typeableBoxProblem(element: PageElement, chain: HitChainNode[]): string | null {
+	const attributes = chain[0]?.attributes ?? {};
 	const role = element.role.toLowerCase();
 	const tag = (element.tag ?? "").toLowerCase();
 	const type = (element.type ?? attributes.type ?? "").toLowerCase();
-	if (!TYPEABLE_ROLES.has(role) || tag !== "input" || !TYPEABLE_INPUT_TYPES.has(type)) return PAGE_BOX_REFUSAL;
+	if (!TYPEABLE_ROLES.has(role) || tag !== "input" || !TYPEABLE_INPUT_TYPES.has(type)) return ANSWER_BOX_REFUSAL;
 	const editable = attributes.contenteditable;
-	if (editable !== undefined && editable.toLowerCase() !== "false") return PAGE_BOX_REFUSAL;
-	const combined = [element.name, attributes.placeholder, attributes["aria-label"], attributes.id, attributes.name]
+	if (editable !== undefined && editable.toLowerCase() !== "false") return ANSWER_BOX_REFUSAL;
+	const own = [element.name, attributes.placeholder, attributes["aria-label"], attributes.title, attributes.id, attributes.name, attributes.class]
 		.filter((value): value is string => typeof value === "string" && value.length > 0)
+		.map(identifierWords)
 		.join(" ");
-	if (ANSWER_WORDS.test(combined)) return PAGE_BOX_REFUSAL;
-	const searchLike = type === "search" || role === "searchbox";
-	const matches = PAGE_OR_SEARCH_NAME.test(combined);
-	// A number box only makes sense as a page box.
-	if (type === "number" && !/\b(page|pg)\b/i.test(combined)) return PAGE_BOX_REFUSAL;
-	if (!searchLike && !matches) return PAGE_BOX_REFUSAL;
+	if (ANSWER_WORDS.test(own)) return ANSWER_BOX_REFUSAL;
+	const around = chain.slice(1)
+		.flatMap((node) => [node.attributes.id, node.attributes.class, node.attributes["aria-label"], node.attributes.title, node.attributes.role, node.attributes.name])
+		.filter((value): value is string => typeof value === "string" && value.length > 0)
+		.map(identifierWords)
+		.join(" ");
+	if (ANSWER_SURROUNDINGS.test(around)) return ANSWER_BOX_REFUSAL;
 	return null;
+}
+
+async function formMethodOf(conn: CdpConnection, sessionId: string, backendNodeId: number): Promise<string | null | undefined> {
+	try {
+		const resolved = await conn.send("DOM.resolveNode", { backendNodeId }, sessionId) as { object?: { objectId?: string } };
+		const objectId = resolved.object?.objectId;
+		if (!objectId) return undefined;
+		const result = await conn.send("Runtime.callFunctionOn", { objectId, functionDeclaration: FORM_METHOD_FN, returnByValue: true }, sessionId) as { result?: { value?: unknown } };
+		await conn.send("Runtime.releaseObject", { objectId }, sessionId).catch(() => {});
+		const value = result.result?.value;
+		return typeof value === "string" ? value : value === null ? null : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 async function collectElements(
@@ -1248,30 +1283,29 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		await ensureBlocker(tab.conn, tab.sessionId);
 		const location = await readLocation(tab.conn, tab.sessionId);
 		const chain = await describeChain(tab.conn, tab.sessionId, backendNodeId);
-		const hit = chain[0];
-		const problem = pageBoxProblem(element, hit?.attributes ?? {});
+		const problem = typeableBoxProblem(element, chain);
 		if (problem) throw new BrowseRefusal(problem);
 
 		// Answers are posted; searches are GET. A POST box is refused outright,
 		// and a GET form's one navigation is checked before Enter is pressed.
+		// The method is read from the box's own form, at any depth; a box whose
+		// form can't be read is refused.
 		let allowSubmit = false;
-		const form = chain.find((node) => node.tag === "form");
-		if (form) {
-			const method = (form.attributes.method ?? "get").trim().toLowerCase() || "get";
-			if (method === "post") {
+		const method = await formMethodOf(tab.conn, tab.sessionId, backendNodeId);
+		if (method === undefined) throw new BrowseRefusal("That box's form couldn't be checked, so typing there isn't allowed.");
+		if (method !== null) {
+			if (method !== "get") {
 				throw new BrowseRefusal("That box is inside a form that posts answers; typing there isn't allowed.");
 			}
-			if (method === "get") {
-				// The exact address the form would send: EVERY field (hidden ones
-				// too — review finding: a hidden action=submit changes the meaning)
-				// plus the button Enter presses, with the typed value in place.
-				// Assembled by the browser itself; anything unreadable is refused.
-				const target = await getSubmissionUrl(tab.conn, tab.sessionId, backendNodeId, value);
-				if (!target) throw new BrowseRefusal("That box's form couldn't be checked, so typing there isn't allowed.");
-				const reason = agentNavigationReason(target);
-				if (reason) throw new BrowseRefusal(reason);
-				allowSubmit = true;
-			}
+			// The exact address the form would send: EVERY field (hidden ones
+			// too — review finding: a hidden action=submit changes the meaning)
+			// plus the button Enter presses, with the typed value in place.
+			// Assembled by the browser itself; anything unreadable is refused.
+			const target = await getSubmissionUrl(tab.conn, tab.sessionId, backendNodeId, value);
+			if (!target) throw new BrowseRefusal("That box's form couldn't be checked, so typing there isn't allowed.");
+			const reason = agentNavigationReason(target);
+			if (reason) throw new BrowseRefusal(reason);
+			allowSubmit = true;
 		}
 
 		if (allowSubmit) {

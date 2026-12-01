@@ -123,6 +123,19 @@ class FakeConnection implements CdpConnection {
 				return { object: { objectId: `obj-${String(params.backendNodeId)}` } };
 			case "Runtime.callFunctionOn": {
 				const backend = Number(String(params.objectId).replace("obj-", ""));
+				if (String(params.functionDeclaration).includes("formmethod")) {
+					// The box's own form, at any depth, from the fake DOM's parents.
+					let node = this.domNodes.get(backend);
+					for (let depth = 0; node && depth < 50; depth++) {
+						if (node.nodeName.toLowerCase() === "form") {
+							const attrs = node.attributes;
+							const index = attrs.indexOf("method");
+							return { result: { value: index >= 0 && index % 2 === 0 ? String(attrs[index + 1]).toLowerCase() : "get" } };
+						}
+						node = node.parentId === undefined ? undefined : this.domNodes.get(node.parentId);
+					}
+					return { result: { value: null } };
+				}
 				const build = this.submissionUrls.get(backend);
 				const value = (params.arguments as Array<{ value: string }> | undefined)?.[0]?.value ?? "";
 				return { result: { value: build ? build(value) : null } };
@@ -903,7 +916,7 @@ test("typeIn refuses an answer box", async () => {
 	const browser = await start(connection);
 	await browser.snapshot();
 
-	await assert.rejects(browser.typeIn(1, "42"), (error: unknown) => error instanceof BrowseRefusal && /page-number and search boxes/.test(error.message));
+	await assert.rejects(browser.typeIn(1, "42"), (error: unknown) => error instanceof BrowseRefusal && /answer or a message/.test(error.message));
 	assert.equal(connection.sentOf("DOM.focus").length, 0);
 	assert.equal(connection.sentOf("Input.insertText").length, 0);
 	assert.equal(connection.sentOf("Input.dispatchKeyEvent").length, 0);
@@ -920,7 +933,7 @@ test("typeIn refuses a password box", async () => {
 	const browser = await start(connection);
 	await browser.snapshot();
 
-	await assert.rejects(browser.typeIn(1, "hunter2"), (error: unknown) => error instanceof BrowseRefusal && /page-number and search boxes/.test(error.message));
+	await assert.rejects(browser.typeIn(1, "hunter2"), (error: unknown) => error instanceof BrowseRefusal && /answer or a message/.test(error.message));
 	assert.equal(connection.sentOf("DOM.focus").length, 0);
 	assertNoRuntimeEnable(connection);
 });
@@ -1255,12 +1268,12 @@ test("typeIn checks the form's real address: a hidden field that submits is refu
 	assertNoRuntimeEnable(connection);
 });
 
-test("typeIn: a bare 'q'/'query' name or an answer label never makes a box typeable", async () => {
+test("typeIn: an answer label or answer-like name never makes a box typeable", async () => {
 	for (const attributes of [
-		["type", "text", "name", "q"],
-		["type", "text", "name", "query"],
 		["type", "search", "name", "s", "placeholder", "Your answer"],
 		["type", "text", "name", "page", "aria-label", "Explain your answer"],
+		["type", "text", "id", "studentResponseField"],
+		["type", "text", "class", "chat_message_input"],
 	]) {
 		const connection = makeConnection();
 		connection.axNodes = [
@@ -1270,9 +1283,99 @@ test("typeIn: a bare 'q'/'query' name or an answer label never makes a box typea
 		connection.domNodes.set(301, { nodeName: "INPUT", attributes });
 		const browser = await start(connection);
 		await browser.snapshot();
-		await assert.rejects(browser.typeIn(1, "B"), (error: unknown) => error instanceof BrowseRefusal, JSON.stringify(attributes));
+		await assert.rejects(browser.typeIn(1, "B"), (error: unknown) => error instanceof BrowseRefusal && /answer or a message/.test(error.message), JSON.stringify(attributes));
 		assert.equal(connection.sentOf("Input.insertText").length, 0);
 	}
+});
+
+test("typeIn types into any plain one-line box, like a bare 'q' or a filter", async () => {
+	for (const attributes of [
+		["type", "text", "name", "q"],
+		["type", "text", "placeholder", "Filter by name"],
+		["type", "number"],
+	]) {
+		const connection = makeConnection();
+		connection.axNodes = [
+			ax("RootWebArea", "Files", { id: "root", children: ["box"] }),
+			ax(attributes[1] === "number" ? "spinbutton" : "textbox", "", { id: "box", parent: "root", backend: 302 }),
+		];
+		connection.domNodes.set(302, { nodeName: "INPUT", attributes });
+		const browser = await start(connection);
+		await browser.snapshot();
+		const outcome = await browser.typeIn(1, "12");
+		assert.match(outcome, /Typed "12"/, JSON.stringify(attributes));
+	}
+});
+
+test("typeIn accepts the Nelson e-book's unlabelled page box and search box (real attributes)", async () => {
+	for (const [backend, attributes, parent] of [
+		[311, ["type", "text", "id", "currentPageIndexTextField", "size", "16"], ["id", "tfPageIndex", "class", "pageNumber"]],
+		[313, ["class", "input_search"], ["class", "search_form win10_border"]],
+	] as Array<[number, string[], string[]]>) {
+		const connection = makeConnection([pageTarget("t1", "Physics 12", "https://www.mynelson.com/resources/science/9780176939151/student/index.html")]);
+		connection.axNodes = [
+			ax("RootWebArea", "Physics 12", { id: "root", children: ["bar"] }),
+			ax("generic", "", { id: "bar", parent: "root", backend: backend + 1, children: ["box"] }),
+			ax("textbox", "", { id: "box", parent: "bar", backend }),
+		];
+		connection.domNodes.set(backend, { nodeName: "INPUT", attributes, parentId: backend + 1 });
+		connection.domNodes.set(backend + 1, { nodeName: "DIV", attributes: parent });
+		const browser = await start(connection);
+		await browser.snapshot();
+		const outcome = await browser.typeIn(1, "142");
+		assert.match(outcome, /Typed "142"/);
+		assert.deepEqual(connection.sentOf("Input.insertText").at(-1)?.params, { text: "142" });
+		assertNoRuntimeEnable(connection);
+	}
+});
+
+test("typeIn refuses an unlabelled box that sits inside a quiz question", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Unit 3", { id: "root", children: ["wrap"] }),
+		ax("generic", "", { id: "wrap", parent: "root", backend: 321, children: ["box"] }),
+		ax("textbox", "", { id: "box", parent: "wrap", backend: 320 }),
+	];
+	connection.domNodes.set(320, { nodeName: "INPUT", attributes: ["type", "text"], parentId: 321 });
+	connection.domNodes.set(321, { nodeName: "DIV", attributes: ["class", "questionBody fill-blank"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+	await assert.rejects(browser.typeIn(1, "4.2"), (error: unknown) => error instanceof BrowseRefusal && /answer or a message/.test(error.message));
+	assert.equal(connection.sentOf("DOM.focus").length, 0);
+
+	// A numbered question ("question1") counts too.
+	connection.domNodes.set(321, { nodeName: "DIV", attributes: ["id", "question1"] });
+	await browser.snapshot();
+	await assert.rejects(browser.typeIn(1, "4.2"), (error: unknown) => error instanceof BrowseRefusal && /answer or a message/.test(error.message));
+});
+
+test("typeIn refuses a box whose posting form is far above it", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Page", { id: "root", children: ["box"] }),
+		ax("textbox", "", { id: "box", parent: "root", backend: 330 }),
+	];
+	// Ten plain wrappers between the box and its form: past the click checks' reach.
+	connection.domNodes.set(330, { nodeName: "INPUT", attributes: ["type", "text"], parentId: 331 });
+	for (let i = 331; i < 341; i++) connection.domNodes.set(i, { nodeName: "DIV", attributes: [], parentId: i + 1 });
+	connection.domNodes.set(341, { nodeName: "FORM", attributes: ["method", "POST", "action", "/save"] });
+	const browser = await start(connection);
+	await browser.snapshot();
+	await assert.rejects(browser.typeIn(1, "x"), (error: unknown) => error instanceof BrowseRefusal && /posts answers/.test(error.message));
+	assert.equal(connection.sentOf("Input.insertText").length, 0);
+});
+
+test("typeIn refuses a multi-line box", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Notes", { id: "root", children: ["box"] }),
+		ax("textbox", "Notes", { id: "box", parent: "root", backend: 350 }),
+	];
+	connection.domNodes.set(350, { nodeName: "TEXTAREA", attributes: [] });
+	const browser = await start(connection);
+	await browser.snapshot();
+	await assert.rejects(browser.typeIn(1, "x"), BrowseRefusal);
+	assert.equal(connection.sentOf("Input.insertText").length, 0);
 });
 
 test("snapshot never hands over a page that redirected itself off-limits while being read", async () => {
