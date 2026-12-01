@@ -2059,6 +2059,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			return read;
 		} finally {
 			unsubscribe();
+			if (sessionId) await conn.send("Fetch.disable", {}, sessionId).catch(() => {});
 			if (targetId) await conn.send("Target.closeTarget", { targetId }).catch(() => {});
 		}
 	}
