@@ -24,6 +24,7 @@ import {
 	BrowseRefusal,
 	BrowseStopped,
 	type AgentBrowser,
+	type FolderSave,
 	type PageElement,
 	type PageSnapshot,
 	type ProblemInput,
@@ -31,10 +32,14 @@ import {
 	type SavedItem,
 } from "./browse-page.contract.ts";
 import {
+	FOLDER_DEPTH,
 	MAX_DOWNLOAD_BYTES,
 	classifyResponseFile,
-	exportUrlFor,
+	fileDownloadUrl,
+	folderLinkKind,
 	headerValue,
+	isFileAddress,
+	withoutFragment,
 	looksLikeHtml,
 	problemsFilename,
 	sanitizeWindowsFilename,
@@ -85,6 +90,67 @@ const PICTURE_COVERAGE = 0.35;
 const PICTURE_CANDIDATE_CAP = 30;
 /** Levels walked above a point to find an interactive ancestor or a form. */
 const MAX_HIT_ANCESTORS = 6;
+/** A hidden page's load is awaited this long at most. */
+const PAGE_LINKS_LOAD_MS = 15_000;
+/** After load, links are re-read until they stop changing, for this long at most. */
+const PAGE_LINKS_SETTLE_MS = 4_000;
+const PAGE_LINKS_POLL_MS = 500;
+/** Hidden pages a folder save reads at once, and files it saves at once. */
+const PARALLEL_PAGES = 3;
+const PARALLEL_SAVES = 3;
+/** Page parts whose links are site navigation, not content. */
+const CHROME_TAGS = new Set(["nav", "header", "footer", "aside"]);
+const CHROME_ROLES = new Set(["navigation", "banner", "contentinfo"]);
+
+interface DomTreeNode {
+	nodeType?: number;
+	nodeName?: string;
+	nodeValue?: string;
+	attributes?: string[];
+	children?: DomTreeNode[];
+	shadowRoots?: DomTreeNode[];
+	contentDocument?: DomTreeNode;
+	documentURL?: string;
+}
+
+/**
+ * A loaded page's address, title and content links, read from the DOM (no
+ * page script runs). Links inside menus, headers, footers, side panels and
+ * breadcrumbs are left out: they lead around the site, not into the folder.
+ */
+async function readContentLinks(conn: CdpConnection, sessionId: string): Promise<{ url: string; title: string; links: Array<{ href: string; text: string }> }> {
+	const { root } = await conn.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId) as { root?: DomTreeNode };
+	const url = root?.documentURL ?? "";
+	let title = "";
+	const links: Array<{ href: string; text: string }> = [];
+	const attrs = (node: DomTreeNode): Record<string, string> => {
+		const out: Record<string, string> = {};
+		const list = node.attributes ?? [];
+		for (let i = 0; i + 1 < list.length; i += 2) out[list[i]!.toLowerCase()] = list[i + 1]!;
+		return out;
+	};
+	const textOf = (node: DomTreeNode): string =>
+		node.nodeType === 3 ? (node.nodeValue ?? "") : (node.children ?? []).map(textOf).join(" ");
+	const walk = (node: DomTreeNode, base: string, inChrome: boolean): void => {
+		const tag = (node.nodeName ?? "").toLowerCase();
+		const a = attrs(node);
+		const marks = `${a.id ?? ""} ${a.class ?? ""}`.toLowerCase();
+		const chrome = inChrome || CHROME_TAGS.has(tag) || CHROME_ROLES.has((a.role ?? "").toLowerCase()) || marks.includes("breadcrumb");
+		if (tag === "title" && !title) title = textOf(node).replace(/\s+/g, " ").trim();
+		if (tag === "a" && a.href && !chrome) {
+			try {
+				links.push({ href: new URL(a.href, base).href, text: textOf(node).replace(/\s+/g, " ").trim().slice(0, 200) });
+			} catch {
+				/* not an address */
+			}
+		}
+		for (const child of node.children ?? []) walk(child, base, chrome);
+		for (const shadow of node.shadowRoots ?? []) walk(shadow, base, chrome);
+		if (node.contentDocument) walk(node.contentDocument, node.contentDocument.documentURL || base, chrome);
+	};
+	if (root) walk(root, url, false);
+	return { url, title, links };
+}
 
 // Saving (stage 4): one download at a time through Chrome, then move the
 // result into the run's folder. Chrome gets 20 s to start and 120 s to finish.
@@ -1002,6 +1068,8 @@ export interface AgentBrowserOptions {
 	downloadStartTimeoutMs?: number;
 	downloadCompleteTimeoutMs?: number;
 	maxDownloadBytes?: number;
+	/** How long a hidden page's load is awaited (folder saves, item pages). */
+	pageLoadTimeoutMs?: number;
 	now?: () => Date;
 }
 
@@ -1042,6 +1110,7 @@ export async function claimBrowserRun(signal: AbortSignal): Promise<() => void> 
 
 export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions = {}): AgentBrowser {
 	const fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+	const pageLoadTimeoutMs = options.pageLoadTimeoutMs ?? PAGE_LINKS_LOAD_MS;
 	const downloadStartTimeoutMs = options.downloadStartTimeoutMs ?? DOWNLOAD_START_TIMEOUT_MS;
 	const downloadCompleteTimeoutMs = options.downloadCompleteTimeoutMs ?? DOWNLOAD_COMPLETE_TIMEOUT_MS;
 	const maxDownloadBytes = options.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES;
@@ -1588,7 +1657,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 
 	type FetchSaveOutcome =
 		| { kind: "saved"; name: string; path: string }
-		| { kind: "fallback" };
+		| { kind: "fallback" }
+		/** The link opened a web page (an item page that holds the file). */
+		| { kind: "page"; url: string };
 
 	/**
 	 * Read the file at `url` at the network layer, so a linked PDF (which
@@ -1679,10 +1750,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					const contentType = headerValue(headers, "content-type");
 					const disposition = headerValue(headers, "content-disposition");
 					const info = classifyResponseFile(requestUrl, contentType, disposition, pageTitle);
-					const notAFile = "That link opened a page, not a file. If it needs a sign-in, ask the learner.";
 					if (info.kind === "html") {
 						await abort(requestId);
-						settle({ kind: "refused", reason: notAFile });
+						settle({ kind: "page", url: requestUrl });
 						return;
 					}
 					if (info.kind === "other") {
@@ -1721,7 +1791,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					}
 					if (looksLikeHtml(bytes)) {
 						await abort(requestId);
-						settle({ kind: "refused", reason: notAFile });
+						settle({ kind: "page", url: requestUrl });
 						return;
 					}
 
@@ -1786,9 +1856,17 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return stagingDir;
 	}
 
-	async function saveFile(ref: number): Promise<SavedItem> {
+	/** Chrome's download manager is browser-wide: one fallback download at a time. */
+	let downloadQueue: Promise<unknown> = Promise.resolve();
+	function oneDownloadAtATime<T>(work: () => Promise<T>): Promise<T> {
+		const run = downloadQueue.then(work, work);
+		downloadQueue = run.catch(() => {});
+		return run;
+	}
+
+	async function saveFile(ref: number): Promise<SavedItem[]> {
 		await waitForWheel();
-		const target = requireSaveTarget();
+		requireSaveTarget();
 		const element = byRef.get(ref);
 		const backendNodeId = refs.get(ref);
 		if (element === undefined || backendNodeId === undefined) {
@@ -1796,75 +1874,279 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		}
 		const href = element.href;
 		if (!href) throw new BrowseRefusal("That item isn't a file link.");
+		const tab = await requireSession();
+		const sourceLocation = await readLocation(tab.conn, tab.sessionId);
+		return saveLink(href, element.name, sourceLocation.title, true);
+	}
+
+	/**
+	 * Save the file at `href`. A link that opens an item page (a Schoology or
+	 * Canvas file page) saves the files on that page when `followPage` is set;
+	 * otherwise a page is refused. Several saves may run at once: each has its
+	 * own staging folder, and Chrome downloads take turns.
+	 */
+	async function saveLink(href: string, nameHint: string, pageTitle: string, followPage: boolean): Promise<SavedItem[]> {
+		const target = requireSaveTarget();
 		const hrefReason = agentNavigationReason(href);
 		if (hrefReason) throw new BrowseRefusal(hrefReason);
-		const downloadUrl = exportUrlFor(href);
+		const downloadUrl = fileDownloadUrl(href);
 		const downloadReason = agentNavigationReason(downloadUrl);
 		if (downloadReason) throw new BrowseRefusal(downloadReason);
 
 		fs.mkdirSync(target.dir, { recursive: true });
-		const staging = ensureStagingDir();
-		// A previous save in this run must not leave a file to be mistaken for
-		// this one.
-		for (const name of fs.readdirSync(staging)) fs.rmSync(path.join(staging, name), { recursive: true, force: true });
-
-		const tab = await requireSession();
-		// First read the file at the network layer: a linked PDF opens in
-		// Chrome's viewer, so the download manager never sees it.
-		const sourceLocation = await readLocation(tab.conn, tab.sessionId);
-		const fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, sourceLocation.title);
-		if (fetched.kind === "saved") {
-			return { kind: "file", name: fetched.name, path: fetched.path, source: href };
-		}
-
-		// Fallback: the URL started a download rather than a document.
-		let outcome: DownloadOutcome;
+		const staging = fs.mkdtempSync(path.join(ensureStagingDir(), "s-"));
 		try {
-			await tab.conn.send("Browser.setDownloadBehavior", {
-				behavior: "allowAndName",
-				downloadPath: staging,
-				eventsEnabled: true,
+			const tab = await requireSession();
+			// First read the file at the network layer: a linked PDF opens in
+			// Chrome's viewer, so the download manager never sees it.
+			const fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, pageTitle);
+			if (fetched.kind === "saved") {
+				return [{ kind: "file", name: fetched.name, path: fetched.path, source: href }];
+			}
+			if (fetched.kind === "page") {
+				const notAFile = "That link opened a page, not a file. If it needs a sign-in, ask the learner.";
+				if (!followPage) throw new BrowseRefusal(notAFile);
+				let page: PageLinks;
+				try {
+					page = await readPageLinks(fetched.url);
+				} catch (error) {
+					if (error instanceof BrowseRefusal) throw new BrowseRefusal(notAFile);
+					throw error;
+				}
+				const files = [...new Set(page.links.filter((link) => isFileAddress(link.href)).map((link) => withoutFragment(link.href)))];
+				if (files.length === 0) throw new BrowseRefusal(notAFile);
+				const names = new Map(page.links.map((link) => [withoutFragment(link.href), link.text]));
+				const saved: SavedItem[] = [];
+				for (const file of files) saved.push(...await saveLink(file, names.get(file) ?? "", page.title, false));
+				return saved;
+			}
+
+			// Fallback: the URL started a download rather than a document.
+			const outcome = await oneDownloadAtATime(async () => {
+				try {
+					await tab.conn.send("Browser.setDownloadBehavior", {
+						behavior: "allowAndName",
+						downloadPath: staging,
+						eventsEnabled: true,
+					});
+					return await downloadViaChrome(tab.conn, downloadUrl, staging);
+				} finally {
+					// Whatever happened, downloads go back to denied while the run is
+					// still active (end() restores the owner's default).
+					if (agentState() !== null) {
+						const live = agentConnection();
+						if (live) await live.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+					}
+				}
 			});
-			outcome = await downloadViaChrome(tab.conn, downloadUrl, staging);
-		} finally {
-			// Whatever happened, downloads go back to denied while the run is
-			// still active (end() restores the owner's default).
-			if (agentState() !== null) {
-				const live = agentConnection();
-				if (live) await live.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
-			}
-		}
-		if (outcome.kind === "refused") throw new BrowseRefusal(outcome.reason);
+			if (outcome.kind === "refused") throw new BrowseRefusal(outcome.reason);
 
-		let size = 0;
-		try {
-			size = fs.statSync(outcome.path).size;
-		} catch {
-			throw new BrowseRefusal("The download didn't finish.");
-		}
-		if (size > maxDownloadBytes) {
-			fs.rmSync(outcome.path, { force: true });
-			throw new BrowseRefusal("That file is too large to save (over 50 MB).");
-		}
-
-		const fallback = (() => {
+			let size = 0;
 			try {
-				return decodeURIComponent(path.basename(new URL(downloadUrl).pathname));
+				size = fs.statSync(outcome.path).size;
 			} catch {
-				return "";
+				throw new BrowseRefusal("The download didn't finish.");
 			}
-		})();
-		const suggested = outcome.suggestedFilename.trim() || element.name.trim() || fallback || "download";
-		const cleanName = sanitizeWindowsFilename(suggested);
-		const verdict = validateDownloadedFile(outcome.path, cleanName, maxDownloadBytes);
-		if (!verdict.ok) {
-			fs.rmSync(outcome.path, { force: true });
-			throw new BrowseRefusal(verdict.reason);
+			if (size > maxDownloadBytes) {
+				fs.rmSync(outcome.path, { force: true });
+				throw new BrowseRefusal("That file is too large to save (over 50 MB).");
+			}
+
+			const fallback = (() => {
+				try {
+					return decodeURIComponent(path.basename(new URL(downloadUrl).pathname));
+				} catch {
+					return "";
+				}
+			})();
+			const suggested = outcome.suggestedFilename.trim() || nameHint.trim() || fallback || "download";
+			const cleanName = sanitizeWindowsFilename(suggested);
+			const verdict = validateDownloadedFile(outcome.path, cleanName, maxDownloadBytes);
+			if (!verdict.ok) {
+				fs.rmSync(outcome.path, { force: true });
+				throw new BrowseRefusal(verdict.reason);
+			}
+			const finalName = uniqueFilename(target.dir, cleanName);
+			const finalPath = path.join(target.dir, finalName);
+			moveFile(outcome.path, finalPath);
+			return [{ kind: "file", name: finalName, path: finalPath, source: href }];
+		} finally {
+			fs.rmSync(staging, { recursive: true, force: true });
 		}
-		const finalName = uniqueFilename(target.dir, cleanName);
-		const finalPath = path.join(target.dir, finalName);
-		moveFile(outcome.path, finalPath);
-		return { kind: "file", name: finalName, path: finalPath, source: href };
+	}
+
+	interface PageLinks {
+		/** Where the page ended up, after redirects. */
+		url: string;
+		title: string;
+		/** Links in the page's content (menus, headers, footers and breadcrumbs left out). */
+		links: Array<{ href: string; text: string }>;
+	}
+
+	/**
+	 * Load `url` in a hidden tab and read its content links. Every document the
+	 * tab requests passes the same address checks as the agent's own
+	 * navigation; a page that heads off-limits is refused before it loads.
+	 */
+	async function readPageLinks(url: string): Promise<PageLinks> {
+		const reason = agentNavigationReason(url);
+		if (reason) throw new BrowseRefusal(reason);
+		const stopped = stoppedReason();
+		if (stopped) throw stopped;
+		const { conn } = await requireSession();
+		let targetId = "";
+		let sessionId = "";
+		let unsubscribe = (): void => {};
+		try {
+			const created = await conn.send("Target.createTarget", { url: "about:blank", background: true });
+			targetId = typeof created.targetId === "string" ? created.targetId : "";
+			if (!targetId) throw new BrowseRefusal("Couldn't open that page.");
+			const attached = await conn.send("Target.attachToTarget", { targetId, flatten: true });
+			sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
+			if (!sessionId) throw new BrowseRefusal("Couldn't open that page.");
+			let refused: string | null = null;
+			let finishLoad = (): void => {};
+			const loaded = new Promise<void>((resolve) => {
+				const timer = setTimeout(() => finishLoad(), pageLoadTimeoutMs);
+				timer.unref?.();
+				const off = conn.on("Page.loadEventFired", () => finishLoad(), sessionId);
+				finishLoad = () => { clearTimeout(timer); off(); resolve(); };
+			});
+			unsubscribe = conn.on(
+				"Fetch.requestPaused",
+				(params) => {
+					const requestId = typeof params.requestId === "string" ? params.requestId : "";
+					if (!requestId) return;
+					const request = asRecord(params.request);
+					const requestUrl = typeof request?.url === "string" ? request.url : "";
+					const why = requestUrl ? agentNavigationReason(requestUrl) : null;
+					if (why) {
+						void conn.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, sessionId).catch(() => {});
+						// Only the page itself going off-limits refuses it; a blocked
+						// side frame (an embedded sign-in widget) just stays empty.
+						const frameId = typeof params.frameId === "string" ? params.frameId : "";
+						if (!frameId || frameId === targetId) {
+							refused = why;
+							finishLoad();
+						}
+						return;
+					}
+					void conn.send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
+				},
+				sessionId,
+			);
+			await conn.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, sessionId);
+			await conn.send("Page.enable", {}, sessionId).catch(() => {});
+			await conn.send("Page.navigate", { url }, sessionId).catch(() => {});
+			await loaded;
+			if (refused) throw new BrowseRefusal(refused);
+
+			// Lists drawn by scripts arrive after load: read until the links stop changing.
+			let read = await readContentLinks(conn, sessionId);
+			for (let waited = 0; waited < PAGE_LINKS_SETTLE_MS; waited += PAGE_LINKS_POLL_MS) {
+				const stop = stoppedReason();
+				if (stop) throw stop;
+				await new Promise((resolve) => setTimeout(resolve, PAGE_LINKS_POLL_MS));
+				const again = await readContentLinks(conn, sessionId);
+				const same = again.links.length === read.links.length && again.links.length > 0;
+				read = again;
+				if (same) break;
+			}
+			if (refused) throw new BrowseRefusal(refused);
+			if (!read.url) read.url = url;
+			const finalReason = agentNavigationReason(read.url);
+			if (finalReason) throw new BrowseRefusal(finalReason);
+			return read;
+		} finally {
+			unsubscribe();
+			if (sessionId) await conn.send("Fetch.disable", {}, sessionId).catch(() => {});
+			if (targetId) await conn.send("Target.closeTarget", { targetId }).catch(() => {});
+		}
+	}
+
+	/**
+	 * Save every file in a folder: the folder `ref` links to, or the page now
+	 * open. Subfolders are followed FOLDER_DEPTH levels down; item pages (a
+	 * Schoology material, a Canvas file page) give up the files on them. No
+	 * model step per file; a file that fails is reported and the rest still go.
+	 */
+	async function saveFolder(ref?: number): Promise<FolderSave> {
+		await waitForWheel();
+		requireSaveTarget();
+		let start: string;
+		if (ref !== undefined) {
+			const element = byRef.get(ref);
+			if (element === undefined || !refs.has(ref)) throw new BrowseRefusal("That number isn't on the latest snapshot; take a new snapshot.");
+			if (!element.href) throw new BrowseRefusal("That item isn't a folder link.");
+			start = element.href;
+		} else {
+			start = (await activeLocation()).url;
+		}
+		const startReason = agentNavigationReason(start);
+		if (startReason) throw new BrowseRefusal(startReason);
+
+		const failed: string[] = [];
+		const failure = (what: string, error: unknown): void => {
+			if (error instanceof BrowseStopped) throw error;
+			failed.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+		};
+		const files = new Map<string, { text: string; title: string }>();
+		const items = new Map<string, string>();
+		const visited = new Set<string>();
+		let level = [withoutFragment(start)];
+		let folderTitle = "";
+		for (let depth = 0; depth <= FOLDER_DEPTH && level.length > 0; depth++) {
+			const next: string[] = [];
+			const pages = await mapLimit(level, PARALLEL_PAGES, async (folderUrl) => {
+				try {
+					return await readPageLinks(folderUrl);
+				} catch (error) {
+					failure(folderUrl, error);
+					return null;
+				}
+			});
+			for (const page of pages) {
+				if (!page) continue;
+				if (!folderTitle) folderTitle = page.title;
+				visited.add(withoutFragment(page.url));
+				for (const link of page.links) {
+					const href = withoutFragment(link.href);
+					const kind = folderLinkKind(href, page.url);
+					if (kind === "file" && !files.has(href)) files.set(href, { text: link.text, title: page.title });
+					else if (kind === "item" && !items.has(href)) items.set(href, link.text);
+					else if (kind === "subfolder" && depth < FOLDER_DEPTH && !visited.has(href)) next.push(href);
+				}
+			}
+			for (const url of level) visited.add(url);
+			level = [...new Set(next)].filter((url) => !visited.has(url));
+		}
+
+		await mapLimit([...items], PARALLEL_PAGES, async ([itemUrl, text]) => {
+			try {
+				const page = await readPageLinks(itemUrl);
+				// A link material may land straight on a Google Doc.
+				if (isFileAddress(page.url)) {
+					const href = withoutFragment(page.url);
+					if (!files.has(href)) files.set(href, { text: text || page.title, title: page.title });
+				}
+				for (const link of page.links) {
+					const href = withoutFragment(link.href);
+					if (isFileAddress(href) && !files.has(href)) files.set(href, { text: link.text, title: page.title });
+				}
+			} catch (error) {
+				failure(text || itemUrl, error);
+			}
+		});
+
+		const results = await mapLimit([...files], PARALLEL_SAVES, async ([href, { text, title }]) => {
+			try {
+				return await saveLink(href, text, title, false);
+			} catch (error) {
+				failure(text || href, error);
+				return [];
+			}
+		});
+		return { folder: folderTitle || start, saved: results.flat(), failed };
 	}
 
 	interface NormalizedProblem {
@@ -1974,5 +2256,5 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return { kind: "problems", name: finalName, path: mdPath, source: location.url };
 	}
 
-	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveProblems };
+	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveFolder, saveProblems };
 }

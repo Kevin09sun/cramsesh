@@ -45,7 +45,8 @@ function fakeBrowser(overrides: Partial<AgentBrowser> = {}) {
 		async askLearner(reason) { calls.push(`ask ${reason}`); },
 		async clickAt(x, y) { calls.push(`click-at ${x} ${y}`); return `Clicked at ${x}, ${y}`; },
 		async typeIn(ref, text) { calls.push(`type-in ${ref} ${text}`); return `Typed "${text}"`; },
-		async saveFile(ref) { calls.push(`save-file ${ref}`); return { kind: "file", name: "Unit 4 Study Guide.pdf", path: "C:\files\Unit 4 Study Guide.pdf", source: "https://canvas.example/files/9/download" }; },
+		async saveFile(ref) { calls.push(`save-file ${ref}`); return [{ kind: "file", name: "Unit 4 Study Guide.pdf", path: "C:\files\Unit 4 Study Guide.pdf", source: "https://canvas.example/files/9/download" }]; },
+		async saveFolder(ref) { calls.push(`save-folder ${ref ?? "here"}`); return { folder: "Chapter 3", saved: [{ kind: "file", name: "3.1.pdf", path: "C:/files/3.1.pdf", source: "https://school.example/a/1/source/x.pdf" }], failed: [] }; },
 		async saveProblems(problems) { calls.push(`save-problems ${problems.length}`); return { kind: "problems", name: "problems-modules.md", path: "C:\files\problems-modules.md", source: SNAP.url }; },
 		...overrides,
 	};
@@ -64,7 +65,7 @@ describe("browsing agent tools", () => {
 	it("has exactly the approved tools", () => {
 		const { browser } = fakeBrowser();
 		const names = createBrowseTools(browser, runState(), { canSeeImages: false }).map((t) => t.name);
-		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "click_at", "type_in", "save_file", "save_problems", "propose_map", "ask_learner", "done"]);
+		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "click_at", "type_in", "save_file", "save_folder", "save_problems", "propose_map", "ask_learner", "done"]);
 	});
 
 	it("fences page text as information and attaches the picture only for image-capable models", async () => {
@@ -223,7 +224,7 @@ describe("stage 4: saving and class maps", () => {
 		const text = browseInstructions([{ name: "Canvas", url: "https://canvas.example/" }], [
 			{ id: "c1", name: "Chem P3", updatedAt: "", entries: [{ site: "Canvas", account: "me@school.example", page: "https://canvas.example/courses/1/modules", what: "Modules → Unit 4" }] },
 		]);
-		assert.ok(text.includes("You can only look and save: open pages, click links, tabs and next/previous buttons, scroll, go back, switch tabs, save files and save problems, click controls drawn in a page picture, and type a page number, a search or a filter. You can type a short entry, like a page number, a search or a filter, into a one-line box, but never an answer or a message, and you cannot submit, answer, post or start an attempt"));
+		assert.ok(text.includes("You can only look and save: open pages, click links, tabs and next/previous buttons, scroll, go back, switch tabs, save files, folders and problems, click controls drawn in a page picture, and type a page number, a search or a filter. You can type a short entry, like a page number, a search or a filter, into a one-line box, but never an answer or a message, and you cannot submit, answer, post or start an attempt"));
 		assert.ok(text.includes("7. For an e-book shown as page pictures, use click_at on its drawn controls and type_in on its page box, and read each page from its picture."));
 		assert.ok(text.includes(
 			"Known classes (confirmed by the learner):\n- Chem P3:\n  - Canvas (me@school.example): Modules → Unit 4 — https://canvas.example/courses/1/modules\n\nThe learner's starting places:",
@@ -283,13 +284,38 @@ describe("speed: the page comes back with each action", () => {
 	});
 });
 
+describe("speed: a whole folder in one save_folder", () => {
+	it("records every saved file, reports failures, and costs one step", async () => {
+		const { browser, calls } = fakeBrowser({
+			async saveFolder(ref) {
+				calls.push(`save-folder ${ref ?? "here"}`);
+				return {
+					folder: "Chapter 3",
+					saved: [
+						{ kind: "file", name: "3.1.pdf", path: "C:\\files\\3.1.pdf", source: "https://school.example/attachment/1/source/a.pdf" },
+						{ kind: "file", name: "3.2.pdf", path: "C:\\files\\3.2.pdf", source: "https://school.example/attachment/2/source/b.pdf" },
+					],
+					failed: ["Locked: That page is off-limits."],
+				};
+			},
+		});
+		const state = runState();
+		const result = text(await tool(createBrowseTools(browser, state, { canSeeImages: false }), "save_folder").execute("a", {}));
+		assert.deepEqual(calls, ["activity Saving a folder", "save-folder here"]);
+		assert.equal(state.steps, 1);
+		assert.deepEqual(state.saved.map((item) => item.name), ["3.1.pdf", "3.2.pdf"]);
+		assert.match(result, /^Saved 2 files from "Chapter 3"\./);
+		assert.match(result, /Couldn't save:\n- Locked: That page is off-limits\./);
+	});
+});
+
 describe("speed: several files in one save_file", () => {
 	it("saves each in order, reports a refused one and keeps going, as one action", async () => {
 		const { browser, calls } = fakeBrowser({
 			async saveFile(ref) {
 				calls.push(`save-file ${ref}`);
 				if (ref === 2) throw new BrowseRefusal("That link isn't a file that can be saved.");
-				return { kind: "file", name: `File ${ref}.pdf`, path: `C:\files\File ${ref}.pdf`, source: "https://canvas.example/files" };
+				return [{ kind: "file", name: `File ${ref}.pdf`, path: `C:\files\File ${ref}.pdf`, source: "https://canvas.example/files" }];
 			},
 		});
 		const state = runState();

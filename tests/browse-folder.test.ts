@@ -1,0 +1,312 @@
+/**
+ * Saving a whole folder (fake transport): which links count as files,
+ * subfolders and item pages; the walk two levels down; menus and breadcrumbs
+ * left alone; off-limits pages refused. Runtime.enable is never sent.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { after } from "node:test";
+import type { CdpConnection, CdpParams, CdpResult } from "../src/server/cdp-client.ts";
+
+const testData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-data-"));
+process.env.LH_DATA_DIR = testData;
+after(() => fs.rmSync(testData, { recursive: true, force: true }));
+
+const { agentBrowser, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
+const { folderLinkKind, isFileAddress, fileDownloadUrl, withoutFragment } = await import("../src/server/browse-save.ts");
+const { setBrowserDriverForTests, setBrowserConnectionForTests, resetBrowserForTests } = await import("../src/server/browser-session.ts");
+
+const PDF = Buffer.from("%PDF-1.4\n% fake\n");
+const SITE = "https://school.example";
+
+// ─── Link rules ─────────────────────────────────────────────────────────────
+
+test("folder links: Schoology subfolders, items and attachments", () => {
+	const folder = `${SITE}/course/8531363512/materials?f=1037900398`;
+	assert.equal(folderLinkKind(`${SITE}/course/8531363512/materials?f=1037900402`, folder), "subfolder");
+	assert.equal(folderLinkKind(folder, folder), null, "the folder itself is not its own subfolder");
+	assert.equal(folderLinkKind(`${SITE}/course/8531363512/materials`, folder), null, "the course root is not below the folder");
+	assert.equal(folderLinkKind(`${SITE}/course/8531363504/materials/gp/8545946809`, folder), "item");
+	assert.equal(folderLinkKind(`${SITE}/assignment/77`, folder), "item");
+	assert.equal(folderLinkKind(`${SITE}/attachment/3543233284/source/0a1b.pdf`, folder), "file");
+	assert.equal(folderLinkKind(`${SITE}/course/8531363512/updates`, folder), null);
+	assert.equal(folderLinkKind("https://other.example/course/1/materials/gp/5", folder), null, "other sites' pages are left alone");
+	assert.equal(folderLinkKind("https://docs.google.com/document/d/DOC1/edit", folder), "file", "Google Docs are files");
+});
+
+test("folder links: Canvas folders go down only; file pages download", () => {
+	const folder = "https://canvas.example/courses/1/files/folder/Unit%203";
+	assert.equal(folderLinkKind("https://canvas.example/courses/1/files/folder/Unit%203/Labs", folder), "subfolder");
+	assert.equal(folderLinkKind("https://canvas.example/courses/1/files/folder/Unit%204", folder), null, "a sibling folder is not below");
+	assert.equal(folderLinkKind("https://canvas.example/courses/1/files", folder), null, "the parent is not below");
+	assert.equal(folderLinkKind("https://canvas.example/courses/1/files/22", folder), "file");
+	assert.equal(folderLinkKind("https://canvas.example/courses/1/modules/items/9", folder), "item");
+	assert.equal(fileDownloadUrl("https://canvas.example/courses/1/files/22?wrap=1"), "https://canvas.example/courses/1/files/22/download?download_frd=1");
+	assert.equal(fileDownloadUrl("https://canvas.example/courses/1/files/22/preview"), "https://canvas.example/courses/1/files/22/download?download_frd=1");
+	assert.equal(fileDownloadUrl("https://canvas.example/files/22/download?verifier=x"), "https://canvas.example/files/22/download?verifier=x");
+	assert.equal(fileDownloadUrl("https://docs.google.com/document/d/DOC1/edit"), "https://docs.google.com/document/d/DOC1/export?format=pdf");
+});
+
+test("file addresses: by extension, attachments, Google; pages are not files", () => {
+	assert.ok(isFileAddress(`${SITE}/files/Unit%204%20Guide.PDF`));
+	assert.ok(isFileAddress(`${SITE}/x/notes.pptx?download=1`));
+	assert.ok(!isFileAddress(`${SITE}/course/1/materials/gp/5`));
+	assert.ok(!isFileAddress(`${SITE}/run.exe`), "only allowed file types");
+	assert.ok(!isFileAddress("javascript:alert(1)"));
+	assert.equal(withoutFragment(`${SITE}/a/b#comments`), `${SITE}/a/b`);
+});
+
+// ─── A fake browser with hidden tabs, pages and files ───────────────────────
+
+interface FakeLink {
+	href: string;
+	text: string;
+	/** Put the link inside site chrome (a menu or breadcrumbs). */
+	inside?: "nav" | "breadcrumb";
+}
+
+class FolderFake implements CdpConnection {
+	connected = true;
+	sent: Array<{ method: string; params: CdpParams; sessionId?: string }> = [];
+	pages = new Map<string, { title: string; links: FakeLink[] }>();
+	files = new Map<string, Buffer>();
+	/** Addresses opened in hidden tabs to read their links. */
+	pagesRead: string[] = [];
+	mainUrl: string;
+	private nextId = 0;
+	private handlers: Array<{ method: string; sessionId?: string; handler: (params: CdpResult, sessionId?: string) => void }> = [];
+	private stage = new Map<string, string>();
+	private sessionTarget = new Map<string, string>();
+	private sessionDoc = new Map<string, string>();
+	private pending = new Map<string, { sessionId: string; url: string }>();
+	private body = new Map<string, Buffer>();
+
+	constructor(mainUrl: string) {
+		this.mainUrl = mainUrl;
+	}
+
+	async send(method: string, params: CdpParams = {}, sessionId?: string): Promise<CdpResult> {
+		if (method === "Runtime.enable") throw new Error("Runtime.enable must never be sent");
+		this.sent.push({ method, params, ...(sessionId ? { sessionId } : {}) });
+		switch (method) {
+			case "Target.getTargets":
+				return { targetInfos: [{ targetId: "main", type: "page", title: "Chapter 3", url: this.mainUrl }] };
+			case "Target.createTarget":
+				return { targetId: `hidden-${++this.nextId}` };
+			case "Target.attachToTarget": {
+				const id = `session-${++this.nextId}`;
+				this.sessionTarget.set(id, String(params.targetId));
+				return { sessionId: id };
+			}
+			case "Fetch.enable": {
+				const patterns = params.patterns as Array<{ requestStage?: string }> | undefined;
+				this.stage.set(sessionId ?? "", patterns?.[0]?.requestStage ?? "Request");
+				return {};
+			}
+			case "Page.navigate": {
+				const url = String(params.url ?? "");
+				if (!sessionId || !this.sessionTarget.has(sessionId)) return {};
+				const requestId = `req-${++this.nextId}`;
+				this.pending.set(requestId, { sessionId, url });
+				const frameId = this.sessionTarget.get(sessionId);
+				if (this.stage.get(sessionId) === "Response") {
+					const file = this.files.get(url);
+					const page = this.pages.get(url);
+					if (file) this.body.set(requestId, file);
+					setTimeout(() => this.emit("Fetch.requestPaused", {
+						requestId,
+						frameId,
+						request: { url, method: "GET" },
+						responseStatusCode: file || page ? 200 : 404,
+						responseHeaders: [{ name: "content-type", value: file ? "application/pdf" : "text/html" }],
+					}, sessionId), 0);
+				} else {
+					setTimeout(() => this.emit("Fetch.requestPaused", { requestId, frameId, request: { url, method: "GET" } }, sessionId), 0);
+				}
+				return {};
+			}
+			case "Fetch.continueRequest": {
+				const request = this.pending.get(String(params.requestId));
+				if (request) {
+					this.sessionDoc.set(request.sessionId, request.url);
+					this.pagesRead.push(request.url);
+					setTimeout(() => this.emit("Page.loadEventFired", {}, request.sessionId), 0);
+				}
+				return {};
+			}
+			case "Fetch.getResponseBody": {
+				const bytes = this.body.get(String(params.requestId)) ?? Buffer.alloc(0);
+				return { body: bytes.toString("base64"), base64Encoded: true };
+			}
+			case "DOM.getDocument":
+				return { root: this.documentFor(this.sessionDoc.get(sessionId ?? "") ?? "") };
+			case "Page.addScriptToEvaluateOnNewDocument":
+				return { identifier: "script-1" };
+			case "Browser.getWindowForTarget":
+				return { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 900 } };
+			case "Runtime.evaluate": {
+				const expression = String(params.expression ?? "");
+				if (expression.includes("__cramseshAgentBlocker")) return { result: { value: true } };
+				return { result: { value: { title: "Chapter 3", url: this.mainUrl } } };
+			}
+			default:
+				return {};
+		}
+	}
+
+	private documentFor(url: string): Record<string, unknown> {
+		const page = this.pages.get(url) ?? { title: "", links: [] };
+		const anchor = (link: FakeLink) => ({ nodeType: 1, nodeName: "A", attributes: ["href", link.href], children: [{ nodeType: 3, nodeName: "#text", nodeValue: link.text }] });
+		const content = page.links.filter((link) => !link.inside).map(anchor);
+		const menu = page.links.filter((link) => link.inside === "nav").map(anchor);
+		const crumbs = page.links.filter((link) => link.inside === "breadcrumb").map(anchor);
+		return {
+			nodeType: 9,
+			nodeName: "#document",
+			documentURL: url,
+			children: [{
+				nodeType: 1,
+				nodeName: "HTML",
+				attributes: [],
+				children: [
+					{ nodeType: 1, nodeName: "HEAD", attributes: [], children: [{ nodeType: 1, nodeName: "TITLE", attributes: [], children: [{ nodeType: 3, nodeName: "#text", nodeValue: page.title }] }] },
+					{
+						nodeType: 1,
+						nodeName: "BODY",
+						attributes: [],
+						children: [
+							{ nodeType: 1, nodeName: "NAV", attributes: [], children: menu },
+							{ nodeType: 1, nodeName: "DIV", attributes: ["class", "folder-breadcrumbs"], children: crumbs },
+							{ nodeType: 1, nodeName: "DIV", attributes: ["id", "main"], children: content },
+						],
+					},
+				],
+			}],
+		};
+	}
+
+	on(method: string, handler: (params: CdpResult, sessionId?: string) => void, sessionId?: string): () => void {
+		const subscription = { method, handler, ...(sessionId ? { sessionId } : {}) };
+		this.handlers.push(subscription);
+		return () => {
+			const index = this.handlers.indexOf(subscription);
+			if (index >= 0) this.handlers.splice(index, 1);
+		};
+	}
+
+	onClose(): () => void {
+		return () => {};
+	}
+
+	close(): void {
+		this.connected = false;
+	}
+
+	emit(method: string, params: CdpResult, sessionId?: string): void {
+		for (const subscription of [...this.handlers]) {
+			if (subscription.method !== method) continue;
+			if (subscription.sessionId !== undefined && subscription.sessionId !== sessionId) continue;
+			subscription.handler(params, sessionId);
+		}
+	}
+}
+
+async function start(connection: FolderFake, dir: string) {
+	setBrowserDriverForTests(null);
+	resetBrowserForTests();
+	resetBrowserRunQueueForTests();
+	setBrowserConnectionForTests(connection);
+	const browser = agentBrowser(new AbortController().signal, { fetchTimeoutMs: 1_000 });
+	await browser.begin("chat-1", "save chapter 3", { dir });
+	return browser;
+}
+
+/** A Schoology-shaped chapter: breadcrumbs, a menu, subfolders three deep, items and a direct file. */
+function chapter(): FolderFake {
+	const folder = (f: number) => `${SITE}/course/1/materials?f=${f}`;
+	const item = (id: number) => `${SITE}/course/2/materials/gp/${id}`;
+	const attachment = (id: number) => `${SITE}/attachment/${id}/source/f${id}.pdf`;
+	const fake = new FolderFake(folder(10));
+	fake.pages.set(folder(10), {
+		title: "Chapter 3",
+		links: [
+			{ href: folder(1), text: "Materials", inside: "breadcrumb" },
+			{ href: folder(99), text: "Other chapter", inside: "nav" },
+			{ href: folder(11), text: "3.1" },
+			{ href: item(100), text: "3.1 textbook" },
+			{ href: `${item(100)}#comments`, text: "Comments" },
+			{ href: attachment(300), text: "Chapter 3 review.pdf" },
+		],
+	});
+	fake.pages.set(folder(11), { title: "3.1", links: [{ href: folder(10), text: "Chapter 3", inside: "breadcrumb" }, { href: item(101), text: "3.1 answers" }, { href: folder(13), text: "Extra" }] });
+	fake.pages.set(folder(13), { title: "Extra", links: [{ href: item(103), text: "Extra practice" }, { href: folder(14), text: "Deeper" }] });
+	fake.pages.set(folder(14), { title: "Deeper", links: [{ href: item(104), text: "Too deep" }] });
+	fake.pages.set(item(100), { title: "3.1 textbook", links: [{ href: attachment(200), text: "phys12_c03_3_1.pdf" }, { href: attachment(999), text: "Syllabus.pdf", inside: "nav" }] });
+	fake.pages.set(item(101), { title: "3.1 answers", links: [{ href: attachment(201), text: "3.1 Answers.pdf" }] });
+	fake.pages.set(item(103), { title: "Extra practice", links: [{ href: attachment(203), text: "extra.pdf" }] });
+	fake.pages.set(item(104), { title: "Too deep", links: [{ href: attachment(204), text: "deep.pdf" }] });
+	for (const id of [200, 201, 203, 204, 300, 999]) fake.files.set(attachment(id), PDF);
+	return fake;
+}
+
+test("saveFolder saves every file two levels down, in one call, skipping menus and breadcrumbs", async () => {
+	const fake = chapter();
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(fake, dir);
+	try {
+		const result = await browser.saveFolder();
+		assert.equal(result.folder, "Chapter 3");
+		assert.deepEqual(result.failed, []);
+		const names = result.saved.map((item) => item.name).sort();
+		assert.deepEqual(names, ["f200.pdf", "f201.pdf", "f203.pdf", "f300.pdf"]);
+		for (const item of result.saved) assert.equal(fs.readFileSync(item.path).subarray(0, 4).toString(), "%PDF");
+		const read = new Set(fake.pagesRead);
+		assert.ok(!read.has(`${SITE}/course/1/materials?f=1`), "breadcrumbs are not followed up");
+		assert.ok(!read.has(`${SITE}/course/1/materials?f=99`), "menu links are not followed");
+		assert.ok(!read.has(`${SITE}/course/1/materials?f=14`), "three levels down is too deep");
+		assert.equal(fake.pagesRead.filter((url) => url.endsWith("/gp/100")).length, 1, "an item linked twice is read once");
+		assert.ok(!fake.sent.some((entry) => entry.method === "Runtime.enable"));
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("saveFolder refuses to start on an off-limits page and reports pages it couldn't read", async () => {
+	const fake = chapter();
+	fake.mainUrl = "https://accounts.google.com/signin";
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(fake, dir);
+	try {
+		await assert.rejects(browser.saveFolder(), /off-limits|sign/i);
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+
+	const site = chapter();
+	// An item that sends the hidden tab to a sign-in page.
+	site.pages.get(`${SITE}/course/1/materials?f=10`)!.links.push({ href: `${SITE}/course/2/materials/gp/500`, text: "Locked" });
+	const original = site.send.bind(site);
+	site.send = async (method, params = {}, sessionId) => {
+		if (method === "Page.navigate" && String(params.url).endsWith("/gp/500")) {
+			return original(method, { ...params, url: "https://accounts.google.com/ServiceLogin" }, sessionId);
+		}
+		return original(method, params, sessionId);
+	};
+	const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser2 = await start(site, dir2);
+	try {
+		const result = await browser2.saveFolder();
+		assert.equal(result.saved.length, 4, "the other files still save");
+		assert.equal(result.failed.length, 1);
+		assert.match(result.failed[0]!, /^Locked: /);
+		assert.ok(!site.pagesRead.includes("https://accounts.google.com/ServiceLogin"), "the sign-in page never loaded");
+	} finally {
+		await browser2.end();
+		fs.rmSync(dir2, { recursive: true, force: true });
+	}
+});
