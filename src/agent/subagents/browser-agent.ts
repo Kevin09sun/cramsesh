@@ -145,8 +145,13 @@ export const SAVE_FILES_AT_ONCE = 10;
 export function createBrowseTools(
 	browser: AgentBrowser,
 	state: BrowseRunState,
-	opts: { canSeeImages: boolean; onActivity?: (line: string) => void },
+	opts: { canSeeImages: boolean; onActivity?: (line: string) => void; onSaved?: (item: SavedItem) => void },
 ): AgentTool<any>[] {
+	/** Keep a saved item and pass it on at once (its reading starts while the run goes on). */
+	const record = (item: SavedItem): void => {
+		state.saved.push(item);
+		opts.onSaved?.(item);
+	};
 	// Each tool runs without the 30 s per-call cap: ask_learner and owner
 	// take-over wait as long as the learner needs; a stopped job unwinds
 	// through BrowseStopped.
@@ -257,7 +262,7 @@ export function createBrowseTools(
 				for (const ref of [...new Set(refs)]) {
 					try {
 						for (const item of await browser.saveFile(ref)) {
-							state.saved.push(item);
+							record(item);
 							lines.push(`Saved "${item.name}" to ${item.path}`);
 						}
 					} catch (error) {
@@ -273,7 +278,7 @@ export function createBrowseTools(
 			}),
 			async ({ ref }) => {
 				const result = await browser.saveFolder(ref);
-				state.saved.push(...result.saved);
+				for (const item of result.saved) record(item);
 				const lines = [`Saved ${result.saved.length} file${result.saved.length === 1 ? "" : "s"} from "${result.folder}".`];
 				for (const item of result.saved) lines.push(`Saved "${item.name}" to ${item.path}`);
 				if (result.failed.length > 0) lines.push("Couldn't save:", ...result.failed.map((line) => `- ${line}`));
@@ -289,7 +294,7 @@ export function createBrowseTools(
 			}),
 			async ({ problems }) => {
 				const item = await browser.saveProblems(problems);
-				state.saved.push(item);
+				record(item);
 				return `Saved ${problems.length} problem${problems.length === 1 ? "" : "s"} to ${item.path}`;
 			}),
 		tool("propose_map", "Record where this class's materials live — the site, the Google account, and the pages that matter — so later runs can go straight there. The learner confirms or fixes it.",
@@ -339,6 +344,8 @@ export interface BrowseRunOptions {
 	abortSignal?: AbortSignal;
 	onUsage?: (usage: Usage) => void;
 	onActivity?: (line: string) => void;
+	/** Each item as soon as it is saved (files are read while the run goes on). */
+	onSaved?: (item: SavedItem) => void;
 }
 
 export interface BrowseRunOutcome {
@@ -365,7 +372,7 @@ export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunO
 	const canSeeImages = opts.engine?.model.input.includes("image") ?? false;
 	await opts.browser.begin(opts.chatId, opts.goal, opts.save);
 	try {
-		const { text } = await runSubagent(createBrowseTools(opts.browser, state, { canSeeImages, onActivity: opts.onActivity }), {
+		const { text } = await runSubagent(createBrowseTools(opts.browser, state, { canSeeImages, onActivity: opts.onActivity, onSaved: opts.onSaved }), {
 			role: "browser",
 			prompt: browsePrompt(opts.goal, opts.context),
 			engine: opts.engine,

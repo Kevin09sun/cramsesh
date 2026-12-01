@@ -7,6 +7,7 @@ import {
 	piUsageToStep,
 	type ApIndexResult,
 	type ApIndexToolInput,
+	type BrowseReading,
 	type BrowseResult,
 	type BrowseToolInput,
 	type DemoResult,
@@ -44,7 +45,7 @@ import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
 import { runBrowseAgent } from "./browser-agent.ts";
-import type { AgentBrowser, SaveTarget } from "../../core/browse-agent.ts";
+import type { AgentBrowser, SaveTarget, SavedItem } from "../../core/browse-agent.ts";
 import type { ClassMap, StartingPlace } from "../../core/browser.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 
@@ -176,6 +177,9 @@ interface LoopContext {
 
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
  * engine each sub-agent kind runs — the engineFor injection key. */
+/** PDFs a browse run reads at once while it goes on. */
+const READINGS_AT_ONCE = 3;
+
 const KIND_ROLE: Record<JobKind, ModelRole> = {
 	research: "researcher",
 	demo: "demoBuilder",
@@ -748,6 +752,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await fail("the browser is not available in this app");
 			return;
 		}
+		const readings = browseReadings(goal, loop);
 		try {
 			jobStore.updateJob(jobId, { activity: "Starting the browser" });
 			const outcome = await runBrowseAgent({
@@ -762,12 +767,16 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				abortSignal: loop.abortSignal,
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 				onActivity: (line) => { if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity: line }); },
+				onSaved: readings.add,
 			});
+			if (readings.count() > 0 && stillRunning(jobId)) jobStore.updateJob(jobId, { activity: "Reading the saved files" });
+			const read = await readings.finish();
 			const result: BrowseResult = {
 				ok: true, goal, report: outcome.report, steps: outcome.steps,
 				...(outcome.saved.length > 0 ? { saved: outcome.saved } : {}),
 				...(outcome.proposedMaps.length > 0 ? { proposedMaps: outcome.proposedMaps } : {}),
 				timing: outcome.timing,
+				...(read.length > 0 ? { readings: read } : {}),
 			};
 			try {
 				deps.browser.afterRun?.(ctx.job.chatId, result);
@@ -776,9 +785,67 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			}
 			await finishJob(jobId, result);
 		} catch (err) {
+			readings.cancel();
 			if (loop.abortSignal.aborted) return;
 			await fail(err instanceof Error ? err.message : String(err));
 		}
+	}
+
+	/**
+	 * Read each PDF a browse run saves while the run goes on (owner,
+	 * 2026-12-01), on the PDF reader's own engine, a few at a time. The
+	 * readings' usage counts under the browse job, as the sweep counts its
+	 * reader and extractor. No usable reader engine = no readings; the tutor
+	 * can still read the files itself.
+	 */
+	function browseReadings(goal: string, loop: LoopContext) {
+		const engine = pickEngine("pdf");
+		const usable = engine !== undefined && (deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT.pdfReader) ?? null) === null;
+		const controller = new AbortController();
+		const onAbort = (): void => controller.abort();
+		loop.abortSignal.addEventListener("abort", onAbort, { once: true });
+		const pending: Array<Promise<BrowseReading>> = [];
+		let running = 0;
+		const waiting: Array<() => void> = [];
+		const inTurn = async <T>(work: () => Promise<T>): Promise<T> => {
+			while (running >= READINGS_AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
+			running++;
+			try {
+				return await work();
+			} finally {
+				running--;
+				waiting.shift()?.();
+			}
+		};
+		return {
+			add: (item: SavedItem): void => {
+				if (!usable || item.kind !== "file" || !/\.pdf$/i.test(item.path)) return;
+				const question = `What in this file serves this goal: ${goal}`;
+				pending.push(
+					inTurn(() => runPdfReaderAgent({ path: item.path, question }, {
+						engine,
+						abortSignal: controller.signal,
+						chatId: loop.chatId,
+						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+					})).then(
+						(result) => ({ path: item.path, brief: result.brief }),
+						(error: unknown) => ({ path: item.path, brief: `PDF failed: ${error instanceof Error ? error.message : String(error)}` }),
+					),
+				);
+			},
+			count: (): number => pending.length,
+			finish: async (): Promise<BrowseReading[]> => {
+				try {
+					return await Promise.all(pending);
+				} finally {
+					loop.abortSignal.removeEventListener("abort", onAbort);
+				}
+			},
+			cancel: (): void => {
+				controller.abort();
+				loop.abortSignal.removeEventListener("abort", onAbort);
+			},
+		};
 	}
 
 	async function runSweepJob(

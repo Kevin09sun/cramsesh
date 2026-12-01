@@ -324,6 +324,14 @@ export interface BrowseResult {
 	proposedMaps?: Array<{ name: string; entries: ClassMapEntry[] }>;
 	/** Where the run's time went, for measuring speed. */
 	timing?: BrowseTiming;
+	/** A reading of each PDF it saved, made while the run went on. */
+	readings?: BrowseReading[];
+}
+
+/** One saved PDF's reading: the PDF reader's brief ("PDF failed: …" when it couldn't). */
+export interface BrowseReading {
+	path: string;
+	brief: string;
 }
 
 /** Every sub-agent result shape (the kinds' union). */
@@ -445,10 +453,19 @@ Tell the learner plainly what couldn't be done and what they can do about it (fo
 	}
 	if (kind === "research")
 		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
-	if (kind === "browse")
-		return `Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:
+	if (kind === "browse") {
+		const r = result as BrowseResult;
+		const readings = (r.readings ?? []).map((reading) =>
+			/^PDF failed:/i.test(reading.brief)
+				? reading.brief.replace(/^PDF failed:/i, `PDF failed on "${reading.path}":`)
+				: `PDF reading complete — the reader's brief on "${reading.path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:
 
-${(result as BrowseResult).report}`;
+${reading.brief}`,
+		);
+		return [`Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:
+
+${r.report}`, ...readings].join("\n\n");
+	}
 	if (kind === "pdf")
 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;
 	if (kind === "ap_index")
