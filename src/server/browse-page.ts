@@ -525,9 +525,9 @@ const SUBMISSION_URL_FN = `function (value) {
 	if (!form) return null;
 	var data = new FormData(form);
 	if (this.name) data.set(this.name, value);
-	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"]');
+	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]');
 	if (button && button.name) data.append(button.name, button.value || "");
-	var url = new URL(form.getAttribute("action") || location.href, location.href);
+	var url = new URL((button && button.getAttribute("formaction")) || form.getAttribute("action") || location.href, location.href);
 	var query = new URLSearchParams();
 	data.forEach(function (v, k) { if (typeof v === "string") query.append(k, v); });
 	url.search = query.toString();
@@ -558,7 +558,7 @@ async function getSubmissionUrl(conn: CdpConnection, sessionId: string, backendN
 const FORM_METHOD_FN = `function () {
 	var form = this.form;
 	if (!form) return null;
-	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"]');
+	var button = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]');
 	var override = button && button.getAttribute("formmethod");
 	return String(override || form.getAttribute("method") || "get").trim().toLowerCase() || "get";
 }`;
@@ -566,7 +566,7 @@ const FORM_METHOD_FN = `function () {
 /** Splits joined identifiers ("currentPageIndexTextField", "input_search")
  *  into words so word tests see them. */
 function identifierWords(value: string): string {
-	return value.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.:]+/g, " ");
+	return value.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([a-zA-Z])(\d)/g, "$1 $2").replace(/[_\-.:]+/g, " ");
 }
 
 /** Why this snapshot element may not be typed into, or null when it is a

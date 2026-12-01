@@ -1342,6 +1342,11 @@ test("typeIn refuses an unlabelled box that sits inside a quiz question", async 
 	await browser.snapshot();
 	await assert.rejects(browser.typeIn(1, "4.2"), (error: unknown) => error instanceof BrowseRefusal && /answer or a message/.test(error.message));
 	assert.equal(connection.sentOf("DOM.focus").length, 0);
+
+	// A numbered question ("question1") counts too.
+	connection.domNodes.set(321, { nodeName: "DIV", attributes: ["id", "question1"] });
+	await browser.snapshot();
+	await assert.rejects(browser.typeIn(1, "4.2"), (error: unknown) => error instanceof BrowseRefusal && /answer or a message/.test(error.message));
 });
 
 test("typeIn refuses a box whose posting form is far above it", async () => {
