@@ -86,8 +86,9 @@ export interface AgentBrowser {
 	/** Click a spot in the latest page picture (fractions 0–1 of its width and height). What is
 	 *  under the spot passes the same checks as click. Returns a one-line outcome. */
 	clickAt(x: number, y: number): Promise<string>;
-	/** Type into a page-number or search box from the latest snapshot, then press Enter.
-	 *  Anything else is refused (BrowseRefusal). Returns a one-line outcome. */
+	/** Type into a one-line box from the latest snapshot, then press Enter. Boxes that look
+	 *  like they take an answer or a message, and forms that post, are refused (BrowseRefusal).
+	 *  Returns a one-line outcome. */
 	typeIn(ref: number, text: string): Promise<string>;
 	/** Save the file a snapshot item links to (Google Docs/Slides/Sheets exported). BrowseRefusal when not allowed. */
 	saveFile(ref: number): Promise<SavedItem>;
