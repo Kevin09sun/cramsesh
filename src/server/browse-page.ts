@@ -25,6 +25,7 @@ import {
 	BrowseStopped,
 	type AgentBrowser,
 	type FolderSave,
+	type PageCapture,
 	type PageElement,
 	type PageSnapshot,
 	type ProblemInput,
@@ -88,6 +89,10 @@ const TYPEABLE_INPUT_TYPES = new Set(["", "text", "search", "number"]);
 /** A page is picture-based when one picture covers this much of the viewport. */
 const PICTURE_COVERAGE = 0.35;
 const PICTURE_CANDIDATE_CAP = 30;
+/** A picture counts as part of the e-book pages when it covers this much of the viewport. */
+const PAGE_PART_COVERAGE = 0.1;
+/** Pages are captured at twice the screen's detail, so small print stays readable. */
+const PAGE_CAPTURE_SCALE = 2;
 /** Levels walked above a point to find an interactive ancestor or a form. */
 const MAX_HIT_ANCESTORS = 6;
 /** A hidden page's load is awaited this long at most. */
@@ -2195,6 +2200,56 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return Buffer.from(data, "base64");
 	}
 
+	/**
+	 * The e-book pages on screen as one PNG at twice the screen's detail, for
+	 * a copier. Every picture covering at least PAGE_PART_COVERAGE of the
+	 * viewport counts (a spread can be two pictures); their combined box is
+	 * captured.
+	 */
+	async function capturePages(): Promise<PageCapture> {
+		await waitForWheel();
+		requireSaveTarget();
+		const tab = await requireSession();
+		const location = await readLocation(tab.conn, tab.sessionId);
+		await refuseOffLimits(location.url);
+		await tab.conn.send("Accessibility.enable", {}, tab.sessionId).catch(() => {});
+		const tree = buildTree(readAxNodes(await tab.conn.send("Accessibility.getFullAXTree", {}, tab.sessionId)));
+		const { width, height } = await readViewport(tab.conn, tab.sessionId);
+		const candidates: number[] = [];
+		const seen = new Set<number>();
+		walkTree(tree, (node) => {
+			if (candidates.length >= PICTURE_CANDIDATE_CAP) return "stop";
+			if (node.backendNodeId === null || seen.has(node.backendNodeId)) return;
+			const role = node.role;
+			if (role !== "image" && role !== "canvas" && role !== "svgroot" && !role.startsWith("graphics")) return;
+			seen.add(node.backendNodeId);
+			candidates.push(node.backendNodeId);
+		});
+		let union: CaptureBox | null = null;
+		for (const backendNodeId of candidates) {
+			const box = boxFromBoxModel(await tab.conn.send("DOM.getBoxModel", { backendNodeId }, tab.sessionId).catch(() => null));
+			if (!box || box.width * box.height < width * height * PAGE_PART_COVERAGE) continue;
+			if (!union) {
+				union = box;
+				continue;
+			}
+			const right = Math.max(union.x + union.width, box.x + box.width);
+			const bottom = Math.max(union.y + union.height, box.y + box.height);
+			const x = Math.min(union.x, box.x);
+			const y = Math.min(union.y, box.y);
+			union = { x, y, width: right - x, height: bottom - y };
+		}
+		if (!union) throw new BrowseRefusal("There's no page picture on screen to capture.");
+		const shot = await tab.conn.send(
+			"Page.captureScreenshot",
+			{ format: "png", clip: { ...union, scale: PAGE_CAPTURE_SCALE }, captureBeyondViewport: true },
+			tab.sessionId,
+		);
+		const png = typeof shot.data === "string" ? shot.data : "";
+		if (!png) throw new BrowseRefusal("The pages couldn't be captured; take a new snapshot.");
+		return { png, url: location.url, title: location.title };
+	}
+
 	async function saveProblems(problems: ProblemInput[]): Promise<SavedItem> {
 		await waitForWheel();
 		const target = requireSaveTarget();
@@ -2256,5 +2311,5 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return { kind: "problems", name: finalName, path: mdPath, source: location.url };
 	}
 
-	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveFolder, saveProblems };
+	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveFolder, capturePages, saveProblems };
 }

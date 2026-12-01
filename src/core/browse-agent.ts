@@ -53,6 +53,28 @@ export interface FolderSave {
 	failed: string[];
 }
 
+/** The e-book pages on screen, captured for a copier (PNG, base64). */
+export interface PageCapture {
+	png: string;
+	url: string;
+	title: string;
+}
+
+/** A figure's box on the page picture, as fractions (0–1) of its width and height. */
+export interface FigureBox {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+/** What a copier read off a page picture. */
+export interface CopiedPages {
+	/** The printed page numbers, as shown ("142–143"). */
+	pages: string;
+	problems: Array<{ label?: string; text: string; figures?: FigureBox[] }>;
+}
+
 /** One problem the agent copies from the current page. */
 export interface ProblemInput {
 	/** Its number or label as shown ("3", "Q4b", "Practice 2"). */
@@ -105,6 +127,8 @@ export interface AgentBrowser {
 	saveFile(ref: number): Promise<SavedItem[]>;
 	/** Save every file in the folder `ref` links to (or the page now open), subfolders included. */
 	saveFolder(ref?: number): Promise<FolderSave>;
+	/** Capture the page pictures on screen (an e-book spread) for a copier. BrowseRefusal when there are none. */
+	capturePages(): Promise<PageCapture>;
 	/** Save problems copied from the current page as one Markdown file, with figure pictures beside it. */
 	saveProblems(problems: ProblemInput[]): Promise<SavedItem>;
 }

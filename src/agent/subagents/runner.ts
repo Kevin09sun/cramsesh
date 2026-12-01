@@ -7,6 +7,7 @@ import {
 	piUsageToStep,
 	type ApIndexResult,
 	type ApIndexToolInput,
+	type BrowseCopy,
 	type BrowseReading,
 	type BrowseResult,
 	type BrowseToolInput,
@@ -45,7 +46,8 @@ import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
 import { runBrowseAgent } from "./browser-agent.ts";
-import type { AgentBrowser, SaveTarget, SavedItem } from "../../core/browse-agent.ts";
+import type { AgentBrowser, CopiedPages, PageCapture, SaveTarget, SavedItem } from "../../core/browse-agent.ts";
+import { runPageCopier } from "./page-copier.ts";
 import type { ClassMap, StartingPlace } from "../../core/browser.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 
@@ -150,6 +152,8 @@ export interface JobRunnerDeps {
 		saveTargetFor(chatId: string, input: { unit?: string }): SaveTarget | null;
 		/** Follow-up after a finished run (stage 5: a test with a plan re-sweeps). */
 		afterRun?(chatId: string, result: BrowseResult): void;
+		/** Write a copier's problems (and the page picture) into the run's save folder; null when there were none. */
+		saveCopiedPages?(save: SaveTarget, capture: PageCapture, copied: CopiedPages): Promise<{ item: SavedItem; markdown: string } | null>;
 	};
 }
 
@@ -177,8 +181,8 @@ interface LoopContext {
 
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
  * engine each sub-agent kind runs — the engineFor injection key. */
-/** PDFs a browse run reads at once while it goes on. */
-const READINGS_AT_ONCE = 3;
+/** PDFs a browse run reads, and e-book spreads it copies, at once while it goes on. */
+const FOLLOW_UPS_AT_ONCE = 3;
 
 const KIND_ROLE: Record<JobKind, ModelRole> = {
 	research: "researcher",
@@ -752,7 +756,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await fail("the browser is not available in this app");
 			return;
 		}
-		const readings = browseReadings(goal, loop);
+		const save = deps.browser.saveTargetFor(ctx.job.chatId, { ...(typeof input?.unit === "string" && input.unit.trim() ? { unit: input.unit.trim() } : {}) });
+		const followUps = browseFollowUps(goal, loop, save);
 		try {
 			jobStore.updateJob(jobId, { activity: "Starting the browser" });
 			const outcome = await runBrowseAgent({
@@ -763,20 +768,24 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				context,
 				startingPlaces: deps.browser.startingPlaces(),
 				knownClasses: deps.browser.classMaps(),
-				save: deps.browser.saveTargetFor(ctx.job.chatId, { ...(typeof input?.unit === "string" && input.unit.trim() ? { unit: input.unit.trim() } : {}) }),
+				save,
 				abortSignal: loop.abortSignal,
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 				onActivity: (line) => { if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity: line }); },
-				onSaved: readings.add,
+				onSaved: followUps.add,
+				...(followUps.canCopy ? { onPagesCaptured: followUps.capture } : {}),
 			});
-			if (readings.count() > 0 && stillRunning(jobId)) jobStore.updateJob(jobId, { activity: "Reading the saved files" });
-			const read = await readings.finish();
+			if (followUps.pending() > 0 && stillRunning(jobId)) jobStore.updateJob(jobId, { activity: "Reading the saved files" });
+			const done = await followUps.finish();
+			const saved = [...outcome.saved, ...done.copiedItems];
 			const result: BrowseResult = {
 				ok: true, goal, report: outcome.report, steps: outcome.steps,
-				...(outcome.saved.length > 0 ? { saved: outcome.saved } : {}),
+				...(saved.length > 0 ? { saved } : {}),
 				...(outcome.proposedMaps.length > 0 ? { proposedMaps: outcome.proposedMaps } : {}),
 				timing: outcome.timing,
-				...(read.length > 0 ? { readings: read } : {}),
+				...(done.readings.length > 0 ? { readings: done.readings } : {}),
+				...(done.copies.length > 0 ? { copies: done.copies } : {}),
+				...(done.copyFailures.length > 0 ? { copyFailures: done.copyFailures } : {}),
 			};
 			try {
 				deps.browser.afterRun?.(ctx.job.chatId, result);
@@ -785,58 +794,81 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			}
 			await finishJob(jobId, result);
 		} catch (err) {
-			readings.cancel();
+			followUps.cancel();
 			if (loop.abortSignal.aborted) return;
 			await fail(err instanceof Error ? err.message : String(err));
 		}
 	}
 
 	/**
-	 * Read each PDF a browse run saves while the run goes on (owner,
-	 * 2026-12-01), on the PDF reader's own engine, a few at a time. The
-	 * readings' usage counts under the browse job, as the sweep counts its
-	 * reader and extractor. No usable reader engine = no readings; the tutor
-	 * can still read the files itself.
+	 * Work that runs beside a browse run (owner, 2026-12-01), each kind a few
+	 * at a time on the PDF reader's engine: each saved PDF is read, and each
+	 * captured e-book spread is copied into a problems file. Usage counts under
+	 * the browse job, as the sweep counts its reader and extractor. Without a
+	 * usable reader engine there are no readings (the tutor can still read the
+	 * files) and no copier (the agent copies pages itself).
 	 */
-	function browseReadings(goal: string, loop: LoopContext) {
+	function browseFollowUps(goal: string, loop: LoopContext, save: SaveTarget | null) {
 		const engine = pickEngine("pdf");
 		const usable = engine !== undefined && (deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT.pdfReader) ?? null) === null;
+		const saveCopy = deps.browser?.saveCopiedPages;
+		const canCopy = usable && save !== null && saveCopy !== undefined && (engine?.model.input.includes("image") ?? false);
 		const controller = new AbortController();
 		const onAbort = (): void => controller.abort();
 		loop.abortSignal.addEventListener("abort", onAbort, { once: true });
-		const pending: Array<Promise<BrowseReading>> = [];
-		let running = 0;
-		const waiting: Array<() => void> = [];
-		const inTurn = async <T>(work: () => Promise<T>): Promise<T> => {
-			while (running >= READINGS_AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
-			running++;
-			try {
-				return await work();
-			} finally {
-				running--;
-				waiting.shift()?.();
-			}
+		const inTurns = (limit: number) => {
+			let running = 0;
+			const waiting: Array<() => void> = [];
+			return async <T>(work: () => Promise<T>): Promise<T> => {
+				while (running >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+				running++;
+				try {
+					return await work();
+				} finally {
+					running--;
+					waiting.shift()?.();
+				}
+			};
 		};
+		const readTurn = inTurns(FOLLOW_UPS_AT_ONCE);
+		const copyTurn = inTurns(FOLLOW_UPS_AT_ONCE);
+		const readings: Array<Promise<BrowseReading>> = [];
+		const copies: Array<Promise<{ copy: BrowseCopy; item: SavedItem } | { failed: string } | null>> = [];
+		const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+		const onUsage = (usage: Parameters<typeof piUsageToStep>[0]) => loop.onUsage(piUsageToStep(usage));
 		return {
+			canCopy,
 			add: (item: SavedItem): void => {
 				if (!usable || item.kind !== "file" || !/\.pdf$/i.test(item.path)) return;
 				const question = `What in this file serves this goal: ${goal}`;
-				pending.push(
-					inTurn(() => runPdfReaderAgent({ path: item.path, question }, {
-						engine,
-						abortSignal: controller.signal,
-						chatId: loop.chatId,
-						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-					})).then(
+				readings.push(
+					readTurn(() => runPdfReaderAgent({ path: item.path, question }, { engine, abortSignal: controller.signal, chatId: loop.chatId, onUsage })).then(
 						(result) => ({ path: item.path, brief: result.brief }),
-						(error: unknown) => ({ path: item.path, brief: `PDF failed: ${error instanceof Error ? error.message : String(error)}` }),
+						(error: unknown) => ({ path: item.path, brief: `PDF failed: ${reasonOf(error)}` }),
 					),
 				);
 			},
-			count: (): number => pending.length,
-			finish: async (): Promise<BrowseReading[]> => {
+			capture: (capture: PageCapture): void => {
+				if (!canCopy || !save || !saveCopy) return;
+				copies.push(
+					copyTurn(async () => {
+						const copied = await runPageCopier(capture, { engine, abortSignal: controller.signal, chatId: loop.chatId, onUsage });
+						const written = await saveCopy(save, capture, copied);
+						return written ? { copy: { path: written.item.path, pages: copied.pages, markdown: written.markdown }, item: written.item } : null;
+					}).catch((error: unknown) => ({ failed: reasonOf(error) })),
+				);
+			},
+			pending: (): number => readings.length + copies.length,
+			finish: async () => {
 				try {
-					return await Promise.all(pending);
+					const read = await Promise.all(readings);
+					const copied = await Promise.all(copies);
+					return {
+						readings: read,
+						copies: copied.flatMap((entry) => (entry && "copy" in entry ? [entry.copy] : [])),
+						copiedItems: copied.flatMap((entry) => (entry && "item" in entry ? [entry.item] : [])),
+						copyFailures: copied.flatMap((entry) => (entry && "failed" in entry ? [entry.failed] : [])),
+					};
 				} finally {
 					loop.abortSignal.removeEventListener("abort", onAbort);
 				}

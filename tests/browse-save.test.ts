@@ -885,3 +885,43 @@ test("a real plus in a web address stays", async () => {
 	const c = classifyResponseFile("https://s.example/books/C++Primer.pdf", "application/pdf", "", "");
 	assert.equal(c.kind === "file" && c.name, "C++Primer.pdf");
 });
+
+// ─── E-book page capture ────────────────────────────────────────────────────
+
+test("capturePages captures the two page pictures of a spread together, at twice the detail; a small logo is left out", async () => {
+	const connection = connect();
+	connection.axNodes = [
+		ax("RootWebArea", "Physics 12", { id: "root", children: ["left", "right", "logo"] }),
+		ax("image", "", { id: "left", parent: "root", backend: 40 }),
+		ax("image", "", { id: "right", parent: "root", backend: 41 }),
+		ax("image", "Nelson", { id: "logo", parent: "root", backend: 42 }),
+	];
+	connection.boxModels.set(40, [40, 50, 640, 50, 640, 850, 40, 850]);
+	connection.boxModels.set(41, [640, 50, 1240, 50, 1240, 850, 640, 850]);
+	connection.boxModels.set(42, [0, 0, 60, 0, 60, 30, 0, 30]);
+	const dir = tempDir();
+	const browser = await start(connection, { dir });
+	try {
+		const capture = await browser.capturePages();
+		assert.equal(capture.png, PNG_BASE64);
+		const shot = connection.sentOf("Page.captureScreenshot").at(-1);
+		assert.deepEqual(shot?.params.clip, { x: 40, y: 50, width: 1200, height: 800, scale: 2 });
+		assert.equal(shot?.params.format, "png");
+		assert.deepEqual(fs.readdirSync(dir), [], "capturing writes nothing; the copier's file comes later");
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("capturePages refuses a page with no page picture", async () => {
+	const connection = connect();
+	const dir = tempDir();
+	const browser = await start(connection, { dir });
+	try {
+		await assert.rejects(browser.capturePages(), (error: unknown) => error instanceof BrowseRefusal && /no page picture/.test(error.message));
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
