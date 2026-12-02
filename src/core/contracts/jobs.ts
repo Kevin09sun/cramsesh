@@ -10,7 +10,7 @@ import type { CallUsage } from "./chat.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
 import { newHandoffMessage } from "../native-messages.ts";
 import { coverageLine, type SweepCoverage } from "../test-prep.ts";
-import type { BrowseTiming, SavedItem } from "../browse-agent.ts";
+import type { BrowseLogEntry, BrowseTiming, SavedItem } from "../browse-agent.ts";
 import type { ClassMapEntry } from "../browser.ts";
 
 // ─── Async sub-agent jobs (docs/archive/vision.md §2.5; docs/archive/plan.md Wave 0 protocol) ────────────
@@ -324,6 +324,8 @@ export interface BrowseResult {
 	proposedMaps?: Array<{ name: string; entries: ClassMapEntry[] }>;
 	/** Where the run's time went, for measuring speed. */
 	timing?: BrowseTiming;
+	/** Every action with its outcome and time, for finding what went wrong. */
+	log?: BrowseLogEntry[];
 	/** A reading of each PDF it saved, made while the run went on. */
 	readings?: BrowseReading[];
 	/** Problems copied from e-book page pictures while the run went on. */
@@ -476,9 +478,13 @@ ${reading.brief}`,
 		const copies = (r.copies ?? []).map((copy) =>
 			`Problems copied from pages ${copy.pages || "(unnumbered)"}, saved to "${copy.path}":\n\n${copy.markdown}`);
 		const copyFailures = (r.copyFailures ?? []).map((reason) => `Copying one spread of pages failed: ${reason}`);
+		// The app's own record, so a file the agent only claims to have saved can't pass as saved.
+		const savedList = (r.saved ?? []).length > 0
+			? `Files the app saved (this list is complete; trust it over the report if they differ):\n${(r.saved ?? []).map((item) => `- ${item.name} — ${item.path}`).join("\n")}`
+			: "No files were saved.";
 		return [`Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:
 
-${r.report}`, ...readings, ...copies, ...copyFailures].join("\n\n");
+${r.report}`, savedList, ...readings, ...copies, ...copyFailures].join("\n\n");
 	}
 	if (kind === "pdf")
 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;

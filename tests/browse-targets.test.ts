@@ -30,14 +30,14 @@ function deps(chats: Record<string, { testId?: string; apCourseId?: string }>, t
 const saved: BrowseResult = { ok: true, goal: "g", report: "r", steps: 3, saved: [{ kind: "file", name: "a.pdf", path: "X:/a.pdf", source: "https://c.example/a.pdf" }] };
 const plan = { sections: [{ id: "s1", title: "Unit 4", points: [] }] } as unknown as Partial<TestRecord>;
 
-test("where a run saves: test folder/pulled/<day>, a local folder for tests without one, else the chat's own folder", () => {
+test("where a run saves: test folder/pulled/<day>, a local folder for tests without one, else the chat's own folder; a test's saves name the folder its sweep reads", () => {
 	assert.equal(dayStamp(NOW), "2026-11-29");
 	const { d } = deps(
 		{ c1: { testId: "t1" }, c2: { testId: "t2" }, c3: {} },
 		{ t1: { folder: join("D:", "School", "Chem") }, t2: {} },
 	);
-	assert.deepEqual(browseSaveTarget("c1", d), { dir: join("D:", "School", "Chem", "pulled", "2026-11-29") });
-	assert.deepEqual(browseSaveTarget("c2", d), { dir: join("X:", "local", "test-materials", "t2") });
+	assert.deepEqual(browseSaveTarget("c1", d), { dir: join("D:", "School", "Chem", "pulled", "2026-11-29"), sweep: { testId: "t1", folder: join("D:", "School", "Chem") } });
+	assert.deepEqual(browseSaveTarget("c2", d), { dir: join("X:", "local", "test-materials", "t2"), sweep: { testId: "t2", folder: join("X:", "local", "test-materials", "t2") } });
 	assert.deepEqual(browseSaveTarget("c3", d), { dir: join("X:", "local", "chat-files", "c3") });
 	assert.deepEqual(browseSaveTarget("unknown-chat", d), { dir: join("X:", "local", "chat-files", "unknown-chat") });
 });

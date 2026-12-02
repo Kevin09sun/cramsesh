@@ -15,6 +15,7 @@
  * `deps.stages` overrides a stage (enumerate/extract/merge) for tests.
  */
 
+import { createHash } from "node:crypto";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import type { ImageContent, TextContent, UserMessage, Usage } from "@earendil-works/pi-ai";
@@ -34,6 +35,7 @@ import { runSubagent } from "../pi-run.ts";
 import { chunkTranscripts, extractCandidates, type Candidate } from "./extract.ts";
 import { mergeCandidates, type MergeInput, type MergeOutput } from "./merge.ts";
 import {
+	SWEEP_EXTENSIONS,
 	enumerateFolder,
 	transcribeFile,
 	type Describe,
@@ -89,7 +91,10 @@ export interface SweepOutcome {
 /** Extractor chunk budget in tokens (chars/4, the app-wide chunkNotes unit). */
 const CHUNK_BUDGET = 4096;
 /** Bounded extractor concurrency across chunks. */
-const EXTRACT_CONCURRENCY = 4;
+const EXTRACT_CONCURRENCY = 12;
+/** Bounded file-read concurrency across changed files (vision inside one file
+ *  keeps its own bound). */
+const TRANSCRIBE_FILE_CONCURRENCY = 3;
 const FOLDER_TIMEOUT_ENTRY = "(folder listing timed out — some files may be missing)";
 const OUTLINE_FILE = /outline|syllabus|study guide|review/i;
 const CACHE_META = /^<!-- sweep-cache: (\{.*\}) -->\n/;
@@ -279,9 +284,80 @@ async function transcribeOne(
 	return transcript;
 }
 
+// ─── shared reads and prefetch ──────────────────────────────────────────────
+
+/** Reads currently in flight, keyed by cache dir, content hash and rel path —
+ *  a sweep that starts while a prefetch of the same file runs joins its read
+ *  instead of starting a second one. */
+const inFlightReads = new Map<string, Promise<Transcript>>();
+
+function readKey(cacheDir: string, file: SweepFile): string {
+	return `${cacheDir}\0${file.hash}\0${file.rel}`;
+}
+
+/** transcribeOne with one shared read per file: the first caller starts it,
+ *  any caller arriving while it runs gets the same promise, and the entry is
+ *  dropped when it settles. */
+function transcribeShared(
+	file: SweepFile,
+	describe: Describe,
+	signal: AbortSignal | undefined,
+	activity: (line: string) => void,
+	cacheDir: string,
+	hasReader: boolean,
+): Promise<Transcript> {
+	const key = readKey(cacheDir, file);
+	const inFlight = inFlightReads.get(key);
+	// A joined read stopped by its own caller (a stopped browse run) is not
+	// this caller's failure: read again (the entry is gone once it settled).
+	if (inFlight) {
+		return inFlight.catch((error: unknown) => {
+			if (signal?.aborted) throw error;
+			return transcribeShared(file, describe, signal, activity, cacheDir, hasReader);
+		});
+	}
+	const read = transcribeOne(file, describe, signal, activity, cacheDir, hasReader).finally(() => {
+		inFlightReads.delete(key);
+	});
+	inFlightReads.set(key, read);
+	return read;
+}
+
+/** Read one file into a test's sweep cache ahead of its sweep (the browsing
+ *  agent calls this as each file is saved). Never throws; a file outside the
+ *  folder or of an unsupported type is skipped. */
+export async function prefetchTranscript(
+	testId: string,
+	folder: string,
+	absPath: string,
+	deps: Pick<SweepDeps, "engines" | "describe" | "signal" | "onUsage">,
+): Promise<void> {
+	try {
+		let root = path.resolve(folder);
+		try {
+			root = await fsp.realpath(root);
+		} catch {
+			// Missing folder: the relative-path check below skips every file.
+		}
+		const abs = await fsp.realpath(absPath);
+		const rel = path.relative(root, abs).split(path.sep).join("/");
+		if (rel.startsWith("..") || path.isAbsolute(rel)) return;
+		const ext = path.extname(abs).toLowerCase();
+		if (!SWEEP_EXTENSIONS.has(ext)) return;
+		const hash = createHash("sha256").update(await fsp.readFile(abs)).digest("hex");
+		const describe = deps.describe ?? readerDescribe(deps);
+		const hasReader = deps.describe !== undefined || deps.engines.reader !== undefined;
+		await transcribeShared({ rel, abs, ext, hash }, describe, deps.signal, () => {}, cacheDirFor(testId), hasReader);
+	} catch (error) {
+		// A prefetch is an optimisation: the sweep reads the file itself if this
+		// failed (including an abort), so only note it.
+		console.warn(`[sweep] prefetch skipped ${absPath}:`, error);
+	}
+}
+
 // ─── default reader (describe) ──────────────────────────────────────────────
 
-function readerDescribe(deps: SweepDeps): Describe {
+function readerDescribe(deps: Pick<SweepDeps, "engines" | "signal" | "onUsage">): Describe {
 	return async (images, hint) => {
 		const engine = deps.engines.reader;
 		// Missing reader is an ordinary vision failure: transcribeFile records
@@ -546,11 +622,10 @@ export async function runSweep(
 		// configured; otherwise PDF vision pages are marked failed unrendered.
 		const hasReader = deps.describe !== undefined || deps.engines.reader !== undefined;
 		const cacheDir = cacheDirFor(testId);
-		const transcripts: Transcript[] = [];
-		for (const file of changed) {
+		const transcripts = await mapLimit(changed, TRANSCRIBE_FILE_CONCURRENCY, async (file) => {
 			throwIfAborted(deps.signal);
-			transcripts.push(await transcribeOne(file, describe, deps.signal, activity, cacheDir, hasReader));
-		}
+			return transcribeShared(file, describe, deps.signal, activity, cacheDir, hasReader);
+		});
 
 		const chunks = chunkTranscripts(transcripts, CHUNK_BUDGET);
 		const extracted = await extractAll(chunks, deps, extract, activity, deps.signal);

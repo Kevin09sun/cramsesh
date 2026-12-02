@@ -27,18 +27,31 @@ export const ALLOWED_FILE_EXTENSIONS = new Set([
 	"txt", "md", "csv",
 ]);
 
-const GOOGLE_DOC = /^\/document\/d\/([\w-]+)/;
-const GOOGLE_SLIDES = /^\/presentation\/d\/([\w-]+)/;
-const GOOGLE_SHEETS = /^\/spreadsheets\/d\/([\w-]+)/;
-const GOOGLE_DRIVE_FILE = /^\/file\/d\/([\w-]+)/;
+/** A Docs editor path in any of its forms: an optional `/u/N` account and any
+ *  tail (`/edit`, `/copy`, `/view`, `/template/preview`, …). `d/e/…` is a
+ *  published copy, which has no export. */
+const GOOGLE_EDITOR = /^\/(document|presentation|spreadsheets)\/(?:u\/(\d+)\/)?d\/(?!e\/)([\w-]+)/;
+const GOOGLE_DRIVE_FILE = /^\/file\/(?:u\/(\d+)\/)?d\/([\w-]+)/;
 const DRIVE_HOST = "drive.google.com";
 const DOCS_HOST = "docs.google.com";
+const EXPORT_PATH: Record<string, string> = {
+	document: "export?format=pdf",
+	presentation: "export/pptx",
+	spreadsheets: "export?format=pdf",
+};
+
+/** `&authuser=N` (or `?authuser=N`) so an export runs as the account the link names. */
+function withAccount(address: string, account: string | undefined): string {
+	if (!account) return address;
+	return `${address}${address.includes("?") ? "&" : "?"}authuser=${account}`;
+}
 
 /**
  * The address that actually downloads `href`. Google Docs/Slides/Sheets are
  * edited as pages, so export them (PDF for documents and sheets, PowerPoint
- * for slides); a Drive file downloads through its `uc` endpoint. Every other
- * href is returned unchanged.
+ * for slides) — a "make a copy" or preview link exports the original; a Drive
+ * file downloads through its `uc` endpoint. Every other href is returned
+ * unchanged.
  */
 export function exportUrlFor(href: string): string {
 	let url: URL;
@@ -48,18 +61,20 @@ export function exportUrlFor(href: string): string {
 		return href;
 	}
 	const host = url.hostname.toLowerCase();
+	// Workspace links can carry the school's domain: /a/<domain>/document/d/…
+	const pathname = url.pathname.replace(/^\/a\/[^/]+(?=\/)/, "");
+	const account = url.searchParams.get("authuser") ?? undefined;
 	if (host === DOCS_HOST) {
-		const doc = GOOGLE_DOC.exec(url.pathname);
-		if (doc?.[1]) return `https://docs.google.com/document/d/${doc[1]}/export?format=pdf`;
-		const slides = GOOGLE_SLIDES.exec(url.pathname);
-		if (slides?.[1]) return `https://docs.google.com/presentation/d/${slides[1]}/export/pptx`;
-		const sheets = GOOGLE_SHEETS.exec(url.pathname);
-		if (sheets?.[1]) return `https://docs.google.com/spreadsheets/d/${sheets[1]}/export?format=pdf`;
-		return href;
+		const editor = GOOGLE_EDITOR.exec(pathname);
+		if (!editor) return href;
+		const [, kind, pathAccount, id] = editor;
+		return withAccount(`https://docs.google.com/${kind}/d/${id}/${EXPORT_PATH[kind!]}`, pathAccount ?? account);
 	}
 	if (host === DRIVE_HOST) {
-		const file = GOOGLE_DRIVE_FILE.exec(url.pathname);
-		if (file?.[1]) return `https://drive.google.com/uc?export=download&id=${file[1]}`;
+		const file = GOOGLE_DRIVE_FILE.exec(pathname);
+		if (file?.[2]) return withAccount(`https://drive.google.com/uc?export=download&id=${file[2]}`, file[1] ?? account);
+		const opened = pathname === "/open" ? url.searchParams.get("id") : null;
+		if (opened && /^[\w-]+$/.test(opened)) return withAccount(`https://drive.google.com/uc?export=download&id=${opened}`, account);
 	}
 	return href;
 }

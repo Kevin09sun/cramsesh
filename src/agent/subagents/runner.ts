@@ -29,7 +29,7 @@ import {
 	type VisualToolInput,
 } from "../../core/contracts.ts";
 import { emptyCoverage } from "../../core/test-prep.ts";
-import { runSweep, type SweepStore } from "./sweep/run-sweep.ts";
+import { prefetchTranscript, runSweep, type SweepStore } from "./sweep/run-sweep.ts";
 import type { ApCourseRecord, ApDocument } from "../../core/ap.ts";
 import type { ApQuestionIndex, ApRealQuestion } from "../../core/ap-frq.ts";
 import { apPaperPair } from "../../core/ap-frq.ts";
@@ -183,6 +183,9 @@ interface LoopContext {
  * engine each sub-agent kind runs — the engineFor injection key. */
 /** PDFs a browse run reads, and e-book spreads it copies, at once while it goes on. */
 const FOLLOW_UPS_AT_ONCE = 3;
+/** The question each PDF saved outside Tests mode is read with (owner-approved, 2026-12-01). */
+export const BROWSE_READING_QUESTION =
+	"Summarize this file for a tutor who will teach from it: what it covers, its key ideas and terms, and any problems or questions in it, with page numbers.";
 
 const KIND_ROLE: Record<JobKind, ModelRole> = {
 	research: "researcher",
@@ -757,7 +760,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			return;
 		}
 		const save = deps.browser.saveTargetFor(ctx.job.chatId, { ...(typeof input?.unit === "string" && input.unit.trim() ? { unit: input.unit.trim() } : {}) });
-		const followUps = browseFollowUps(goal, loop, save);
+		const followUps = browseFollowUps(loop, save);
 		try {
 			jobStore.updateJob(jobId, { activity: "Starting the browser" });
 			const outcome = await runBrowseAgent({
@@ -783,6 +786,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				...(saved.length > 0 ? { saved } : {}),
 				...(outcome.proposedMaps.length > 0 ? { proposedMaps: outcome.proposedMaps } : {}),
 				timing: outcome.timing,
+				log: outcome.log,
 				...(done.readings.length > 0 ? { readings: done.readings } : {}),
 				...(done.copies.length > 0 ? { copies: done.copies } : {}),
 				...(done.copyFailures.length > 0 ? { copyFailures: done.copyFailures } : {}),
@@ -802,15 +806,21 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	/**
 	 * Work that runs beside a browse run (owner, 2026-12-01), each kind a few
-	 * at a time on the PDF reader's engine: each saved PDF is read, and each
-	 * captured e-book spread is copied into a problems file. Usage counts under
-	 * the browse job, as the sweep counts its reader and extractor. Without a
-	 * usable reader engine there are no readings (the tutor can still read the
-	 * files) and no copier (the agent copies pages itself).
+	 * at a time: in Tests mode each saved file is read into the test's sweep
+	 * (its reader, its cache) so the sweep afterwards starts at extraction;
+	 * elsewhere each saved PDF is read on the PDF reader's engine and the
+	 * reading comes back with the report. Each captured e-book spread is
+	 * copied into a problems file. Usage counts under the browse job, as the
+	 * sweep counts its reader and extractor. Without a usable reader engine
+	 * there are no readings (the tutor can still read the files) and no copier
+	 * (the agent copies pages itself).
 	 */
-	function browseFollowUps(goal: string, loop: LoopContext, save: SaveTarget | null) {
+	function browseFollowUps(loop: LoopContext, save: SaveTarget | null) {
 		const engine = pickEngine("pdf");
 		const usable = engine !== undefined && (deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT.pdfReader) ?? null) === null;
+		const sweepReader = save?.sweep ? deps.engineFor?.("sweepReader") : undefined;
+		const sweepReaderUsable =
+			sweepReader !== undefined && (deps.providerKeyMissing?.(sweepReader.model.provider, ROLE_SLOT.sweepReader) ?? null) === null;
 		const saveCopy = deps.browser?.saveCopiedPages;
 		const canCopy = usable && save !== null && saveCopy !== undefined && (engine?.model.input.includes("image") ?? false);
 		const controller = new AbortController();
@@ -839,8 +849,21 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		return {
 			canCopy,
 			add: (item: SavedItem): void => {
-				if (!usable || item.kind !== "file" || !/\.pdf$/i.test(item.path)) return;
-				const question = `What in this file serves this goal: ${goal}`;
+				if (item.kind !== "file") return;
+				const sweep = save?.sweep;
+				if (sweep) {
+					// The sweep reads every file in the folder: read it now, once.
+					// The report doesn't wait — a sweep that starts first joins
+					// any read still running.
+					void readTurn(() => prefetchTranscript(sweep.testId, sweep.folder, item.path, {
+						engines: { reader: sweepReaderUsable ? sweepReader : undefined },
+						signal: controller.signal,
+						onUsage: (_role, usage) => onUsage(usage),
+					}));
+					return;
+				}
+				if (!usable || !/\.pdf$/i.test(item.path)) return;
+				const question = BROWSE_READING_QUESTION;
 				readings.push(
 					readTurn(() => runPdfReaderAgent({ path: item.path, question }, { engine, abortSignal: controller.signal, chatId: loop.chatId, onUsage })).then(
 						(result) => ({ path: item.path, brief: result.brief }),
