@@ -24,7 +24,7 @@ import { tinyPdf, type Run } from "./helpers/tiny-pdf.ts";
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sweep-run-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
-const { runSweep } = await import("../src/agent/subagents/sweep/run-sweep.ts");
+const { runSweep, prefetchTranscript } = await import("../src/agent/subagents/sweep/run-sweep.ts");
 const { testStore } = await import("../src/store/tests.ts");
 const { headlessOverride } = await import("../src/agent/subagents/headless.ts");
 const { enumerateFolder } = await import("../src/agent/subagents/sweep/transcribe.ts");
@@ -102,6 +102,15 @@ function deps(stages: Stages, overrides: Partial<SweepDeps> = {}): SweepDeps {
 		stages,
 		...overrides,
 	};
+}
+
+/** Poll until `check` passes (bounded), then assert it did. */
+async function waitUntil(check: () => boolean, message: string): Promise<void> {
+	for (let attempt = 0; attempt < 200; attempt++) {
+		if (check()) return;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	assert.ok(check(), message);
 }
 
 function fakeHeadless(): HeadlessApi {
@@ -894,5 +903,138 @@ describe("runSweep", () => {
 		const saved = testStore.get(record.id)!;
 		assert.equal(saved.sweep!.status, "done", "the interrupted sweep is closed");
 		assert.equal(saved.sections.length, 1, "the already-saved plan is untouched");
+	});
+
+	it("a prefetched file reuses the cached read and is not described again during the sweep", async () => {
+		const abs = write("notes.png", "fake image bytes");
+		const record = testStore.create("Prefetched", folder);
+
+		const visionStages = (): Stages => ({
+			extract: extractStub([
+				{ kind: "fact", category: "labeled diagram", text: "Cell", source: "notes.png", evidence: "label" },
+			]),
+			merge: mergeStub([{ sections: [section("Biology", [["Cell", "notes.png"]])], leftOut: [] }]),
+		});
+
+		// Baseline: the same folder with no prefetch.
+		const baseline = testStore.create("Prefetch baseline", folder);
+		const baselineOutcome = await runSweep(baseline.id, "initial", deps(visionStages(), { describe: async () => "A labelled cell." }));
+
+		let describeCalls = 0;
+		await prefetchTranscript(record.id, folder, abs, {
+			engines: {},
+			describe: async () => {
+				describeCalls++;
+				return "A labelled cell.";
+			},
+		});
+		assert.equal(describeCalls, 1, "prefetch described the image once");
+
+		describeCalls = 0;
+		const outcome = await runSweep(
+			record.id,
+			"initial",
+			deps(visionStages(), {
+				describe: async () => {
+					describeCalls++;
+					return "A labelled cell.";
+				},
+			}),
+		);
+
+		assert.equal(describeCalls, 0, "the sweep reused the prefetched transcript");
+		assert.equal(outcome.ok, true);
+		assert.equal(outcome.points, baselineOutcome.points);
+		assert.equal(outcome.leftOut, baselineOutcome.leftOut);
+		assert.deepEqual(outcome.coverage, baselineOutcome.coverage, "prefetch does not change the outcome");
+	});
+
+	it("a sweep racing a prefetch of the same file shares one read", async () => {
+		const abs = write("book.png", "fake image bytes for the race");
+		const record = testStore.create("Shared read", folder);
+		const listing = await enumerateFolder(folder);
+
+		let describeCalls = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const describe = async (): Promise<string> => {
+			describeCalls++;
+			await gate;
+			return "A labelled cell diagram.";
+		};
+
+		let enumerated!: () => void;
+		const enumeratedOnce = new Promise<void>((resolve) => {
+			enumerated = resolve;
+		});
+		const stages: Stages = {
+			enumerate: async () => {
+				enumerated();
+				return listing;
+			},
+			extract: extractStub([
+				{ kind: "fact", category: "labeled diagram", text: "Cell", source: "book.png", evidence: "label" },
+			]),
+			merge: mergeStub([{ sections: [section("Biology", [["Cell", "book.png"]])], leftOut: [] }]),
+		};
+
+		const prefetch = prefetchTranscript(record.id, folder, abs, { engines: {}, describe });
+		await waitUntil(() => describeCalls === 1, "the prefetch reached the vision call first");
+
+		const sweep = runSweep(record.id, "initial", deps(stages, { describe }));
+		await enumeratedOnce;
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(describeCalls, 1, "the sweep joined the in-flight read instead of starting a second");
+		release();
+
+		const [outcome] = await Promise.all([sweep, prefetch]);
+		assert.equal(outcome.ok, true);
+		assert.equal(describeCalls, 1, "describe ran once in total for the file");
+	});
+
+	it("transcripts reach the extractor in folder (alphabetical rel) order", async () => {
+		write("b.txt", "beta material");
+		write("a.md", "alpha material");
+		write("c.md", "gamma material");
+		const record = testStore.create("Read order", folder);
+		const sources: string[] = [];
+
+		const stages: Stages = {
+			extract: async (chunk) => {
+				const markersSeen = markersIn(chunk);
+				if (markersSeen[0]) sources.push(markersSeen[0]);
+				return { candidates: [], markersSeen };
+			},
+			merge: async () => ({ sections: [], leftOut: [] }),
+		};
+
+		const outcome = await runSweep(record.id, "initial", deps(stages));
+
+		assert.equal(outcome.ok, true);
+		assert.deepEqual(sources, ["a.md", "b.txt", "c.md"]);
+	});
+
+	it("prefetch ignores a file outside the materials folder without throwing", async () => {
+		const record = testStore.create("Outside file", folder);
+		const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sweep-outside-"));
+		const outside = path.join(outsideDir, "outside.png");
+		fs.writeFileSync(outside, "outside bytes");
+		let describeCalls = 0;
+
+		try {
+			await prefetchTranscript(record.id, folder, outside, {
+				engines: {},
+				describe: async () => {
+					describeCalls++;
+					return "unused";
+				},
+			});
+		} finally {
+			fs.rmSync(outsideDir, { recursive: true, force: true });
+		}
+
+		assert.equal(describeCalls, 0, "an outside file is never read");
 	});
 });

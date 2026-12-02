@@ -388,6 +388,18 @@ test("Google editors map to their export addresses; other links are unchanged", 
 		["https://docs.google.com/presentation/d/SLIDES1/edit#slide=id.p", "https://docs.google.com/presentation/d/SLIDES1/export/pptx"],
 		["https://docs.google.com/spreadsheets/d/SHEET1/edit", "https://docs.google.com/spreadsheets/d/SHEET1/export?format=pdf"],
 		["https://drive.google.com/file/d/DRIVE1/view?usp=sharing", "https://drive.google.com/uc?export=download&id=DRIVE1"],
+		// "Make a copy" and preview links export the original.
+		["https://docs.google.com/document/d/DOC1/copy", "https://docs.google.com/document/d/DOC1/export?format=pdf"],
+		["https://docs.google.com/document/d/DOC1/template/preview", "https://docs.google.com/document/d/DOC1/export?format=pdf"],
+		["https://docs.google.com/presentation/d/SLIDES1/copy?usp=sharing", "https://docs.google.com/presentation/d/SLIDES1/export/pptx"],
+		// The account a link names stays the account that exports.
+		["https://docs.google.com/document/u/1/d/DOC1/edit", "https://docs.google.com/document/d/DOC1/export?format=pdf&authuser=1"],
+		["https://docs.google.com/document/d/DOC1/edit?authuser=2", "https://docs.google.com/document/d/DOC1/export?format=pdf&authuser=2"],
+		["https://docs.google.com/a/school.org/document/d/DOC1/copy", "https://docs.google.com/document/d/DOC1/export?format=pdf"],
+		["https://drive.google.com/file/u/0/d/DRIVE1/view", "https://drive.google.com/uc?export=download&id=DRIVE1&authuser=0"],
+		["https://drive.google.com/open?id=DRIVE1", "https://drive.google.com/uc?export=download&id=DRIVE1"],
+		// A published copy has no export.
+		["https://docs.google.com/document/d/e/2PACX-PUB/pub", "https://docs.google.com/document/d/e/2PACX-PUB/pub"],
 		["https://canvas.example/files/1/guide.pdf", "https://canvas.example/files/1/guide.pdf"],
 		["not a url", "not a url"],
 	];

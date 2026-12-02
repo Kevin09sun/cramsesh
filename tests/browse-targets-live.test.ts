@@ -48,7 +48,7 @@ test("a test without a plan waits for the tutor; its grab goes to the local test
 	const record = stores.testStore.create("Bio unit 2");
 	const chat = stores.chatStore.createChat("Grab bio", "testprep", record.id);
 	const deps = liveBrowseTargetDeps();
-	assert.deepEqual(browseSaveTarget(chat.id, deps), { dir: path.join(TMP, "test-materials", record.id) });
+	assert.deepEqual(browseSaveTarget(chat.id, deps), { dir: path.join(TMP, "test-materials", record.id), sweep: { testId: record.id, folder: path.join(TMP, "test-materials", record.id) } });
 	afterBrowseRun(chat.id, saved, deps);
 	assert.deepEqual(started, []);
 });

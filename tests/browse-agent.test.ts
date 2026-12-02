@@ -135,8 +135,10 @@ describe("runBrowseAgent", () => {
 			startingPlaces: [{ name: "Canvas", url: "https://canvas.example/" }],
 			save: { dir: "/tmp/chat-files" },
 		});
-		const { timing, ...rest } = result;
+		const { timing, log, ...rest } = result;
 		assert.deepEqual(rest, { report: "Unit 4 study guide: https://canvas.example/files/9", steps: 2, saved: [], proposedMaps: [] });
+		assert.deepEqual(log.map((entry) => entry.tool), ["snapshot", "click", "done"], "every action is in the step log");
+		assert.ok(log.every((entry) => entry.at >= 0 && entry.seconds >= 0));
 		assert.ok(timing.seconds >= timing.browserSeconds && timing.modelSeconds >= 0, "the run says where its time went");
 		assert.equal(calls[0], "begin chat-1 find the unit 4 study guide /tmp/chat-files");
 		assert.ok(calls.includes("click 2"));
@@ -165,12 +167,22 @@ describe("browse job messages (approved wording)", () => {
 		const ok: BrowseResult = { ok: true, goal: "g", report: "REPORT", steps: 3 };
 		assert.equal(isSubagentFailure("browse", ok), false);
 		assert.equal(buildSubagentSteer(job, ok).content,
-			"Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:\n\nREPORT");
+			"Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:\n\nREPORT\n\nNo files were saved.");
 		const failed: BrowseResult = { ok: false, goal: "g", report: "", steps: 0, error: "Chrome was not found" };
 		assert.equal(buildSubagentSteer(job, failed).content,
 			"Browsing failed: Chrome was not found\n\nTell the learner plainly what couldn't be done and what they can do about it (for example, sign in through the Browser panel), then continue.");
 		assert.equal(buildAbortSteer(job).content,
 			"The browsing job was stopped by the learner — no report is coming. Acknowledge it in one line and continue without it (offer to try again if they want).");
+	});
+	it("lists the files the app really saved after the report, whatever the report claims", () => {
+		const ok: BrowseResult = {
+			ok: true, goal: "g", report: "Saved a.pdf and b.pdf (b.pdf is in Downloads).", steps: 3,
+			saved: [{ kind: "file", name: "a.pdf", path: "C:/m/a.pdf", source: "https://school.example/a" }],
+		};
+		assert.equal(buildSubagentSteer(job, ok).content, [
+			"Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:\n\nSaved a.pdf and b.pdf (b.pdf is in Downloads).",
+			"Files the app saved (this list is complete; trust it over the report if they differ):\n- a.pdf — C:/m/a.pdf",
+		].join("\n\n"));
 	});
 	it("carries a reading of each saved PDF after the report", () => {
 		const ok: BrowseResult = {
@@ -182,6 +194,7 @@ describe("browse job messages (approved wording)", () => {
 		};
 		assert.equal(buildSubagentSteer(job, ok).content, [
 			"Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:\n\nREPORT",
+			"No files were saved.",
 			"PDF reading complete — the reader's brief on \"C:/m/3.1.pdf\" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\nBRIEF ONE",
 			"PDF failed on \"C:/m/locked.pdf\": the file is encrypted",
 		].join("\n\n"));

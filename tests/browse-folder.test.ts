@@ -311,6 +311,34 @@ test("saveFolder refuses to start on an off-limits page and reports pages it cou
 	}
 });
 
+test("a link material that heads to a Google Doc saves the Doc's export without loading the editor", async () => {
+	const site = chapter();
+	const linkItem = `${SITE}/course/2/materials/link/view/600`;
+	const editor = "https://docs.google.com/document/d/DOC600/copy";
+	site.pages.get(`${SITE}/course/1/materials?f=10`)!.links.push({ href: linkItem, text: "Jim and Andy Worksheet" });
+	site.files.set("https://docs.google.com/document/d/DOC600/export?format=pdf", PDF);
+	const original = site.send.bind(site);
+	site.send = async (method, params = {}, sessionId) => {
+		// The link material redirects its hidden tab to Google's make-a-copy page.
+		if (method === "Page.navigate" && String(params.url) === linkItem) {
+			return original(method, { ...params, url: editor }, sessionId);
+		}
+		return original(method, params, sessionId);
+	};
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(site, dir);
+	try {
+		const result = await browser.saveFolder();
+		assert.deepEqual(result.failed, []);
+		assert.equal(result.saved.length, 5, "the four chapter files and the Doc");
+		assert.ok(result.saved.some((item) => item.source === editor), "the Doc is saved from its own address");
+		assert.ok(!site.pagesRead.includes(editor), "the editor page never loaded");
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 // ─── Copied e-book pages: the problems file, the page picture, figure crops ─
 
 const { writeCopiedProblems, figureRect } = await import("../src/server/browse-save.ts");

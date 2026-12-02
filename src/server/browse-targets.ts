@@ -69,8 +69,14 @@ export function browseSaveTarget(chatId: string, deps: BrowseTargetDeps, unit?: 
 	if (chat?.testId) {
 		const test = deps.tests.get(chat.testId);
 		if (test) {
-			if (test.folder) return { dir: path.join(test.folder, "pulled", dayStamp((deps.now ?? (() => new Date()))())) };
-			return { dir: testMaterialsLocation(test.id) };
+			if (test.folder) {
+				return {
+					dir: path.join(test.folder, "pulled", dayStamp((deps.now ?? (() => new Date()))())),
+					sweep: { testId: test.id, folder: test.folder },
+				};
+			}
+			const materials = testMaterialsLocation(test.id);
+			return { dir: materials, sweep: { testId: test.id, folder: materials } };
 		}
 	}
 	return { dir: chatFilesLocation(chatId) };

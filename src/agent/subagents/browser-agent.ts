@@ -12,7 +12,7 @@
 import { Type, type TSchema, type Static } from "typebox";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
-import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseTiming, type PageCapture, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
+import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseLogEntry, type BrowseTiming, type PageCapture, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
 import { parseClassMapInput, type ClassMap, type ClassMapEntry, type StartingPlace } from "../../core/browser.ts";
 import type { PiEngine } from "../models.ts";
 import { toToolResult } from "../tool-execute.ts";
@@ -34,13 +34,13 @@ How to work:
 2. Each action shows you the page after it; check you got what you expected before going on.
 3. Prefer the class's own pages (modules, assignments, files, announcements) over searching.
 4. Stay on the goal. Do not open other classes, messages, grades or account pages.
-5. When you find material the goal asks for, save it: a whole folder with save_folder, single files with save_file, problems with save_problems. Save only what serves the goal.
+5. When you find material the goal asks for, save it. If the goal wants a unit, chapter or topic and the class keeps it in a folder, save that folder with one save_folder instead of its files one by one. Use save_file for single files and save_problems for problems. Save a document from its link; you never need to open it first. Save only what serves the goal.
 6. The first time you find a class, or when its pages have moved, call propose_map with where its materials live.
 {{EBOOK_STEP}}
 8. If you need the learner (a sign-in, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
 9. Stop when you have what the goal asks for, when you have checked the likely places and it is not there, or when you run out of steps.
 
-Finish with done: a short report for the tutor: what you found, with page titles and links and the text of any problems or key content it needs; what you saved; where it lives; and what you could not reach, and why.`;
+Finish with done: a short report for the tutor: what you found, with page titles and links and the text of any problems or key content it needs; what you saved; where it lives; and what you could not reach, and why. List as saved only files a save action confirmed.`;
 
 /** Step 7 without a copier: the agent reads each page from its picture itself. */
 const EBOOK_READ = "7. For an e-book shown as page pictures, use click_at on its drawn controls and type_in on its page box, and read each page from its picture.";
@@ -117,11 +117,29 @@ export interface BrowseRunState {
 	proposedMaps: Array<{ name: string; entries: ClassMapEntry[] }>;
 	/** Time spent inside each tool, to tell browser time from model time. */
 	toolTime: Record<string, { count: number; ms: number }>;
+	/** Every action, its outcome and its time. */
+	log: BrowseLogEntry[];
+	/** When the run started (ms), for the log's times. */
+	startedAt: number;
 }
 
 /** A fresh run state. */
 export function newRunState(): BrowseRunState {
-	return { steps: 0, report: null, saved: [], proposedMaps: [], toolTime: {} };
+	return { steps: 0, report: null, saved: [], proposedMaps: [], toolTime: {}, log: [], startedAt: Date.now() };
+}
+
+/** Longest input and outcome kept per log entry. */
+const LOG_INPUT_CHARS = 300;
+const LOG_OUTCOME_CHARS = 600;
+
+function shorten(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** What an action returned, for the log: its own lines, without the page view that follows them. */
+function logOutcome(output: ToolOutput): string {
+	const text = typeof output === "string" ? output : output.text;
+	return shorten(text.split("\n\n")[0]!.trim(), LOG_OUTCOME_CHARS);
 }
 
 /** Page pictures kept in the agent's transcript; older ones are dropped to keep long e-book runs fast. */
@@ -146,6 +164,8 @@ type ToolOutput = string | { text: string; images?: Array<{ data: string; mimeTy
 
 /** Most files one save_file call takes. */
 export const SAVE_FILES_AT_ONCE = 10;
+/** Files one save_file call saves side by side (save_folder's pace). */
+const SAVES_AT_ONCE = 3;
 
 /** The agent's tools over one AgentBrowser. Exported for tests. */
 export function createBrowseTools(
@@ -168,19 +188,21 @@ export function createBrowseTools(
 		run: (input: Static<P>) => Promise<ToolOutput>,
 		counts = true,
 	): AgentTool<any> => {
-		const execute = async (input: unknown) => {
+		/** The action's result, and its outcome line for the log. */
+		const execute = async (input: unknown): Promise<{ result: ReturnType<typeof toToolResult>; outcome: string }> => {
 			const args = (input ?? {}) as Record<string, unknown>;
 			if (counts && name !== "done") {
-				if (state.steps >= BROWSE_STEP_LIMIT) return toToolResult(OUT_OF_STEPS);
+				if (state.steps >= BROWSE_STEP_LIMIT) return { result: toToolResult(OUT_OF_STEPS), outcome: OUT_OF_STEPS };
 				state.steps++;
 			}
 			const line = activityFor(name, args);
 			browser.setActivity(line);
 			opts.onActivity?.(line);
 			try {
-				return toToolResult(await run(input as Static<P>));
+				const output = await run(input as Static<P>);
+				return { result: toToolResult(output), outcome: logOutcome(output) };
 			} catch (error) {
-				if (error instanceof BrowseRefusal) return toToolResult(error.message);
+				if (error instanceof BrowseRefusal) return { result: toToolResult(error.message), outcome: shorten(error.message, LOG_OUTCOME_CHARS) };
 				throw error;
 			}
 		};
@@ -191,12 +213,26 @@ export function createBrowseTools(
 			parameters,
 			execute: async (_toolCallId, input: unknown) => {
 				const started = Date.now();
+				let outcome = "";
 				try {
-					return await execute(input);
+					const done = await execute(input);
+					outcome = done.outcome;
+					return done.result;
+				} catch (error) {
+					outcome = shorten(`Failed: ${error instanceof Error ? error.message : String(error)}`, LOG_OUTCOME_CHARS);
+					throw error;
 				} finally {
+					const ms = Date.now() - started;
 					const entry = (state.toolTime[name] ??= { count: 0, ms: 0 });
 					entry.count++;
-					entry.ms += Date.now() - started;
+					entry.ms += ms;
+					state.log.push({
+						at: Math.round((started - state.startedAt) / 100) / 10,
+						tool: name,
+						input: shorten(JSON.stringify(input ?? {}), LOG_INPUT_CHARS),
+						outcome,
+						seconds: Math.round(ms / 100) / 10,
+					});
 				}
 			},
 		};
@@ -261,22 +297,34 @@ export function createBrowseTools(
 				refs: Type.Array(Type.Integer({ minimum: 1 }), { minItems: 1, maxItems: SAVE_FILES_AT_ONCE, description: "The file links' numbers from the latest snapshot." }),
 			}),
 			async ({ refs }) => {
-				// One by one, in the order given; a file that can't be saved is
-				// reported and the rest still go (saving loads files in a hidden
-				// tab, so the snapshot's numbers stay valid throughout).
-				const lines: string[] = [];
-				for (const ref of [...new Set(refs)]) {
-					try {
-						for (const item of await browser.saveFile(ref)) {
-							record(item);
-							lines.push(`Saved "${item.name}" to ${item.path}`);
+				// SAVES_AT_ONCE at a time, reported in the order given; a file that
+				// can't be saved is reported and the rest still go (saving loads
+				// files in hidden tabs, so the snapshot's numbers stay valid).
+				const unique = [...new Set(refs)];
+				const results: string[][] = unique.map(() => []);
+				let next = 0;
+				let stopped: unknown = null;
+				const worker = async (): Promise<void> => {
+					while (next < unique.length && stopped === null) {
+						const index = next++;
+						const ref = unique[index]!;
+						try {
+							for (const item of await browser.saveFile(ref)) {
+								record(item);
+								results[index]!.push(`Saved "${item.name}" to ${item.path}`);
+							}
+						} catch (error) {
+							if (error instanceof BrowseStopped) {
+								stopped = error;
+								return;
+							}
+							results[index]!.push(`${ref}: ${error instanceof Error ? error.message : String(error)}`);
 						}
-					} catch (error) {
-						if (error instanceof BrowseStopped) throw error;
-						lines.push(`${ref}: ${error instanceof Error ? error.message : String(error)}`);
 					}
-				}
-				return lines.join("\n");
+				};
+				await Promise.all(Array.from({ length: Math.min(SAVES_AT_ONCE, unique.length) }, worker));
+				if (stopped !== null) throw stopped;
+				return results.flat().join("\n");
 			}),
 		tool("save_folder", "Save every file in a folder from the latest snapshot, including its subfolders (two levels down). Use it when the goal wants a whole folder, like a chapter or unit.",
 			Type.Object({
@@ -371,6 +419,7 @@ export interface BrowseRunOutcome {
 	saved: SavedItem[];
 	proposedMaps: Array<{ name: string; entries: ClassMapEntry[] }>;
 	timing: BrowseTiming;
+	log: BrowseLogEntry[];
 }
 
 /** Where a run's time went: in the browser (per tool) or waiting on the model (the rest). */
@@ -385,7 +434,7 @@ export function browseTiming(state: BrowseRunState, totalMs: number): BrowseTimi
 /** Run the browsing agent to completion: its report, steps, saves and map proposals. */
 export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunOutcome> {
 	const state = newRunState();
-	const startedAt = Date.now();
+	const startedAt = state.startedAt;
 	const canSeeImages = opts.engine?.model.input.includes("image") ?? false;
 	await opts.browser.begin(opts.chatId, opts.goal, opts.save);
 	try {
@@ -404,7 +453,7 @@ export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunO
 		});
 		const report = (state.report ?? text).trim();
 		if (!report) throw new Error("the browsing agent finished without a report");
-		return { report, steps: state.steps, saved: state.saved, proposedMaps: state.proposedMaps, timing: browseTiming(state, Date.now() - startedAt) };
+		return { report, steps: state.steps, saved: state.saved, proposedMaps: state.proposedMaps, timing: browseTiming(state, Date.now() - startedAt), log: state.log };
 	} finally {
 		await opts.browser.end().catch(() => {});
 	}

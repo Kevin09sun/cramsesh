@@ -662,6 +662,19 @@ test("a navigation settles on domContentEventFired without the load event", asyn
 	assertNoRuntimeEnable(connection);
 });
 
+test("a Google editor that never goes quiet counts as settled 2 s after its content is in, not at the 10 s cap", async () => {
+	const connection = makeConnection();
+	connection.quietBehavior = "hang";
+	const browser = await start(connection);
+
+	const began = Date.now();
+	await browser.open("https://docs.google.com/presentation/d/SLIDES1/edit");
+	const elapsed = Date.now() - began;
+	assert.ok(elapsed >= 1_500, `waited for the page to draw (${elapsed} ms)`);
+	assert.ok(elapsed < 4_000, `stopped waiting well before the 10 s cap (${elapsed} ms)`);
+	assertNoRuntimeEnable(connection);
+});
+
 test("an XHR started by the action delays settling until it finishes", async () => {
 	const connection = makeConnection();
 	addShowMoreButton(connection);

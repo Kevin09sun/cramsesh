@@ -33,6 +33,18 @@ export interface BrowseTiming {
 	byTool: Record<string, { count: number; seconds: number }>;
 }
 
+/** One agent action in a run's step log, so a failed save can be read afterwards. */
+export interface BrowseLogEntry {
+	/** Seconds from the start of the run. */
+	at: number;
+	tool: string;
+	/** The action's input, shortened. */
+	input: string;
+	/** The first lines of what it returned (or the error), shortened. */
+	outcome: string;
+	seconds: number;
+}
+
 /** Something the agent saved during a run (browser agent stage 4). */
 export interface SavedItem {
 	kind: "file" | "problems";
@@ -89,6 +101,9 @@ export interface ProblemInput {
  *  run may not save (saving is then refused with a plain reason). */
 export interface SaveTarget {
 	dir: string;
+	/** Tests mode: the test whose sweep reads `folder` (the saves land inside it),
+	 *  so each saved file is read into that sweep while the run goes on. */
+	sweep?: { testId: string; folder: string };
 }
 
 /** Thrown when a limit refuses an action; `message` is shown to the agent as is. */

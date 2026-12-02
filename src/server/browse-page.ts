@@ -69,6 +69,18 @@ const QUIET_MS = 300;
 const ACTION_SETTLE_CAP_MS = 1_500;
 /** A navigation gets this long to reach DOMContentLoaded and go quiet. */
 const NAVIGATION_TIMEOUT_MS = 10_000;
+/** Pages that never go quiet (Google editors keep syncing) count as settled
+ *  this long after their content is in, instead of at NAVIGATION_TIMEOUT_MS. */
+const NEVER_QUIET_SETTLE_MS = 2_000;
+const NEVER_QUIET_HOSTS = new Set(["docs.google.com"]);
+
+function isNeverQuietPage(url: string): boolean {
+	try {
+		return NEVER_QUIET_HOSTS.has(new URL(url).hostname.toLowerCase());
+	} catch {
+		return false;
+	}
+}
 /** How often to re-check navigation/pending-request state while waiting. */
 const SETTLE_POLL_MS = 50;
 /** Extra time the server gives the in-page quiet check before giving up on it. */
@@ -863,6 +875,8 @@ async function waitForNavigation(
 	let navigationStarted = false;
 	let navigated = false;
 	let contentIn = false;
+	/** The page landed on keeps loading forever (a Google editor). */
+	let neverQuiet = false;
 	/** XHR/Fetch/Document requests that arrived after act started. */
 	const pending = new Set<string>();
 
@@ -889,9 +903,11 @@ async function waitForNavigation(
 			contentIn = false;
 			navigated = true;
 			beginNavigation();
+			neverQuiet = typeof frame?.url === "string" && isNeverQuietPage(frame.url);
 		}, sessionId),
 		conn.on("Page.domContentEventFired", () => {
 			contentIn = true;
+			if (neverQuiet) deadline = Math.min(deadline, Date.now() + NEVER_QUIET_SETTLE_MS);
 		}, sessionId),
 		conn.on("Network.requestWillBeSent", (params) => {
 			if (!actStarted) return;
@@ -1909,6 +1925,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				return [{ kind: "file", name: fetched.name, path: fetched.path, source: href }];
 			}
 			if (fetched.kind === "page") {
+				// A link that lands on a Google editor: save its export.
+				const landed = withoutFragment(fetched.url);
+				if (isFileAddress(landed) && fileDownloadUrl(landed) !== downloadUrl) return await saveLink(landed, nameHint, pageTitle, false);
 				const notAFile = "That link opened a page, not a file. If it needs a sign-in, ask the learner.";
 				if (!followPage) throw new BrowseRefusal(notAFile);
 				let page: PageLinks;
@@ -1918,6 +1937,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					if (error instanceof BrowseRefusal) throw new BrowseRefusal(notAFile);
 					throw error;
 				}
+				// An item page that heads straight to a Google Doc is that Doc.
+				const pageUrl = withoutFragment(page.url);
+				if (isFileAddress(pageUrl) && fileDownloadUrl(pageUrl) !== downloadUrl) return await saveLink(pageUrl, nameHint || page.title, pageTitle, false);
 				const files = [...new Set(page.links.filter((link) => isFileAddress(link.href)).map((link) => withoutFragment(link.href)))];
 				if (files.length === 0) throw new BrowseRefusal(notAFile);
 				const names = new Map(page.links.map((link) => [withoutFragment(link.href), link.text]));
@@ -2010,6 +2032,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
 			if (!sessionId) throw new BrowseRefusal("Couldn't open that page.");
 			let refused: string | null = null;
+			/** The page itself turned out to be a file (a link material landing on a Google Doc). */
+			let landedOnFile: string | null = null;
 			let finishLoad = (): void => {};
 			const loaded = new Promise<void>((resolve) => {
 				const timer = setTimeout(() => finishLoad(), pageLoadTimeoutMs);
@@ -2036,6 +2060,16 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 						}
 						return;
 					}
+					// The page is heading to a file (a Google editor, an
+					// attachment): that address is the answer — no need to load
+					// an editor that never stops loading.
+					const frameId = typeof params.frameId === "string" ? params.frameId : "";
+					if (requestUrl && requestUrl !== url && (!frameId || frameId === targetId) && isFileAddress(requestUrl)) {
+						landedOnFile = requestUrl;
+						void conn.send("Fetch.failRequest", { requestId, errorReason: "Aborted" }, sessionId).catch(() => {});
+						finishLoad();
+						return;
+					}
 					void conn.send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
 				},
 				sessionId,
@@ -2045,6 +2079,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			await conn.send("Page.navigate", { url }, sessionId).catch(() => {});
 			await loaded;
 			if (refused) throw new BrowseRefusal(refused);
+			if (landedOnFile) return { url: landedOnFile, title: "", links: [] };
 
 			// Lists drawn by scripts arrive after load: read until the links stop changing.
 			let read = await readContentLinks(conn, sessionId);

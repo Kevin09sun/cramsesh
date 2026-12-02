@@ -866,6 +866,68 @@ describe("pdf runner (sources v0)", () => {
 		assert.equal(delivery.steers.length, 1, "one message for the run and its readings");
 		assert.match(delivery.steers[0]!.content, /Saved the notes\.[\s\S]*PDF reading complete — the reader's brief on/);
 		assert.ok((done.usage?.steps ?? 0) >= 5, "the reading's model calls count under the browse job");
+		assert.deepEqual(result.log?.map((entry) => entry.tool), ["save_file", "done"], "every action is in the step log");
+		assert.match(result.log![0]!.input, /"refs":\[1,2\]/);
+		assert.match(result.log![0]!.outcome, /Saved "notes\.pdf"/);
+	});
+
+	it("in Tests mode a browse job reads its saves into the test's sweep, not as readings", async () => {
+		const chat = chatStore.createChat("Test: browse reads into the sweep");
+		trackChat(chat.id);
+		const input = { goal: "Get the Chapter 3 notes" };
+		chatStore.saveMessages(chat.id, nativeToolMessages("get chapter 3", "browse", "call-browse2", input));
+		const job = jobStore.createJob({ kind: "browse", chatId: chat.id, toolCallId: "call-browse2" });
+		trackJob(job.id);
+
+		const folder = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-sweep-"));
+		// Plain text: read without a picture reader, so the test needs no vision model.
+		const saved = path.join(folder, "notes.md");
+		fs.writeFileSync(saved, "# Chapter 3\n\nThe integral rule for powers.\n");
+		const testId = `test_browse_prefetch_${Date.now()}`;
+		const browseModel = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("save_file", { refs: [1] }, { id: "s1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("done", { report: "Saved the notes." }, { id: "d1" })], { stopReason: "toolUse" }),
+		]);
+		const snapshot = { title: "Chapter 3", url: "https://school.example/c3", text: "", elements: [], truncated: false };
+		const browser = {
+			async begin() {}, async end() {}, setActivity() {},
+			async snapshot() { return snapshot; },
+			async click() { return ""; }, async open() { return ""; }, async scroll() { return ""; }, async back() { return ""; },
+			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
+			async clickAt() { return ""; }, async typeIn() { return ""; },
+			async saveFile() { return [{ kind: "file" as const, name: "notes.md", path: saved, source: "https://school.example/a.md" }]; },
+			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async capturePages() { return { png: "", url: "", title: "" }; },
+			async saveProblems() { throw new Error("unused"); },
+		};
+		const delivery = fakeDeliver();
+		const runner = createJobRunner({
+			chatStore, jobStore, deliver: delivery.deliver,
+			engineFor: (role) => (role === "browser" ? browseModel : undefined),
+			browser: {
+				forRun: () => browser,
+				startingPlaces: () => [],
+				classMaps: () => [],
+				saveTargetFor: () => ({ dir: folder, sweep: { testId, folder } }),
+			},
+		});
+		pdfModelOverride.current = pdfReaderModel();
+		try {
+			await runner.runJob(job.id);
+		} finally {
+			pdfModelOverride.current = undefined;
+		}
+
+		const result = jobStore.getJob(job.id)!.result as BrowseResult;
+		assert.equal(result.readings, undefined, "no separate reading in Tests mode");
+		const cacheDir = path.join(TMP_DATA, "tests", testId, "sweep");
+		const deadline = Date.now() + 10_000;
+		while (!(fs.existsSync(cacheDir) && fs.readdirSync(cacheDir).some((name) => name.endsWith(".md"))) && Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		const cached = fs.readdirSync(cacheDir).filter((name) => name.endsWith(".md"));
+		assert.equal(cached.length, 1, "the saved file is in the test's sweep cache");
+		assert.match(fs.readFileSync(path.join(cacheDir, cached[0]!), "utf8"), /"rel":"notes\.md"[\s\S]*integral rule/);
 	});
 
 	it("a browse job hands each captured e-book spread to a copier and brings the problems back with its report", async () => {
