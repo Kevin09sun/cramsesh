@@ -57,9 +57,10 @@ Added to the tutor's browse delivery, after the report:
   philosophy files with this branch's parallel extraction and the current
   levels (extraction DeepSeek high, merge Opus high): 746 s in all —
   extraction 128 s for 22 chunks (was ~4 at a time), merge 618 s. The merge
-  is now the slow step. The lower-level run (extraction low, merge medium)
-  was stopped by Claude Code because the computer ran low on memory;
-  levels stay unchanged until it is measured.
+  is now the slow step. Extraction low + merge medium: 458 s (extraction
+  65 s, merge 393 s), 20 points on the same topics, 15 left out vs 78.
+  Owner decision: keep high — the sweep's thinking levels stay as set in
+  Settings.
 
 ## 3. Reading during browsing
 
