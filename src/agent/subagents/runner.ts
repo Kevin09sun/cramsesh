@@ -779,8 +779,9 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await fail(err instanceof Error ? err.message : String(err));
 			return;
 		}
-		const followUps = browseFollowUps(loop, save);
+		let followUps: ReturnType<typeof browseFollowUps> | undefined;
 		try {
+			followUps = browseFollowUps(loop, save);
 			jobStore.updateJob(jobId, { activity: "Starting the browser" });
 			const outcome = await runBrowseAgent({
 				engine: model,
@@ -817,7 +818,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			}
 			await finishJob(jobId, result);
 		} catch (err) {
-			followUps.cancel();
+			followUps?.cancel();
 			if (loop.abortSignal.aborted) return;
 			await fail(err instanceof Error ? err.message : String(err));
 		} finally {

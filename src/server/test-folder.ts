@@ -72,7 +72,8 @@ async function moveFile(from: string, to: string): Promise<void> {
 		// Another drive: copy, then remove the original.
 		if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
 		await fs.copyFile(from, to, fs.constants.COPYFILE_EXCL);
-		await fs.unlink(from);
+		// The copy is safe at its destination: a stuck original is only clutter.
+		await fs.unlink(from).catch((reason) => console.warn(`[test-folder] could not remove ${from}:`, reason));
 	}
 }
 
@@ -92,7 +93,12 @@ async function removeEmptyDirs(dir: string): Promise<void> {
 		return;
 	}
 	for (const entry of entries) if (entry.isDirectory()) await removeEmptyDirs(path.join(dir, entry.name));
-	if ((await fs.readdir(dir)).length === 0) await fs.rmdir(dir);
+	// Tidying only: a folder that cannot go (in use, refilled) stays.
+	try {
+		if ((await fs.readdir(dir)).length === 0) await fs.rmdir(dir);
+	} catch {
+		// Leave it.
+	}
 }
 
 /** Move what the app saved for this test from its old folder into the new
