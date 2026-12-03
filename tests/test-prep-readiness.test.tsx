@@ -382,6 +382,27 @@ test("a test with a stored folder offers Re-sweep folder, not Choose folder…",
 
 	assert.ok(document.querySelector('[data-testid="resweep-folder"]'));
 	assert.equal(document.querySelector('[data-testid="choose-folder"]'), null);
+	assert.ok(document.querySelector('[data-testid="change-folder"]'), "the folder can be changed");
+	assert.match(document.querySelector('[data-testid="test-folder"]')?.textContent ?? "", /Files: materials/);
+});
+
+test("changing the folder sends the new one and shows it", async () => {
+	const { seen } = await mount({ test: record({ folder: "materials" }), picker: { status: 200, paths: ["C:\School\HZT4U"] } });
+
+	await act(async () =>
+		document.querySelector<HTMLButtonElement>('[data-testid="change-folder"]')!.click(),
+	);
+
+	const post = seen.find((request) => request.method === "POST" && request.url === "/api/tests/test_1/sweep");
+	assert.deepEqual(post?.body, { folder: "C:\School\HZT4U" });
+	assert.match(document.querySelector('[data-testid="test-folder"]')?.textContent ?? "", /HZT4U/);
+});
+
+test("the folder cannot change while new items await review", async () => {
+	await mount({
+		test: record({ folder: "materials", pendingAdditions: ADDITIONS }),
+	});
+	assert.equal(document.querySelector<HTMLButtonElement>('[data-testid="change-folder"]')!.disabled, true);
 });
 
 test("choosing a folder launches the sweep with that folder", async () => {

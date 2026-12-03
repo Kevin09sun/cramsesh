@@ -25,6 +25,7 @@ import { after, before, describe, it } from "node:test";
 // ── the seam, BEFORE any config-loading import ──────────────────────────────
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sweep-api-"));
 process.env.LH_DATA_DIR = TMP_DATA;
+process.env.LH_TEST_MATERIALS_DIR = path.join(TMP_DATA, "test-materials");
 delete process.env.LH_DESKTOP_SERVER;
 delete process.env.LH_DESKTOP_API_SECRET;
 
@@ -33,6 +34,8 @@ const { emptyCoverage } = await import("../src/core/test-prep.ts");
 const sweepServer = await import("../src/server/sweep-engines.ts");
 const { resolvePolicy } = await import("../src/agent/tools/file-access.ts");
 const { resolveSourcePath } = await import("../src/agent/tools/fs-shared.ts");
+const { testMaterialsLocation } = await import("../config.ts");
+const browseTargets = await import("../src/server/browse-targets.ts");
 
 type SweepRoute = typeof import("../app/api/tests/[id]/sweep/route.ts");
 type AdditionsRoute = typeof import("../app/api/tests/[id]/additions/route.ts");
@@ -224,17 +227,108 @@ describe("POST /api/tests/[id]/sweep", () => {
 		assert.equal(resweepCalls[0]!.testId, test.id);
 	});
 
-	it("is a 409 when a folder is already stored", async () => {
-		stubResweep();
-		const test = testStore.create("Already has folder", FOLDER);
+	/** Write files (relative path → text) under a fresh folder. */
+	function folderWith(name: string, files: Record<string, string>): string {
+		const dir = path.join(TMP_DATA, name);
+		for (const [rel, text] of Object.entries(files)) {
+			fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+			fs.writeFileSync(path.join(dir, rel), text);
+		}
+		fs.mkdirSync(dir, { recursive: true });
+		return dir;
+	}
+	const read = (file: string): string => fs.readFileSync(file, "utf8");
 
-		// The gate runs before validation, so the offered folder need not exist.
-		const res = await postSweepWithBody(test.id, { folder: path.join(TMP_DATA, "other") });
-		assert.equal(res.status, 409);
-		const body = (await res.json()) as { error: string };
-		assert.equal(body.error, "This test already has a folder.");
-		assert.equal(testStore.get(test.id)!.folder, FOLDER, "the stored folder is unchanged");
+	it("changes the folder: everything the app saved moves over, nothing is overwritten", async () => {
+		stubResweep();
+		const test = testStore.create("App folder");
+		const appFolder = testMaterialsLocation(test.id);
+		folderWith(path.relative(TMP_DATA, appFolder), {
+			"notes.pdf": "app notes",
+			"same.pdf": "identical",
+			"pulled/2026-12-01/deck.pptx": "deck",
+		});
+		testStore.setFolder(test.id, appFolder);
+		const mine = folderWith("mine-1", { "notes.pdf": "my notes", "same.pdf": "identical" });
+
+		const res = await postSweepWithBody(test.id, { folder: mine });
+		assert.equal(res.status, 202);
+		assert.equal(read(path.join(mine, "notes.pdf")), "my notes", "never overwritten");
+		assert.equal(read(path.join(mine, "notes (2).pdf")), "app notes", "a clash arrives renamed");
+		assert.equal(read(path.join(mine, "same.pdf")), "identical");
+		assert.equal(fs.existsSync(path.join(mine, "same (2).pdf")), false, "an identical file is not duplicated");
+		assert.equal(read(path.join(mine, "pulled", "2026-12-01", "deck.pptx")), "deck", "subfolders are kept");
+		assert.equal(fs.existsSync(appFolder), false, "the emptied app folder is removed");
+		assert.equal(testStore.get(test.id)!.folder, resolveSourcePath(mine, resolvePolicy()));
+		assert.equal(resweepCalls.length, 1);
+	});
+
+	it("changes a folder the learner picked: only the browsing agent's pulled/ moves", async () => {
+		stubResweep();
+		const own = folderWith("own-1", { "my essay.docx": "mine", "pulled/2026-12-02/handout.pdf": "pulled" });
+		const test = testStore.create("Own folder", own);
+		const next = folderWith("next-1", {});
+
+		const res = await postSweepWithBody(test.id, { folder: next });
+		assert.equal(res.status, 202);
+		assert.equal(read(path.join(own, "my essay.docx")), "mine", "the learner's own file stays");
+		assert.equal(fs.existsSync(path.join(next, "my essay.docx")), false);
+		assert.equal(read(path.join(next, "pulled", "2026-12-02", "handout.pdf")), "pulled");
+		assert.equal(fs.existsSync(path.join(own, "pulled")), false);
+	});
+
+	it("choosing a folder for a test with none also brings the app folder's saves (a cancelled pick)", async () => {
+		stubResweep();
+		const test = testStore.create("Cancelled pick");
+		folderWith(path.relative(TMP_DATA, testMaterialsLocation(test.id)), { "a.pdf": "a" });
+		const chosen = folderWith("chosen-1", {});
+
+		const res = await postSweepWithBody(test.id, { folder: chosen });
+		assert.equal(res.status, 202);
+		assert.equal(read(path.join(chosen, "a.pdf")), "a");
+	});
+
+	it("choosing the folder it already has moves nothing and just re-sweeps", async () => {
+		stubResweep();
+		const own = folderWith("own-same", { "pulled/d/x.pdf": "x" });
+		const test = testStore.create("Same folder", own);
+
+		const res = await postSweepWithBody(test.id, { folder: own });
+		assert.equal(res.status, 202);
+		assert.equal(read(path.join(own, "pulled", "d", "x.pdf")), "x");
+		assert.equal(resweepCalls.length, 1);
+	});
+
+	it("refuses a folder inside the one being moved", async () => {
+		stubResweep();
+		const own = folderWith("own-nest", { "pulled/d/x.pdf": "x" });
+		const test = testStore.create("Nested", own);
+
+		const res = await postSweepWithBody(test.id, { folder: path.join(own, "pulled", "d") });
+		assert.equal(res.status, 400);
+		assert.equal(testStore.get(test.id)!.folder, own);
 		assert.equal(resweepCalls.length, 0);
+	});
+
+	it("is a 409 while the browsing agent saves into the test", async () => {
+		stubResweep();
+		const own = folderWith("own-busy", {});
+		const test = testStore.create("Busy", own);
+		const record = testStore.get(test.id)!;
+		const save = await browseTargets.browseSaveTarget("chat-busy", {
+			chatStore: { getChat: () => ({ id: "chat-busy", messages: [], testId: test.id }) as never },
+			tests: { get: () => record, setFolder: () => record },
+			courses: { get: () => null },
+			resweep: () => "busy",
+			pickFolder: async () => null,
+		});
+		try {
+			const res = await postSweepWithBody(test.id, { folder: folderWith("next-busy", {}) });
+			assert.equal(res.status, 409);
+			assert.equal(testStore.get(test.id)!.folder, own);
+		} finally {
+			browseTargets.browseRunEnded(save);
+		}
 	});
 
 	it("is a 400 for a folder that does not exist", async () => {

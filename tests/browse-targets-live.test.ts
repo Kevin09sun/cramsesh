@@ -36,19 +36,20 @@ test("a grab in a planned test chat saves under the test's folder and starts the
 	stores.testStore.savePlan(record.id, draft, true);
 	const chat = stores.chatStore.createChat("Grab chem", "testprep", record.id);
 	const deps = liveBrowseTargetDeps();
-	const target = browseSaveTarget(chat.id, deps);
+	const target = await browseSaveTarget(chat.id, deps);
 	assert.ok(target.dir.startsWith(path.join(folder, "pulled")), target.dir);
 	afterBrowseRun(chat.id, saved, deps);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.deepEqual(started, [record.id]);
 });
 
-test("a test without a plan waits for the tutor; its grab goes to the local test folder", () => {
+test("a test without a plan waits for the tutor; a cancelled folder pick sends its grab to the local test folder", async () => {
 	started.length = 0;
 	const record = stores.testStore.create("Bio unit 2");
 	const chat = stores.chatStore.createChat("Grab bio", "testprep", record.id);
-	const deps = liveBrowseTargetDeps();
-	assert.deepEqual(browseSaveTarget(chat.id, deps), { dir: path.join(TMP, "test-materials", record.id), sweep: { testId: record.id, folder: path.join(TMP, "test-materials", record.id) } });
+	// Never the real dialog in a test: the learner cancels.
+	const deps = { ...liveBrowseTargetDeps(), pickFolder: async () => null };
+	assert.deepEqual(await browseSaveTarget(chat.id, deps), { dir: path.join(TMP, "test-materials", record.id), sweep: { testId: record.id, folder: path.join(TMP, "test-materials", record.id) } });
 	afterBrowseRun(chat.id, saved, deps);
 	assert.deepEqual(started, []);
 });

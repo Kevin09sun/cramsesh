@@ -181,12 +181,19 @@ const FILES_OPTIONS = `    private const uint FOS_NOCHANGEDIR = 0x8;
     private const uint FOS_FILEMUSTEXIST = 0x1000;
     private const uint OPTIONS = FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;`;
 
-/** Fixed per mode: nothing from the request reaches the script. The hidden
- *  topmost owner keeps the dialog above the browser that asked for it. */
-function windowsDialogScript(mode: PathPickerMode): string {
-	const call = mode === "folder"
-		? "[LearnHarnessFileDialog]::Pick($owner.Handle, $true, 'Choose a folder for Cramsesh')"
-		: "[LearnHarnessFileDialog]::Pick($owner.Handle, $false, 'Choose files for Cramsesh')";
+/** Dialog titles: a fixed set, so nothing from a request reaches the script. */
+export const PICKER_TITLES = {
+	folder: "Choose a folder for Cramsesh",
+	files: "Choose files for Cramsesh",
+	testFolder: "Choose where Cramsesh saves this test's files",
+} as const;
+export type PickerTitle = keyof typeof PICKER_TITLES;
+
+/** Fixed per mode and title key: nothing from the request reaches the
+ *  script. The hidden topmost owner keeps the dialog above the browser that
+ *  asked for it. */
+function windowsDialogScript(mode: PathPickerMode, title: PickerTitle = mode): string {
+	const call = `[LearnHarnessFileDialog]::Pick($owner.Handle, ${mode === "folder" ? "$true" : "$false"}, '${PICKER_TITLES[title].replace(/'/g, "''")}')`;
 	const types = windowsDialogTypes(mode === "folder" ? FOLDER_OPTIONS : FILES_OPTIONS);
 	return `$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -225,13 +232,17 @@ let dialogOpen = false;
  *  chosen paths. Reads and grants nothing: the paths are only references. */
 export async function pickNativePaths(
 	mode: PathPickerMode,
-	{ platform = process.platform, run = runProcess }: { platform?: NodeJS.Platform; run?: RunDialog } = {},
+	{
+		platform = process.platform,
+		run = runProcess,
+		title,
+	}: { platform?: NodeJS.Platform; run?: RunDialog; title?: PickerTitle } = {},
 ): Promise<PathPickerOutcome> {
 	if (platform !== "win32") return { status: "unsupported" };
 	if (dialogOpen) return { status: "busy" };
 	dialogOpen = true;
 	try {
-		const encoded = Buffer.from(windowsDialogScript(mode), "utf16le").toString("base64");
+		const encoded = Buffer.from(windowsDialogScript(mode, title), "utf16le").toString("base64");
 		const output = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded]);
 		const parsed: unknown = JSON.parse(output);
 		if (!Array.isArray(parsed)) throw new Error("Unexpected dialog output.");
