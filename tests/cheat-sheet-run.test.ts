@@ -108,6 +108,50 @@ describe("sectionExcerpt", () => {
 		assert.equal(sectionExcerpt({ ...PLAN_SECTION, points: [{ text: "x", source: "other.pdf p. 1" }] }, MATERIAL), "");
 	});
 
+	it("reads several files, page ranges and lists from one merged citation", () => {
+		const material = [
+			[
+				"<!-- source: 1. Frankl (1 to 53).pptx slide 1 -->",
+				"Title slide only.",
+				"<!-- source: 1. Frankl (1 to 53).pptx slide 3 -->",
+				"Three phases of the prisoner's reaction.",
+				"<!-- source: 1. Frankl (1 to 53).pptx slide 6 -->",
+				"Out of range slide.",
+			].join("\n"),
+			["<!-- source: Lesson 4 - Descartes.pptx slide 15 -->", "Cogito ergo sum."].join("\n"),
+		];
+		const excerpt = sectionExcerpt(
+			{
+				...PLAN_SECTION,
+				points: [{ text: "x", source: "1. Frankl (1 to 53).pptx slides 2–5; Lesson 4 - Descartes.pptx slides 2–7, 15" }],
+			},
+			material,
+		);
+		assert.match(excerpt, /Three phases/);
+		assert.match(excerpt, /Cogito ergo sum/);
+		assert.doesNotMatch(excerpt, /Title slide only|Out of range slide/);
+	});
+
+	it("matches a shortened file name", () => {
+		const material = [
+			["<!-- source: Unit 3 + Unit 4 Test Review (2627 - Metaphysics + Frankl).pdf p. 1 -->", "Review list."].join("\n"),
+		];
+		const excerpt = sectionExcerpt(
+			{ ...PLAN_SECTION, points: [{ text: "x", source: "Unit 3 + Unit 4 Test Review p. 1" }] },
+			material,
+		);
+		assert.match(excerpt, /Review list/);
+	});
+
+	it("matches a browser-saved file cited without its pulled/<date>/ folder", () => {
+		const material = [["<!-- source: pulled/2026-11-29/AP Circular Motion MC.pdf p. 5 -->", "Q4 banked curve."].join("\n")];
+		const excerpt = sectionExcerpt(
+			{ ...PLAN_SECTION, points: [{ text: "x", source: "AP Circular Motion MC.pdf pp. 4, 5, 12 (Q4)" }] },
+			material,
+		);
+		assert.match(excerpt, /Q4 banked curve/);
+	});
+
 	it("honours the character cap", () => {
 		const long = [`<!-- source: notes.pdf p. 3 -->`, "x".repeat(2_000)];
 		const excerpt = sectionExcerpt(PLAN_SECTION, long, 500);
