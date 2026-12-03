@@ -51,19 +51,83 @@ function normalizeSource(source: string): string {
 	return source.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
-/** A source without its page/slide suffix: "notes.pdf p. 3" → "notes.pdf". */
-function sourceFile(source: string): string {
-	return normalizeSource(source).replace(/\s+(p\.|page|slide|pp\.)\s*\d+$/i, "").trim();
+/** A cached segment's place: "notes.pdf p. 3" → notes.pdf, page 3. A label
+ *  without a page ("template.docx") stands for its whole file. */
+function segmentPlace(source: string): { file: string; page?: number } {
+	const label = normalizeSource(source);
+	const match = /^(.*?)\s+(?:p\.|page|slide)\s*(\d+)$/.exec(label);
+	return match ? { file: match[1]!, page: Number(match[2]) } : { file: label };
 }
 
-/** Same page/slide citation: "notes.pdf" cites every page, "notes.pdf p. 3"
- *  cites that one, and "notes.pdf p. 3" cites bare "notes.pdf" too. */
-function sourceExact(pointSource: string, segmentSource: string): boolean {
-	const point = normalizeSource(pointSource);
-	const segment = normalizeSource(segmentSource);
-	if (point === "" || segment === "") return false;
-	if (point === segment) return true;
-	return segment.startsWith(`${point} `) || point.startsWith(`${segment} `);
+const NUMBER_OR_RANGE = String.raw`\d+(?:\s*(?:[-–—]|to)\s*\d+)?`;
+const PAGE_LIST = new RegExp(
+	String.raw`(?:\bpp?\.|\bpages?\b|\bslides?\b)\s*(${NUMBER_OR_RANGE}(?:\s*(?:,|and)\s*${NUMBER_OR_RANGE})*)`,
+	"g",
+);
+/** A range wider than this is a misread, not a citation. */
+const MAX_RANGE = 300;
+
+/** Every page a citation lists: "slides 2–5, 15" or "pp. 1–2 and key p. 12".
+ *  Empty when it names no page, meaning the whole file. */
+function citedPages(text: string): Set<number> {
+	const pages = new Set<number>();
+	for (const list of text.matchAll(PAGE_LIST)) {
+		for (const item of list[1]!.split(/,|\band\b/)) {
+			const ends = item.split(/[-–—]|\bto\b/).map((part) => Number(part.trim()));
+			const from = ends[0] ?? NaN;
+			const to = ends[1] ?? from;
+			if (!Number.isInteger(from) || !Number.isInteger(to) || to < from || to - from > MAX_RANGE) continue;
+			for (let page = from; page <= to; page += 1) pages.add(page);
+		}
+	}
+	return pages;
+}
+
+interface Citation {
+	file: string;
+	/** Empty: the whole file. */
+	pages: Set<number>;
+}
+
+/** A read file's name without its folder: browser saves sit under
+ *  "pulled/<date>/", but the plan cites them by name. */
+const baseName = (file: string): string => file.split(/[\\/]/).pop() ?? file;
+const stem = (file: string): string => baseName(file).replace(/\.[a-z0-9]+$/, "");
+
+/**
+ * The files and pages one plan point cites, matched against the files that
+ * were actually read. Plan sources are free text written while merging, so
+ * one point can cite several files ("a.pptx slides 2–5; b.pdf p. 1") and
+ * shorten a name ("Test Review p. 1" for "Test Review (Unit 3).pdf").
+ */
+function parseCitations(pointSource: string, files: readonly string[]): Citation[] {
+	const citations: Citation[] = [];
+	for (const part of normalizeSource(pointSource).split(";")) {
+		const text = part.trim();
+		if (text === "") continue;
+		// The longest read file named in full (or without its extension).
+		let best: { file: string; end: number; length: number } | undefined;
+		for (const file of files) {
+			for (const name of [file, baseName(file), stem(file)]) {
+				if (name.length < 3) continue;
+				const at = text.indexOf(name);
+				if (at >= 0 && (!best || name.length > best.length)) best = { file, end: at + name.length, length: name.length };
+			}
+		}
+		if (best) {
+			citations.push({ file: best.file, pages: citedPages(text.slice(best.end)) });
+			continue;
+		}
+		// A shortened name: the words before the first page number.
+		const locator = text.search(/\bpp?\.|\bpages?\b|\bslides?\b|\s[—–]\s|\(/);
+		const lead = (locator >= 0 ? text.slice(0, locator) : text).replace(/[\s,.:]+$/, "");
+		if (lead.length < 4) continue;
+		const pages = citedPages(text.slice(lead.length));
+		const startsWith = files.filter((file) => stem(file).startsWith(lead));
+		const named = startsWith.length > 0 ? startsWith : files.filter((file) => stem(file).includes(lead));
+		for (const file of named) citations.push({ file, pages });
+	}
+	return citations;
 }
 
 /**
@@ -85,15 +149,25 @@ export function sectionExcerpt(section: PlanSectionLike, material: string[], cap
 		picked.push(segment);
 	};
 
+	const places = segments.map((segment) => segmentPlace(segment.source));
+	const files = [...new Set(places.map((place) => place.file).filter((file) => file !== ""))];
+	const citations = sources.flatMap((source) => parseCitations(source, files));
+
 	// Pass 1: exact page/slide citations.
-	for (const source of sources) {
-		for (const segment of segments) if (sourceExact(source, segment.source)) pick(segment);
+	for (const citation of citations) {
+		segments.forEach((segment, index) => {
+			const place = places[index]!;
+			if (place.file !== citation.file) return;
+			if (citation.pages.size === 0 || place.page === undefined || citation.pages.has(place.page)) pick(segment);
+		});
 	}
 	// Pass 2: the rest of any cited file, so a citation of one page does not
 	// starve a section whose material lives on its neighbours.
 	if (picked.length === 0) {
-		const files = new Set(sources.map(sourceFile).filter((file) => file !== ""));
-		for (const segment of segments) if (files.has(sourceFile(segment.source))) pick(segment);
+		const cited = new Set(citations.map((citation) => citation.file));
+		segments.forEach((segment, index) => {
+			if (cited.has(places[index]!.file)) pick(segment);
+		});
 	}
 
 	let out = "";
