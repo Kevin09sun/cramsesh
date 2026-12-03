@@ -119,6 +119,7 @@ export function ReadinessView({
 	// Re-sweep folder only renders once a folder is known, so the only
 	// remaining reason to disable it is the additions review.
 	const resweepTitle = pendingAdditions !== undefined ? "Review the new items first" : undefined;
+	const changeFolderTitle = sweepRunning ? "Wait for the re-sweep to finish" : resweepTitle;
 
 	// A re-sweep is background work: poll its progress only while it runs, and
 	// let the first non-running answer tear the interval down.
@@ -257,10 +258,11 @@ export function ReadinessView({
 		}
 	}
 
-	/** Choose the materials folder a test with none needs. The desktop bridge
+	/** Choose (or change) the test's materials folder. The desktop bridge
 	 *  opens its native dialog; a browser asks the server for one. A cancelled
-	 *  pick is a no-op; an accepted launch records the folder locally so the
-	 *  header switches to the ordinary Re-sweep folder action. */
+	 *  pick is a no-op; the server moves what the app saved for the test into
+	 *  the new folder, and an accepted launch records the folder locally so
+	 *  the header shows it. */
 	async function chooseFolder(): Promise<void> {
 		if (choosing) return;
 		setChoosing(true);
@@ -348,6 +350,11 @@ export function ReadinessView({
 							<span data-testid="test-study-time"> · {formatStudySpan(studyMs)} studied</span>
 						)}
 					</p>
+					{folder && (
+						<p data-testid="test-folder" className="mt-1 break-all text-xs text-muted-foreground">
+							Files: {folder}
+						</p>
+					)}
 				</div>
 				<div className="flex shrink-0 flex-wrap gap-2">
 					<Button
@@ -386,6 +393,19 @@ export function ReadinessView({
 							onClick={() => void resweep()}
 						>
 							{sweepRunning ? (sweep?.activity ?? "Re-sweeping…") : "Re-sweep folder"}
+						</Button>
+					) : null}
+					{folder ? (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							data-testid="change-folder"
+							disabled={choosing || sweepRunning || pendingAdditions !== undefined}
+							title={changeFolderTitle}
+							onClick={() => void chooseFolder()}
+						>
+							Change folder…
 						</Button>
 					) : (
 						<Button

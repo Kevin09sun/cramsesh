@@ -77,6 +77,8 @@ export { sessionCost } from "./pricing.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export { chatTokens } from "./session-tokens.ts";
 export { nativePathPickerResponse } from "./native-path-picker.ts";
+export { browseSavingInto } from "./browse-targets.ts";
+export { moveRefusal, moveTestFiles } from "./test-folder.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";

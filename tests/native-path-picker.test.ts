@@ -155,6 +155,19 @@ describe("pickNativePaths — the Windows dialog", () => {
 		}
 	});
 
+	it("titles the browse-time folder prompt, quoting its apostrophe for PowerShell", async () => {
+		let script = "";
+		await pickNativePaths("folder", {
+			...win32,
+			title: "testFolder",
+			run: async (_file, args) => {
+				script = Buffer.from(args[args.indexOf("-EncodedCommand") + 1]!, "base64").toString("utf16le");
+				return "[]";
+			},
+		});
+		assert.match(script, /Pick\(\$owner\.Handle, \$true, 'Choose where Cramsesh saves this test''s files'\)/);
+	});
+
 	it("returns chosen paths, including non-ASCII names", async () => {
 		const outcome = await pickNativePaths("files", { ...win32, run: async () => JSON.stringify(["C:\\Users\\k\\微积分 notes.pdf", "D:\\b.png"]) });
 		assert.deepEqual(outcome, { status: "picked", paths: ["C:\\Users\\k\\微积分 notes.pdf", "D:\\b.png"] });

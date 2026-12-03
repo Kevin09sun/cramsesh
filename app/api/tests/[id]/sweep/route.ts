@@ -3,14 +3,15 @@
  * 2026-11-20).
  *
  * POST starts a background re-sweep of the test's materials folder. The body
- * is optional JSON `{ folder: string }`: a test that has no stored folder can
- * pick one here, which is validated with resolveSweepFolder (the same
- * validation sweep_materials runs), stored on the record, and swept in the
- * same launch. An absent or empty body, or an object without `folder`, means
- * "use the stored folder". Offering a folder to a test that already has one
- * is a 409. A non-empty body that is not JSON, not an object, or whose
- * `folder` is not a string is a 400, as is a test with no stored folder and
- * no body.
+ * is optional JSON `{ folder: string }`: the learner chose (or changed) the
+ * test's folder. It is validated with resolveSweepFolder (the same
+ * validation sweep_materials runs); what the app saved for the test moves
+ * into it (test-folder.ts — never the learner's own files), then it is
+ * stored and swept in the same launch. Changing it while the browsing agent
+ * saves into this test is a 409. An absent or empty body, or an object
+ * without `folder`, means "use the stored folder". A non-empty body that is
+ * not JSON, not an object, or whose `folder` is not a string is a 400, as is
+ * a test with no stored folder and no body.
  *
  * The orchestrator owns the record's fate (progress, proposals, errors), so
  * this route only admits the launch: an unknown test is a 404, and a sweep
@@ -29,7 +30,12 @@
  * a sweep.
  */
 
+import path from "node:path";
+import { testMaterialsLocation } from "@/config";
 import {
+	browseSavingInto,
+	moveRefusal,
+	moveTestFiles,
 	recoverInterruptedSweep,
 	resolveSweepFolder,
 	sameOriginAuthorized,
@@ -99,10 +105,6 @@ export async function POST(
 		folder = offered;
 	}
 
-	// Picking is only for a test that has none; never overwrite a folder.
-	if (folder !== undefined && record.folder) {
-		return Response.json({ error: "This test already has a folder." }, { status: 409 });
-	}
 	if (folder === undefined && !record.folder) {
 		return Response.json({ error: "no folder stored for this test" }, { status: 400 });
 	}
@@ -120,7 +122,30 @@ export async function POST(
 	if (folder !== undefined) {
 		const resolved = await resolveSweepFolder(folder);
 		if (!resolved.ok) return Response.json({ error: resolved.error }, { status: 400 });
-		stores.testStore.setFolder(id, resolved.folder);
+		const same = record.folder !== undefined && path.resolve(record.folder).toLowerCase() === path.resolve(resolved.folder).toLowerCase();
+		if (!same) {
+			if (browseSavingInto(id)) {
+				return Response.json(
+					{ error: "The browser agent is saving files for this test. Change the folder when it finishes." },
+					{ status: 409 },
+				);
+			}
+			// A test with no folder may still have the browsing agent's saves
+			// in the app's own folder (a cancelled pick): those move too.
+			const oldFolder = record.folder ?? testMaterialsLocation(id);
+			const refusal = moveRefusal(id, oldFolder, resolved.folder);
+			if (refusal) return Response.json({ error: refusal }, { status: 400 });
+			try {
+				await moveTestFiles(id, oldFolder, resolved.folder);
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error);
+				return Response.json(
+					{ error: `Couldn't move this test's files into the new folder (${reason}). Try again.` },
+					{ status: 500 },
+				);
+			}
+			stores.testStore.setFolder(id, resolved.folder);
+		}
 	}
 
 	startResweep(id);

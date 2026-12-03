@@ -148,8 +148,16 @@ export interface JobRunnerDeps {
 		startingPlaces(): StartingPlace[];
 		/** Classes the learner confirmed (stage 4). */
 		classMaps(): ClassMap[];
-		/** Where a run for this chat saves (stage 4); null = no saving. */
-		saveTargetFor(chatId: string, input: { unit?: string }): SaveTarget | null;
+		/** Where a run for this chat saves (stage 4); null = no saving. May wait
+		 *  on the learner (a test with no folder asks for one), saying so with
+		 *  `onActivity`. */
+		saveTargetFor(
+			chatId: string,
+			input: { unit?: string },
+			onActivity?: (line: string) => void,
+		): SaveTarget | null | Promise<SaveTarget | null>;
+		/** The run that saved into `save` is over, finished or not. */
+		runEnded?(save: SaveTarget | null): void;
 		/** Follow-up after a finished run (stage 5: a test with a plan re-sweeps). */
 		afterRun?(chatId: string, result: BrowseResult): void;
 		/** Write a copier's problems (and the page picture) into the run's save folder; null when there were none. */
@@ -759,7 +767,18 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await fail("the browser is not available in this app");
 			return;
 		}
-		const save = deps.browser.saveTargetFor(ctx.job.chatId, { ...(typeof input?.unit === "string" && input.unit.trim() ? { unit: input.unit.trim() } : {}) });
+		const onActivity = (line: string): void => { if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity: line }); };
+		let save: SaveTarget | null;
+		try {
+			save = await deps.browser.saveTargetFor(
+				ctx.job.chatId,
+				{ ...(typeof input?.unit === "string" && input.unit.trim() ? { unit: input.unit.trim() } : {}) },
+				onActivity,
+			);
+		} catch (err) {
+			await fail(err instanceof Error ? err.message : String(err));
+			return;
+		}
 		const followUps = browseFollowUps(loop, save);
 		try {
 			jobStore.updateJob(jobId, { activity: "Starting the browser" });
@@ -774,7 +793,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				save,
 				abortSignal: loop.abortSignal,
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-				onActivity: (line) => { if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity: line }); },
+				onActivity,
 				onSaved: followUps.add,
 				...(followUps.canCopy ? { onPagesCaptured: followUps.capture } : {}),
 			});
@@ -801,6 +820,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			followUps.cancel();
 			if (loop.abortSignal.aborted) return;
 			await fail(err instanceof Error ? err.message : String(err));
+		} finally {
+			deps.browser.runEnded?.(save);
 		}
 	}
 
