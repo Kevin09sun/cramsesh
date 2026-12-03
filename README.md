@@ -26,7 +26,11 @@ Cramsesh is a fork of LearnHarness rebuilt around AP exam prep, with a light mod
 - **Drawn figures.** A question that needs a graph, diagram or construction gets a figure drawn and checked before the question is asked.
 - **Grading of your reasoning.** Free-response work is graded every scoring point, point by point, against the official rubric or the tutor's committed rubric. A right answer with missing working or justification earns no point. Multiple-choice reasoning is graded too: a right pick reached by flawed reasoning counts as a miss.
 - **Direct web search.** Every conversation tutor can search the web and read a page inside its reply when a fact may have changed. A switch under Settings → Agent turns this off.
-- **The rest of the fork's work.** Light mode and readability fixes, a running token counter for each session, Teach from your materials (the teacher uses the files and folders you point it at), Test prep mode with an outline, readiness tracking and a printable cheat sheet built from the confirmed plan, a visual file and folder picker in the web version, and Windows scripts for setup, autostart and data sync.
+- **Your class sites, browsed for you.** Cramsesh has its own Chrome — the Chrome already installed on the computer running Cramsesh — opened from Settings → Browser or the Browser door and signed in once to your class sites and Google accounts. Any tutor can send a browsing agent to a class site — Canvas, Schoology, Google Classroom, a textbook site — to find a unit's files and problems and save them where the current mode uses them. You watch it work in a side panel and can take over to sign in, pass a human check or do something yourself. It only looks and saves: it never types an answer, submits, posts or starts a timed attempt, and it stays out of mail and account pages. After you confirm where a class lives, later runs go straight there.
+- **Tests built from your whole folder.** Test prep reads every page of your materials — outline, slides, PDFs and scans — and proposes a plan of the skills and facts the test can ask about, keeping anything it judged noise in a recoverable **Left out** list. Attach or change the test's folder and re-sweep it for what is new; readiness is tracked per point and a printable cheat sheet is built from the confirmed plan.
+- **Practice from your own class material.** In AP, problems the browsing agent pulls from your class sites are used as a style guide for that unit's practice questions, while the official papers and scoring stay untouched.
+- **Study boxes.** Tests and AP courses have their own pages and folders in the sidebar instead of mixing into the chat list, and the knowledge graph groups each course's or test's sessions together.
+- **The rest of the fork's work.** Light mode and readability fixes, a running token counter for each session, Teach from your materials (the teacher uses the files and folders you point it at), a visual file and folder picker in the web version, selecting several sessions to delete at once, and Windows scripts for setup, autostart and data sync.
 
 ## Screenshots
 
@@ -65,8 +69,8 @@ See the [documentation index](docs/README.md) for all guides, [development](docs
 ## Your keys, your data
 
 - **Your keys and models.** There is no Cramsesh subscription or markup. Use provider API keys, supported subscription connections in the desktop app, an installed [Claude Code CLI](docs/claude-code.md), or a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a local model server. Billing depends on your provider, CLI configuration, subscription, or local setup.
-- **Local storage.** Your chats, graph, settings and API keys live on your machine. Learning records are plain files you can inspect.
-- **External services.** Models run through your configured providers. Model requests send the context needed for the task; web lookups, background research and dictation also contact external services. Local storage does not mean offline processing.
+- **Local storage.** Your chats, graph, settings and API keys live on your machine. Learning records are plain files you can inspect. Cramsesh's browsing Chrome keeps its sign-in cookies in a profile in your computer's local app-data folder, outside the synced data folder.
+- **External services.** Models run through your configured providers. Model requests send the context needed for the task; web lookups, background research, class-site browsing and dictation also contact external services. Local storage does not mean offline processing.
 - **Inspectable behavior.** System prompts are visible and editable. The app is open source under the AGPL-3.0 license.
 
 ## Built on LearnHarness
