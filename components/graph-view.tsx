@@ -452,6 +452,9 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 						</div>
 					))}
 			</div>
+			{costs.usedFreeTier && (
+				<p data-testid="graph-free-tier-note" className="mt-2 text-[11px] text-muted-foreground">Estimate at paid rates. Free-tier use isn’t charged.</p>
+			)}
 		</div>
 	);
 }

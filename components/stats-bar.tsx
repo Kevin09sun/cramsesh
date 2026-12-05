@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TokenTotals, type TurnUsage } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, isFreeTierQualified, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TokenTotals, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel, tokenBreakdown } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 
@@ -181,6 +181,9 @@ export function StatsBar({
 								<span>{subscription ? "Usage" : "Total cost"}</span>
 								<span className="tabular-nums text-card-foreground">{costLabel}</span>
 							</div>
+							{turns.some((turn) => isFreeTierQualified(turn.model)) && (
+								<p data-testid="stats-free-tier-note">Estimate at paid rates. Free-tier use isn’t charged.</p>
+							)}
 							{tokens?.total ? (
 								<>
 									<div data-testid="stats-tokens-detail" className="flex justify-between gap-2">

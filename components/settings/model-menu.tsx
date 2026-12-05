@@ -20,10 +20,12 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { ModelCatalogEntry } from "@/src/core";
-import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
+import type { ModelCatalogEntry, ModelSlotName } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, isFreeTierModel, isFreeTierSuggestion, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
 import { SearchMenuList } from "./search-menu-list";
+
+const FREE_TIER_TITLE = "Free on a Gemini key without billing, with daily limits. Keys with billing turned on pay Google's standard rates.";
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
 	if (!cost) return "Unpriced";
@@ -41,6 +43,7 @@ export function ModelMenuList({
 	onPick,
 	footer,
 	vision,
+	suggestFor,
 }: {
 	/** The full catalog — undefined while it loads. */
 	models: ModelCatalogEntry[] | undefined;
@@ -59,6 +62,9 @@ export function ModelMenuList({
 	 *  custom-endpoint model, whose capability the endpoint may not report.
 	 *  Image-capable ones float to the top. */
 	vision?: boolean;
+	/** Slot pickers: the free model suggested for this slot gets a
+	 *  "Suggested" mark and leads the list. */
+	suggestFor?: ModelSlotName;
 }) {
 	// Vision slot: built-ins must report image input; custom-endpoint models
 	// stay selectable (the endpoint may not report a modality). Image-capable
@@ -73,7 +79,9 @@ export function ModelMenuList({
 				itemKey={(m) => `${m.provider}/${m.id}`}
 				searchTerms={(m) => [m.provider, m.id, m.name]}
 				compare={(a, b) => a.id.localeCompare(b.id)}
-				prioritize={vision ? (m) => m.input.includes("image") : undefined}
+				prioritize={(m) => (vision && m.input.includes("image") ? 4 : 0)
+					+ (suggestFor && isFreeTierSuggestion(suggestFor, m.provider, m.id) ? 2 : 0)
+					+ (isFreeTierModel(m.provider, m.id) ? 1 : 0)}
 				isSelected={(m) => m.id === effectiveId && m.provider === (effectiveProvider ?? m.provider)}
 				onPick={onPick}
 				searchTestid="model-search"
@@ -84,9 +92,14 @@ export function ModelMenuList({
 				empty="No models match."
 				renderItem={(m) => <>
 					<span className="flex items-center justify-between gap-2">
-						<span className="truncate text-card-foreground">{m.name}</span>
-						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER ? "Billing is determined by your Claude Code configuration; Cramsesh does not estimate it." : subscriptionLabel(`${m.provider}:${m.id}`) ? "Subscription connection" : m.cost ? "USD per 1M tokens in/out" : "Price unavailable"}>
-							{m.provider === CLAUDE_CODE_PROVIDER ? "CLI billing" : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost)}
+						<span className="flex min-w-0 items-center gap-1.5">
+							<span className="truncate text-card-foreground">{m.name}</span>
+							{suggestFor && isFreeTierSuggestion(suggestFor, m.provider, m.id) && (
+								<span data-testid="model-suggested" className="shrink-0 rounded-sm border border-border px-1 text-[10px] text-muted-foreground">Suggested</span>
+							)}
+						</span>
+						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER ? "Billing is determined by your Claude Code configuration; Cramsesh does not estimate it." : subscriptionLabel(`${m.provider}:${m.id}`) ? "Subscription connection" : isFreeTierModel(m.provider, m.id) ? FREE_TIER_TITLE : m.cost ? "USD per 1M tokens in/out" : "Price unavailable"}>
+							{m.provider === CLAUDE_CODE_PROVIDER ? "CLI billing" : subscriptionLabel(`${m.provider}:${m.id}`) ?? (isFreeTierModel(m.provider, m.id) ? "Free" : priceLabel(m.cost))}
 						</span>
 					</span>
 					<span className="flex items-center justify-between gap-2 text-muted-foreground">

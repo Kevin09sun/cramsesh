@@ -15,10 +15,10 @@ export function SearchMenuList<T>({
 	itemKey: (item: T) => string;
 	searchTerms: (item: T) => string[];
 	compare?: (a: T, b: T) => number;
-	/** Optional grouping key: items it answers true for sort ahead of the
-	 *  rest, fuzzy rank still deciding within each group (a stable partition,
+	/** Optional grouping key: items with a higher rank (true > false) sort
+	 *  ahead of the rest, fuzzy rank still deciding within each group (a stable partition,
 	 *  never a filter — nothing is hidden). */
-	prioritize?: (item: T) => boolean;
+	prioritize?: (item: T) => boolean | number;
 	isSelected: (item: T) => boolean;
 	onPick: (item: T) => void;
 	renderItem: (item: T) => ReactNode;
