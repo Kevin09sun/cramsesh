@@ -20,6 +20,7 @@ import { afterEach, test } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ReadinessView } from "../components/test-prep/readiness-view.tsx";
+import { SweepStatusCard } from "../components/test-prep/sweep-status.tsx";
 import type { ChatSummary, PendingAdditions, TestRecord } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -198,6 +199,16 @@ function buttonByText(text: string): HTMLButtonElement | undefined {
 	return [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
 		button.textContent?.includes(text),
 	);
+}
+
+/** Render one element with no API underneath (the status panel is pure). */
+async function mountNode(element: React.ReactElement) {
+	host = document.createElement("div");
+	document.body.append(host);
+	root = createRoot(host);
+	await act(async () => {
+		root!.render(element);
+	});
 }
 
 test("renders the overall count-based readiness and each section's solid/total", async () => {
@@ -515,6 +526,108 @@ test("promoting a left-out item posts its id", async () => {
 	const post = seen.find((request) => request.method === "POST" && request.url === "/api/tests/test_1/left-out");
 	assert.ok(post, "promoting posts to left-out");
 	assert.deepEqual(post!.body, { itemId: "lo_1" });
+});
+
+test("a running re-sweep shows a large status panel with the current activity", async () => {
+	await mount({
+		test: record({
+			folder: "materials",
+			sweep: {
+				status: "running",
+				activity: "Reading chapter-3.pdf",
+				startedAt: "2026-11-21T12:00:00.000Z",
+				fileHashes: {},
+			},
+		}),
+	});
+
+	const panel = document.querySelector('[data-testid="sweep-status"]');
+	assert.ok(panel, "the status panel renders while a sweep runs");
+	const text = panel!.textContent ?? "";
+	assert.match(text, /Re-sweep in progress/);
+	assert.match(text, /Cramsesh is reading your materials/);
+	assert.match(text, /Reading chapter-3\.pdf/, "the current file is named");
+	assert.match(document.querySelector('[data-testid="resweep-folder"]')?.textContent ?? "", /Re-sweeping…/);
+});
+
+test("clicking Re-sweep shows the status panel", async () => {
+	await mount({ test: record({ folder: "materials" }) });
+	const button = document.querySelector<HTMLButtonElement>('[data-testid="resweep-folder"]');
+	assert.ok(button, "the header offers Re-sweep folder");
+
+	await act(async () => button!.click());
+
+	assert.ok(document.querySelector('[data-testid="sweep-status"]'), "the panel appears with the launch");
+	assert.match(button!.textContent ?? "", /Re-sweeping…/);
+});
+
+test("a finished re-sweep this page started reports the new points", async () => {
+	await mountNode(
+		<SweepStatusCard
+			sweep={{
+				status: "done",
+				startedAt: "2026-11-21T12:00:00.000Z",
+				finishedAt: "2026-11-21T12:05:00.000Z",
+				fileHashes: {},
+				coverage: {
+					files: 3,
+					pages: 10,
+					visionPages: 0,
+					unsupported: [],
+					unreadable: [],
+					empty: [],
+					removed: [],
+					lastResweep: { at: "2026-11-21T12:05:00.000Z", files: 2 },
+				},
+			}}
+			additions={ADDITIONS}
+			reportFinish
+		/>,
+	);
+
+	const text = document.querySelector('[data-testid="sweep-status"]')?.textContent ?? "";
+	assert.match(text, /Re-sweep finished/);
+	assert.match(text, /3 new points found/);
+});
+
+test("a re-sweep that found no new files says so", async () => {
+	await mountNode(
+		<SweepStatusCard
+			sweep={{
+				status: "done",
+				startedAt: "2026-11-21T12:00:00.000Z",
+				fileHashes: {},
+				coverage: {
+					files: 0,
+					pages: 0,
+					visionPages: 0,
+					unsupported: [],
+					unreadable: [],
+					empty: [],
+					removed: [],
+					lastResweep: { at: "2026-11-21T12:05:00.000Z", files: 0 },
+				},
+			}}
+			reportFinish
+		/>,
+	);
+
+	const text = document.querySelector('[data-testid="sweep-status"]')?.textContent ?? "";
+	assert.match(text, /No new material found/);
+});
+
+test("a finished sweep found on load stays quiet", async () => {
+	await mountNode(
+		<SweepStatusCard
+			sweep={{
+				status: "done",
+				startedAt: "2026-11-21T12:00:00.000Z",
+				fileHashes: {},
+			}}
+		/>,
+	);
+
+	assert.equal(document.querySelector('[data-testid="sweep-status"]'), null);
 });
 
 test("the coverage line carries the last re-sweep's file count", async () => {
