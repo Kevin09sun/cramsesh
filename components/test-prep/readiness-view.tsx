@@ -13,6 +13,7 @@ import { CoverageLine } from "@/components/test-prep/coverage-line";
 import { LeftOutList } from "@/components/test-prep/left-out-list";
 import { PlanEditor } from "@/components/test-prep/plan-editor";
 import { ResweepAdditionsCard } from "@/components/test-prep/resweep-additions-card";
+import { SweepStatusCard } from "@/components/test-prep/sweep-status";
 import { Button } from "@/components/ui/button";
 import { readiness, readinessPercent, formatStudySpan } from "@/src/core";
 import type { ChatSummary, LeftOutItem, PlanDraftSection, PointStatus, TestRecord } from "@/src/core";
@@ -99,6 +100,9 @@ export function ReadinessView({
 	// here is followed locally from the moment its sweep launch is accepted.
 	const [chosenFolder, setChosenFolder] = useState<string | null>(null);
 	const [choosing, setChoosing] = useState(false);
+	// This page watched the current re-sweep: its finish is worth reporting.
+	// An old finished run found on load leaves the page quiet.
+	const [reportSweepFinish, setReportSweepFinish] = useState(initialTest.sweep?.status === "running");
 
 	const ready = readiness(test);
 	const totals = ready.sections.reduce(
@@ -250,6 +254,7 @@ export function ReadinessView({
 					typeof payload?.error === "string" ? payload.error : "The re-sweep could not start.",
 				);
 			}
+			setReportSweepFinish(true);
 			await refreshSweep();
 			return true;
 		} catch (reason) {
@@ -305,6 +310,8 @@ export function ReadinessView({
 				);
 			}
 			setTest((await response.json()) as TestRecord);
+			// The review is done; the finish panel has nothing left to report.
+			setReportSweepFinish(false);
 		} catch (reason) {
 			setError(errorText(reason, "The additions could not be saved."));
 		} finally {
@@ -354,8 +361,60 @@ export function ReadinessView({
 								<span data-testid="test-study-time"> · {formatStudySpan(studyMs)} studied</span>
 							)}
 						</p>
-					</div>
-					<div className="flex flex-wrap gap-2">
+					)}
+				</div>
+				<div className="flex shrink-0 flex-wrap gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						data-testid="edit-plan"
+						disabled={starting}
+						onClick={() => {
+							setError(null);
+							setEditing((current) => !current);
+						}}
+					>
+						{editing ? "Close editor" : "Edit plan"}
+					</Button>
+					{test.planConfirmed && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							data-testid="open-cheat-sheet"
+							disabled={starting}
+							onClick={() => go(`/tests/${test.id}/cheat-sheet`)}
+						>
+							Cheat sheet
+						</Button>
+					)}
+					{folder ? (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							data-testid="resweep-folder"
+							disabled={resweepDisabled}
+							title={resweepTitle}
+							onClick={() => void resweep()}
+						>
+							{sweepRunning ? "Re-sweeping…" : "Re-sweep folder"}
+						</Button>
+					) : null}
+					{folder ? (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							data-testid="change-folder"
+							disabled={choosing || sweepRunning || pendingAdditions !== undefined}
+							title={changeFolderTitle}
+							onClick={() => void chooseFolder()}
+						>
+							Change folder…
+						</Button>
+					) : (
 						<Button
 							type="button"
 							variant="outline"
@@ -441,6 +500,10 @@ export function ReadinessView({
 					</p>
 				)}
 			</div>
+
+			{sweep && (
+				<SweepStatusCard sweep={sweep} additions={pendingAdditions} reportFinish={reportSweepFinish} />
+			)}
 
 			{sweep?.coverage && (
 				<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
