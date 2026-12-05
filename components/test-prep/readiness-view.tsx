@@ -341,25 +341,25 @@ export function ReadinessView({
 
 	return (
 		<div className="space-y-6">
-			<div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-				<div className="min-w-0">
-					<h1 className="font-title text-3xl tracking-tight">{test.title}</h1>
-					<p className="mt-1 text-sm text-muted-foreground">
-						Ready:{" "}
-						<span className="text-lg font-semibold tabular-nums text-foreground">{percent}%</span>
-						{totals.total > 0 && (
-							<span>
-								{" "}
-								· {totals.solid}/{totals.total} points solid
-							</span>
-						)}
-						{studyMs > 0 && (
-							<span data-testid="test-study-time"> · {formatStudySpan(studyMs)} studied</span>
-						)}
-					</p>
-					{folder && (
-						<p data-testid="test-folder" className="mt-1 break-all text-xs text-muted-foreground">
-							Files: {folder}
+			<div className="space-y-1">
+				{/* Title and actions wrap onto separate lines instead of squeezing
+				 *  the text into a one-character column when the buttons are
+				 *  wider than what is left of the row. */}
+				<div className="flex flex-wrap items-start justify-between gap-3">
+					<div className="min-w-0">
+						<h1 className="font-title text-3xl tracking-tight break-words">{test.title}</h1>
+						<p className="mt-1 text-sm text-muted-foreground">
+							Ready:{" "}
+							<span className="text-lg font-semibold tabular-nums text-foreground">{percent}%</span>
+							{totals.total > 0 && (
+								<span>
+									{" "}
+									· {totals.solid}/{totals.total} points solid
+								</span>
+							)}
+							{studyMs > 0 && (
+								<span data-testid="test-study-time"> · {formatStudySpan(studyMs)} studied</span>
+							)}
 						</p>
 					)}
 				</div>
@@ -419,29 +419,86 @@ export function ReadinessView({
 							type="button"
 							variant="outline"
 							size="sm"
-							data-testid="choose-folder"
-							disabled={choosing}
-							onClick={() => void chooseFolder()}
-						>
-							Choose folder…
-						</Button>
-					)}
-					{test.planConfirmed ? (
-						<Button
-							type="button"
-							size="sm"
-							data-testid="continue-test"
+							data-testid="edit-plan"
 							disabled={starting}
-							onClick={() => void start()}
+							onClick={() => {
+								setError(null);
+								setEditing((current) => !current);
+							}}
 						>
-							{starting ? "Starting…" : "Continue where I left off"}
+							{editing ? "Close editor" : "Edit plan"}
 						</Button>
-					) : (
-						<p className="self-center text-sm text-muted-foreground">
-							Plan awaiting review — confirm it in the chat.
-						</p>
-					)}
+						{test.planConfirmed && (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								data-testid="open-cheat-sheet"
+								disabled={starting}
+								onClick={() => go(`/tests/${test.id}/cheat-sheet`)}
+							>
+								Cheat sheet
+							</Button>
+						)}
+						{folder ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								data-testid="resweep-folder"
+								disabled={resweepDisabled}
+								title={resweepTitle}
+								onClick={() => void resweep()}
+							>
+								{sweepRunning ? (sweep?.activity ?? "Re-sweeping…") : "Re-sweep folder"}
+							</Button>
+						) : null}
+						{folder ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								data-testid="change-folder"
+								disabled={choosing || sweepRunning || pendingAdditions !== undefined}
+								title={changeFolderTitle}
+								onClick={() => void chooseFolder()}
+							>
+								Change folder…
+							</Button>
+						) : (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								data-testid="choose-folder"
+								disabled={choosing}
+								onClick={() => void chooseFolder()}
+							>
+								Choose folder…
+							</Button>
+						)}
+						{test.planConfirmed ? (
+							<Button
+								type="button"
+								size="sm"
+								data-testid="continue-test"
+								disabled={starting}
+								onClick={() => void start()}
+							>
+								{starting ? "Starting…" : "Continue where I left off"}
+							</Button>
+						) : (
+							<p className="self-center text-sm text-muted-foreground">
+								Plan awaiting review — confirm it in the chat.
+							</p>
+						)}
+					</div>
 				</div>
+				{folder && (
+					<p data-testid="test-folder" className="break-all text-xs text-muted-foreground">
+						Files: {folder}
+					</p>
+				)}
 			</div>
 
 			{sweep && (
