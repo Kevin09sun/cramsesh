@@ -270,9 +270,11 @@ export function CourseView({
 
 	return (
 		<div className="space-y-6">
-			<div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+			{/* The actions wrap below the title instead of squeezing it into a
+			 *  narrow column when the row is tight. */}
+			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="min-w-0">
-					<h1 className="font-title text-3xl tracking-tight">{course.title}</h1>
+					<h1 className="font-title text-3xl tracking-tight break-words">{course.title}</h1>
 					<p className="mt-1 text-sm text-muted-foreground">
 						Ready:{" "}
 						<span className="text-lg font-semibold tabular-nums text-foreground">{percent}%</span>
@@ -288,7 +290,7 @@ export function CourseView({
 					</p>
 				</div>
 				{course.planConfirmed && (
-					<div className="shrink-0">
+					<div className="flex flex-wrap gap-2">
 						<Button
 							type="button"
 							variant="outline"
