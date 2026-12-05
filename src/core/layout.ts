@@ -377,15 +377,17 @@ export function createGraphSimulation(
 		// follow-up): the central pole is horizontal-ONLY for EVERY node —
 		// structured (the depth force owns y) and orphan/imp alike (an
 		// unstructured node has no row to sit on and no pole to sag
-		// toward; its y is free). RADIAL: orphans keep the full regular
-		// pull; structured nodes get nothing (the rings own the radius).
+		// toward; its y is free). RADIAL: nobody gets the center pull — the
+		// rings own the radius, and orphans are anchored on an outer
+		// loose-notes band by the depth force (issue #44: they used to be
+		// pulled on top of the foundations).
 		const orphanMask = orphan!;
 		sim.force("gravity", (alpha: number) => {
 			for (let i = 0; i < nodes.length; i++) {
 				const n = nodes[i]!;
 				if (mode === "vertical") {
 					n.vx = (n.vx ?? 0) + (g.x - (n.x ?? 0)) * g.strength * alpha;
-				} else if (orphanMask[i]) {
+				} else if (orphanMask[i] && mode !== "radial") {
 					n.vx = (n.vx ?? 0) + (g.x - (n.x ?? 0)) * g.strength * alpha;
 					n.vy = (n.vy ?? 0) + (g.y - (n.y ?? 0)) * g.strength * alpha;
 				}
@@ -436,8 +438,10 @@ export function createGraphSimulation(
 				const py = n.y ?? 0;
 				const ux = sumX[ci]! / cnt[ci]! - px;
 				const uy = sumY[ci]! / cnt[ci]! - py;
-				if (orphan && orphan[i]) {
+				if (orphan && orphan[i] && mode !== "radial") {
 					// Orphans: full regular-view pull (see the ORPHAN RULE above).
+					// Radial is the exception: the depth force owns their radius
+					// (the loose-notes band), so only the tangential pull runs.
 					n.vx = (n.vx ?? 0) + ux * strength * alpha;
 					n.vy = (n.vy ?? 0) + uy * strength * alpha;
 				} else if (mode === "vertical") {
@@ -488,9 +492,15 @@ export function createGraphSimulation(
 			const baseR = da.baseRadius ?? 0;
 			const cx0 = c.x;
 			const cy0 = c.y;
+			// LOOSE-NOTES BAND (issue #44): an orphan has no rank, so it
+			// cannot sit on a ring — but leaving it to the regular pull piled
+			// it on top of the foundations. It collects just outside the
+			// deepest ring instead: visibly set aside from the layers.
+			let maxDepth = 0;
+			for (const d of depths.values()) if (Number.isFinite(d) && d > maxDepth) maxDepth = d;
+			const orphanRadius = baseR + (Math.ceil(maxDepth) + 1) * spacing;
 			sim.force("depth", (alpha: number) => {
 				for (let i = 0; i < nodes.length; i++) {
-					if (orphanMask?.[i]) continue;
 					const n = nodes[i]!;
 				const dx = (n.x ?? 0) - cx0;
 					const dy = (n.y ?? 0) - cy0;
@@ -499,7 +509,9 @@ export function createGraphSimulation(
 					const r = Math.hypot(dx, dy);
 					const ux = r > 1e-9 ? dx / r : 1;
 					const uy = r > 1e-9 ? dy / r : 0;
-					const target = baseR + (depths.get(n.id) ?? 0) * spacing;
+					const target = orphanMask?.[i]
+						? orphanRadius
+						: baseR + (depths.get(n.id) ?? 0) * spacing;
 					const mag = (target - r) * strength * alpha;
 					n.vx = (n.vx ?? 0) + ux * mag;
 					n.vy = (n.vy ?? 0) + uy * mag;
