@@ -43,6 +43,7 @@ import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMis
 import type { ChatStore, JobStore } from "../../core/ports.ts";
 import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
+import { isDocumentFile, runDocumentReaderAgent } from "./document-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
 import { runBrowseAgent } from "./browser-agent.ts";
@@ -189,8 +190,11 @@ interface LoopContext {
 
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
  * engine each sub-agent kind runs — the engineFor injection key. */
-/** PDFs a browse run reads, and e-book spreads it copies, at once while it goes on. */
-const FOLLOW_UPS_AT_ONCE = 3;
+/** Saved documents a browse run reads at once while it goes on: one reader
+ *  per document, so ten saves are ten reads in flight, not a queue. */
+const READS_AT_ONCE = 10;
+/** E-book spreads it copies at once (each writes a file, so a smaller bound). */
+const COPIES_AT_ONCE = 3;
 /** The question each PDF saved outside Tests mode is read with (owner-approved, 2026-12-01). */
 export const BROWSE_READING_QUESTION =
 	"Summarize this file for a tutor who will teach from it: what it covers, its key ideas and terms, and any problems or questions in it, with page numbers.";
@@ -781,7 +785,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 		let followUps: ReturnType<typeof browseFollowUps> | undefined;
 		try {
-			followUps = browseFollowUps(loop, save);
+			// A reader's progress line may only take the activity line once the
+			// browsing agent is done: while it works, its actions are the story.
+			let browsing = true;
+			const readActivity = (line: string): void => { if (!browsing) onActivity(line); };
+			followUps = browseFollowUps(loop, save, readActivity);
 			jobStore.updateJob(jobId, { activity: "Starting the browser" });
 			const outcome = await runBrowseAgent({
 				engine: model,
@@ -798,6 +806,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				onSaved: followUps.add,
 				...(followUps.canCopy ? { onPagesCaptured: followUps.capture } : {}),
 			});
+			browsing = false;
 			if (followUps.pending() > 0 && stillRunning(jobId)) jobStore.updateJob(jobId, { activity: "Reading the saved files" });
 			const done = await followUps.finish();
 			const saved = [...outcome.saved, ...done.copiedItems];
@@ -827,17 +836,20 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	}
 
 	/**
-	 * Work that runs beside a browse run (owner, 2026-12-01), each kind a few
-	 * at a time: in Tests mode each saved file is read into the test's sweep
-	 * (its reader, its cache) so the sweep afterwards starts at extraction;
-	 * elsewhere each saved PDF is read on the PDF reader's engine and the
-	 * reading comes back with the report. Each captured e-book spread is
-	 * copied into a problems file. Usage counts under the browse job, as the
-	 * sweep counts its reader and extractor. Without a usable reader engine
-	 * there are no readings (the tutor can still read the files) and no copier
-	 * (the agent copies pages itself).
+	 * Work that runs beside a browse run (owner, 2026-12-01; one reader per
+	 * document, issue #42): in Tests mode each saved file is read into the
+	 * test's sweep (its reader, its cache) so the sweep afterwards starts at
+	 * extraction; elsewhere every saved document gets its own reader — the
+	 * PDF agent for PDFs, the document reader for slides, Word files, notes
+	 * and scans — and all of them run side by side, so ten saves are ten
+	 * readers, not one long pass. Each reading comes back with the report,
+	 * named after its file and grouped on the card. Each captured e-book
+	 * spread is copied into a problems file. Usage counts under the browse
+	 * job, as the sweep counts its reader and extractor. Without a usable
+	 * reader engine there are no readings (the tutor can still read the
+	 * files) and no copier (the agent copies pages itself).
 	 */
-	function browseFollowUps(loop: LoopContext, save: SaveTarget | null) {
+	function browseFollowUps(loop: LoopContext, save: SaveTarget | null, activity: (line: string) => void) {
 		const engine = pickEngine("pdf");
 		const usable = engine !== undefined && (deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT.pdfReader) ?? null) === null;
 		const sweepReader = save?.sweep ? deps.engineFor?.("sweepReader") : undefined;
@@ -862,8 +874,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				}
 			};
 		};
-		const readTurn = inTurns(FOLLOW_UPS_AT_ONCE);
-		const copyTurn = inTurns(FOLLOW_UPS_AT_ONCE);
+		const readTurn = inTurns(READS_AT_ONCE);
+		const copyTurn = inTurns(COPIES_AT_ONCE);
 		const readings: Array<Promise<BrowseReading>> = [];
 		const copies: Array<Promise<{ copy: BrowseCopy; item: SavedItem } | { failed: string } | null>> = [];
 		const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -884,14 +896,38 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					}));
 					return;
 				}
-				if (!usable || !/\.pdf$/i.test(item.path)) return;
-				const question = BROWSE_READING_QUESTION;
-				readings.push(
-					readTurn(() => runPdfReaderAgent({ path: item.path, question }, { engine, abortSignal: controller.signal, chatId: loop.chatId, onUsage })).then(
-						(result) => ({ path: item.path, brief: result.brief }),
-						(error: unknown) => ({ path: item.path, brief: `PDF failed: ${reasonOf(error)}` }),
-					),
-				);
+				if (!usable) return;
+				activity(`Reading ${item.name}`);
+				const read = /\.pdf$/i.test(item.path)
+					? readTurn(() =>
+							runPdfReaderAgent(
+								{ path: item.path, question: BROWSE_READING_QUESTION },
+								{
+									engine,
+									abortSignal: controller.signal,
+									chatId: loop.chatId,
+									onUsage,
+									// The file's name rides every step, so the live line
+									// says WHICH document is being read.
+									onActivity: (line: string) => activity(`Reading ${item.name} — ${line}`),
+								},
+							),
+						).then(
+							(result) => ({ path: item.path, name: item.name, brief: result.brief }),
+							(error: unknown) => ({ path: item.path, name: item.name, brief: `PDF failed: ${reasonOf(error)}` }),
+						)
+					: isDocumentFile(item.path)
+						? readTurn(() =>
+								runDocumentReaderAgent(
+									{ path: item.path },
+									{ engine, abortSignal: controller.signal, chatId: loop.chatId, onUsage, onActivity: activity },
+								),
+							).then(
+								(result) => ({ path: item.path, name: item.name, brief: result.brief }),
+								(error: unknown) => ({ path: item.path, name: item.name, brief: `Reading failed: ${reasonOf(error)}` }),
+							)
+						: undefined;
+				if (read) readings.push(read);
 			},
 			capture: (capture: PageCapture): void => {
 				if (!canCopy || !save || !saveCopy) return;
