@@ -19,6 +19,7 @@
 
 import type { CallUsage, EmissionStats, ExtractionRunUsage } from "./contracts.ts";
 import { sumSteps, isSubscriptionModel, subscriptionLabels, type CallPricer } from "./prices.ts";
+import { isFreeTierQualified } from "./free-tier.ts";
 
 /** One pipeline stage's cumulative cost across every run. */
 export interface StageCost {
@@ -56,6 +57,9 @@ export interface RecentRun {
 
 /** The cost pill's whole payload: stage totals + recent runs. */
 export interface GraphCostSummary {
+	/** True when any run used a Gemini free-tier model (its dollars are an
+	 *  estimate at paid rates). */
+	usedFreeTier?: boolean;
 	subscriptionRuns?: number;
 	subscriptionProviders?: string[];
 	/** Inferred USD across all priced stages of all runs. */
@@ -125,9 +129,11 @@ export function graphCostSummary(input: CostSummaryInput, price: CallPricer): Gr
 	const extraction = emptyStage();
 	const audit = emptyStage();
 	const runs: RecentRun[] = [];
+	let usedFreeTier = false;
 
 	const foldExtractionRun = (run: ExtractionRunUsage, title: string) => {
 		const stages = run.stages ?? { extractor: { model: "unknown", steps: [] }, auditor: { model: "unknown", steps: [] } };
+		if (isFreeTierQualified(stages.extractor.model) || isFreeTierQualified(stages.auditor.model)) usedFreeTier = true;
 		// Per-stage: tokens always count; dollars only when priced.
 		extraction.runs++;
 		mergeTokens(extraction.tokens, stages.extractor.steps);
@@ -183,6 +189,7 @@ export function graphCostSummary(input: CostSummaryInput, price: CallPricer): Gr
 	const unpricedRuns = runs.filter((r) => r.dollars === null && (r.subscriptionRuns ?? 0) < 2).length;
 	const subscriptionRuns = (extraction.subscriptionRuns ?? 0) + (audit.subscriptionRuns ?? 0);
 	return {
+		...(usedFreeTier ? { usedFreeTier } : {}),
 		...(subscriptionRuns ? { subscriptionRuns, subscriptionProviders: [...new Set([...(extraction.subscriptionProviders ?? []), ...(audit.subscriptionProviders ?? [])])] } : {}),
 		totalDollars: extraction.dollars + audit.dollars,
 		unpricedRuns,

@@ -754,6 +754,7 @@ export function AgentSection({
 											effectiveId={modelId}
 											effectiveProvider={provider}
 											vision={slot === "vision"}
+											suggestFor={slot}
 											onPick={(entry) => {
 												// Auto-populate (chunk 2, owner: "populate everywhere"): the
 												// fresh pick writes a level — the stored one rides as-is

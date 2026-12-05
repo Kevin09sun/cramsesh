@@ -68,6 +68,7 @@ See the [documentation index](docs/README.md) for all guides, [development](docs
 
 ## Your keys, your data
 
+- **Start free.** No AI subscription needed: a free Google Gemini key covers every model slot, within Google's free-tier limits. See [Start free](docs/getting-started.md#start-free).
 - **Your keys and models.** There is no Cramsesh subscription or markup. Use provider API keys, supported subscription connections in the desktop app, an installed [Claude Code CLI](docs/claude-code.md), or a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a local model server. Billing depends on your provider, CLI configuration, subscription, or local setup.
 - **Local storage.** Your chats, graph, settings and API keys live on your machine. Learning records are plain files you can inspect. Cramsesh's browsing Chrome keeps its sign-in cookies in a profile in your computer's local app-data folder, outside the synced data folder.
 - **External services.** Models run through your configured providers. Model requests send the context needed for the task; web lookups, background research, class-site browsing and dictation also contact external services. Local storage does not mean offline processing.

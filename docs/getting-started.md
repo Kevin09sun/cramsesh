@@ -11,6 +11,15 @@ Open **Settings → Providers** and configure a connection:
 - **[Claude Code](claude-code.md):** use a separately installed and authenticated CLI. Its own configuration controls routing and billing; this is not a subscription-only guarantee.
 - **[Custom endpoint](custom-providers.md):** connect one OpenAI-compatible server, including a local model server. Cramsesh does not install or download models.
 
+### Start free
+
+No AI subscription? The setup screen's **Get a free key** opens Google AI Studio. Sign in with a Google account, create a Gemini API key (no card needed), and paste it into setup. Gemini models with a free tier show **Free** in the model pickers, and each slot marks a **Suggested** one: Gemini 3.6 Flash for Strong and Vision, Gemini 3.5 Flash-Lite for Cheap.
+
+- Free use has per-minute and daily limits; Google shows yours in AI Studio. When a limit is hit or a model is overloaded, the tutor says so: wait a minute, try again the next day, or pick another model.
+- On the free tier Google may have people read what you send and use it to improve its products. Don't include personal details. Turning on billing for the key stops that, and then Google's standard rates apply.
+- Google's terms require Gemini API users to be 18 or older.
+- Session and graph costs stay estimates at paid rates; free-tier use isn't charged.
+
 Choose **Strong**, **Cheap**, and **Vision** models in Settings. There are no factory model selections. New sessions start with Strong; background roles use their assigned slots or role overrides. A model selected inside an existing session belongs to that session and does not change background-role choices.
 
 Every conversation tutor — Teach (including the opening assessment), Practice and Test prep — can search the web and read a page inside its own reply when it is unsure of a fact or the answer may have changed. A **web search** switch under Settings → Agent turns this off without affecting background research. Optional web search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama search; configure a key for the engine you want to use under **Settings → Providers → Search**. Without a search key a tutor can still read a page it is given, and background research can still fetch known URLs; a PDF on the web goes through background research. Dictation has its own service key below.

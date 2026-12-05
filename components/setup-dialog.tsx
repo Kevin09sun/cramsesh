@@ -40,7 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
 import type React from "react";
-import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
+import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER, FREE_TIER_PROVIDER, GEMINI_FREE_KEY_URL } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
@@ -160,6 +160,7 @@ export function SetupKeysBody({
 }) {
 	return (
 		<div className="flex flex-col gap-3 px-6 py-5" data-testid="setup-stage-keys">
+			<StartFree providers={providers} onPick={onPick} />
 			<p className="text-xs text-muted-foreground">
 				Choose your AI provider and paste its API key. You’ll pick your models next.
 			</p>
@@ -227,6 +228,32 @@ export function SetupKeysBody({
 			</div>
 			<div className="mt-2 border-t border-border/60 pt-4"><h3 className="mb-3 font-ui text-xs text-muted-foreground">Subscriptions</h3><SubscriptionConnections setup /></div>
 		</div>
+	);
+}
+
+/** The free route for students without an AI subscription: Google's free
+ *  Gemini key. The link opens Google's key page and picks Google here, so
+ *  the student only pastes. */
+export function StartFree({ providers, onPick }: { providers: ProviderKeyInfo[] | undefined; onPick: (p: ProviderKeyInfo) => void }) {
+	const google = providers?.find((p) => p.id === FREE_TIER_PROVIDER);
+	if (!google) return null;
+	return (
+		<section data-testid="setup-start-free" className="flex max-w-[26rem] flex-col gap-2 rounded-md border border-border p-3">
+			<h3 className="font-ui text-sm text-foreground">No AI subscription? Start free with Google Gemini</h3>
+			<p className="text-xs text-muted-foreground">
+				Free with a Google account, no card needed. Free use has daily limits, and Google may read and use what you send to improve its products, so don’t include personal details.
+			</p>
+			<a
+				href={GEMINI_FREE_KEY_URL}
+				target="_blank"
+				rel="noreferrer"
+				data-testid="setup-start-free-link"
+				onClick={() => onPick(google)}
+				className="self-start rounded-sm border border-border bg-background px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
+			>
+				Get a free key
+			</a>
+		</section>
 	);
 }
 
@@ -553,6 +580,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 														effectiveId={entry?.id}
 														effectiveProvider={entry?.provider}
 														vision={slot === "vision"}
+														suggestFor={slot}
 														onPick={(m) => {
 															editedSlots.current.add(slot);
 															setPicked((prev) => ({ ...prev, [slot]: m }));
