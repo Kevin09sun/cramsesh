@@ -244,6 +244,38 @@ describe("depths over the LOGICAL graph (physics arc, owner 2026-09-30)", () => 
 		assert.ok(Math.abs(pos.get("lonely")!.y - 400) < 5, `lonely y free (got ${pos.get("lonely")!.y.toFixed(1)})`);
 	});
 
+	it("RADIAL mode: an orphan collects on the loose-notes band outside the deepest ring (issue #44)", () => {
+		const mk = (id: string, x: number, y: number) => ({ id, x, y });
+		// A three-level chain: a → b → c, so maxDepth = 2. With baseRadius
+		// 100 and spacing 100 the orphan's band sits at 100 + (2+1)*100 = 400.
+		const sim = createGraphSimulation(
+			[mk("a", 100, 0), mk("b", 200, 0), mk("c", 300, 0), mk("lonely", 0, 1)],
+			[
+				{ from: "a", to: "b" },
+				{ from: "b", to: "c" },
+			],
+			{
+				depthAnchor: { mode: "radial", strength: 1, spacing: 100, baseRadius: 100 },
+				logicalEdges: [
+					{ from: "a", to: "b" },
+					{ from: "b", to: "c" },
+				],
+				gravity: { x: 0, y: 0, strength: 0.1 },
+				chargeStrength: 0,
+				linkStrength: 0.05,
+			},
+		);
+		for (let i = 0; i < 600; i++) sim.tick();
+		const pos = new Map((sim.nodes() as unknown as { id: string; x: number; y: number }[]).map((n) => [n.id, n]));
+		const r = Math.hypot(pos.get("lonely")!.x, pos.get("lonely")!.y);
+		assert.ok(Math.abs(r - 400) < 40, `lonely sits on the outer band (got r=${r.toFixed(1)}, want 400)`);
+		// Structured nodes stay on their rings: a ≈ 100, c ≈ 300.
+		const ra = Math.hypot(pos.get("a")!.x, pos.get("a")!.y);
+		const rc = Math.hypot(pos.get("c")!.x, pos.get("c")!.y);
+		assert.ok(Math.abs(ra - 100) < 40, `a on the base ring (got r=${ra.toFixed(1)})`);
+		assert.ok(Math.abs(rc - 300) < 40, `c on the deepest ring (got r=${rc.toFixed(1)})`);
+	});
+
 	it("the IMP MIDPOINT ANCHOR: the junction pins halfway between premises and conclusion (owner, 2026-09-30)", () => {
 		const mk = (id: string, x: number, y: number) => ({ id, x, y });
 		const sim = createGraphSimulation(
@@ -469,7 +501,7 @@ describe("depthAnchor force", () => {
 		assert.ok(Math.abs(loner.x!) < 60, `the orphan still converges on the pole horizontally (x=${loner.x!.toFixed(0)})`);
 	});
 
-	it("radial: orphans are exempt — they gather at the center, not on the base ring", () => {
+	it("radial: orphans are exempt — they gather on the outer loose-notes band, not on a depth ring (issue #44)", () => {
 		const ns = [
 			{ id: "base", x: 0, y: 0 },
 			{ id: "mid", x: 10, y: 0 },
@@ -485,6 +517,8 @@ describe("depthAnchor force", () => {
 			return Math.hypot(n.x!, n.y!);
 		};
 		assert.ok(Math.abs(r("base") - 150) < 40, `base sits on the base ring (r=${r("base").toFixed(0)})`);
-		assert.ok(r("loner") < 60, `the orphan follows gravity to the center, not the ring (r=${r("loner").toFixed(0)})`);
+		// base→mid makes maxDepth 1, so the band sits at 150 + (1+1)·80 = 310:
+		// outside every layer, visibly set aside from the structure.
+		assert.ok(Math.abs(r("loner") - 310) < 40, `the orphan sits on the loose-notes band (r=${r("loner").toFixed(0)}, want 310)`);
 	});
 });

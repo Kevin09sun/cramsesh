@@ -13,7 +13,8 @@ import assert from "node:assert/strict";
 import { describe, it, it as test } from "node:test";
 import {
 	applyClusterLabels,
-	arrowGeometry,
+	curvedArrowGeometry,
+	edgeBow,
 	isImpNodeId,
 	boxBlurRound,
 	fitTransform,
@@ -117,50 +118,53 @@ describe("fitTransform", () => {
 	});
 });
 
-describe("arrowGeometry", () => {
-	test("the tip lands exactly on the target disc edge", () => {
-		const g = arrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 6, 6, 5);
-		assert.ok(g, "non-degenerate edge");
-		assert.ok(Math.abs(g!.tip.x - 94) < 1e-9 && Math.abs(g!.tip.y) < 1e-9);
+describe("curvedArrowGeometry (the start-screen curve, issue #44)", () => {
+	test("a zero bow is the old straight shaft: endpoints trimmed off the discs", () => {
+		const g = curvedArrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 6, 6, 5, 0)!;
+		assert.ok(Math.abs(g.from.x - 6) < 1e-9 && Math.abs(g.from.y) < 1e-9);
+		assert.ok(Math.abs(g.to.x - 94) < 1e-9 && Math.abs(g.to.y) < 1e-9);
+		assert.deepEqual(g.control, { x: 50, y: 0 });
+		assert.ok(Math.abs(g.head!.tip.x - 94) < 1e-9); // tip on the target disc edge
 	});
 
-	test("the shaft starts outside the source disc", () => {
-		const g = arrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 6, 6, 5)!;
-		assert.ok(Math.abs(g.shaftFrom.x - 6) < 1e-9 && Math.abs(g.shaftFrom.y) < 1e-9);
-		// Shaft ends at the head base; head is drawn from base to tip.
-		assert.ok(Math.abs(g.shaftTo.x - 89) < 1e-9);
-	});
-
-	test("the head triangle is symmetric around the shaft axis (0.8x wideness)", () => {
-		const g = arrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 6, 6, 5)!;
-		// halfW = 0.4 x headLength = 2; both base corners share x, mirrored y.
-		assert.ok(Math.abs(Math.abs(g.left.y) - 2) < 1e-9 && Math.abs(Math.abs(g.right.y) - 2) < 1e-9);
-		assert.ok(Math.abs(g.left.y + g.right.y) < 1e-9); // mirror
-		assert.ok(Math.abs(g.left.x - g.right.x) < 1e-9);
-	});
-
-	test("works at arbitrary angles (diagonal stays normalized)", () => {
-		const a = { x: 0, y: 0 };
-		const b = { x: 60, y: 80 }; // len 100, dir (0.6, 0.8)
-		const g = arrowGeometry(a, b, 10, 10, 8)!;
-		assert.ok(Math.abs(g.tip.x - (60 - 0.6 * 10)) < 1e-9 && Math.abs(g.tip.y - (80 - 0.8 * 10)) < 1e-9);
-	});
-
-	test("null for coincident endpoints (never a NaN arrow)", () => {
-		assert.equal(arrowGeometry({ x: 5, y: 5 }, { x: 5, y: 5 }, 6, 6, 5), null);
-	});
-
-	// The rendering arc's geometry laws (owner, 2026-09-30): an edge INTO
-	// an imp point is drawn with toRadius 0 (headless, terminates at the
-	// center); an edge OUT of one with fromRadius 0 (starts at the center).
-	test("toRadius 0 — the tip lands exactly at the target CENTER (headless convergence)", () => {
-		const g = arrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 6, 0, 5)!;
-		assert.ok(Math.abs(g.tip.x - 100) < 1e-9 && Math.abs(g.tip.y) < 1e-9, "tip = the center, past which no shaft draws");
+	test("the bow displaces the control point perpendicular to the chord", () => {
+		const g = curvedArrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 6, 6, 5, 10)!;
+		assert.ok(Math.abs(g.control.x - 50) < 1e-9);
+		assert.ok(Math.abs(g.control.y - 10) < 1e-9); // +y for a rightward edge
+		// The head turns with the curve: its tip is no longer on the x axis.
+		assert.ok(g.head!.tip.y > 0);
 	});
 
 	test("fromRadius 0 — the shaft starts exactly at the source CENTER", () => {
-		const g = arrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 0, 6, 5)!;
-		assert.ok(Math.abs(g.shaftFrom.x) < 1e-9 && Math.abs(g.shaftFrom.y) < 1e-9, "shaftFrom = the center");
+		const g = curvedArrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 0, 6, 5, 0)!;
+		assert.ok(Math.abs(g.from.x) < 1e-9 && Math.abs(g.from.y) < 1e-9);
+	});
+
+	test("a headless junction spoke ends exactly at the junction point", () => {
+		const g = curvedArrowGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 6, 0, 5, 4)!;
+		assert.equal(g.head, null);
+		assert.deepEqual(g.to, { x: 100, y: 0 });
+	});
+
+	test("null for coincident endpoints (never a NaN curve)", () => {
+		assert.equal(curvedArrowGeometry({ x: 5, y: 5 }, { x: 5, y: 5 }, 6, 6, 5, 4), null);
+	});
+});
+
+describe("edgeBow (deterministic, bounded curvature)", () => {
+	test("bounded by the ratio and the cap; short edges stay straight", () => {
+		const short = edgeBow("a", "b", 4);
+		assert.equal(short, 0); // below the 0.5-unit floor
+		for (const len of [20, 100, 400]) {
+			assert.ok(Math.abs(edgeBow("a", "b", len)) <= Math.min(len * 0.06, 10));
+		}
+	});
+
+	test("stable per edge pair, and both sides occur across the id space", () => {
+		assert.equal(edgeBow("a", "b", 100), edgeBow("a", "b", 100));
+		const signs = new Set<string>();
+		for (let i = 0; i < 40; i++) signs.add(edgeBow(`n_${i}`, `n_${i + 1}`, 100) > 0 ? "+" : "-");
+		assert.equal(signs.size, 2, "neighbouring edges bow both ways");
 	});
 });
 

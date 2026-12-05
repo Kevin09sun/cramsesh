@@ -222,11 +222,15 @@ export const DEFAULT_PHYSICS_TUNING: PhysicsTuning = {
 	gravity: INCREMENTAL_GRAVITY,
 	clusterPull: CLUSTER_PULL_STRENGTH,
 	velocityDecay: 0.4,
-	depthMode: "off",
-	// 0.8 by sweep on the real graph: 215/216 arrows read upward with
-	// organic sag (mean |dev| from level ~34u at spacing 60); 1.5 gives
-	// crisp rows (dev ~18) if the promoted default wants them.
-	depthStrength: 0.8,
+	// Radial by default (issue #44, owner-picked direction): the start
+	// screen reads as expanding layers — foundations at the center, each
+	// inference level a farther ring — instead of a flat cloud.
+	depthMode: "radial",
+	// 1.5 (issue #44): the sweep's CRISP setting (mean |dev| ~18 at spacing
+// 60). 0.8's organic sag left the promoted radial view dependent on the
+// ledger it started from — from a free layout it barely re-formed. The
+// stronger pull makes the layers an actual destination, not a mood.
+	depthStrength: 1.5,
 	depthSpacing: 60,
 	depthBaseRadius: 220,
 };
@@ -243,7 +247,16 @@ export function sanitizePhysicsTuning(input: Partial<PhysicsTuning> | null | und
 		gravity: Math.min(Math.max(num(input?.gravity, d.gravity), GRAVITY_RANGE.min), GRAVITY_RANGE.max),
 		clusterPull: Math.min(Math.max(num(input?.clusterPull, d.clusterPull), 0), CLUSTER_PULL_RANGE.max),
 		velocityDecay: Math.min(Math.max(num(input?.velocityDecay, d.velocityDecay), VELOCITY_DECAY_RANGE.min), VELOCITY_DECAY_RANGE.max),
-		depthMode: input?.depthMode === "vertical" || input?.depthMode === "radial" ? input.depthMode : "off",
+		// Absent (old stored files, fresh records) → the default. An
+		// explicit unknown value still degrades to "off" — only the three
+		// known modes are ever honored, and a corrupted file must not
+		// silently turn layering on.
+		depthMode:
+			input?.depthMode === undefined
+				? d.depthMode
+				: input.depthMode === "vertical" || input.depthMode === "radial" || input.depthMode === "off"
+					? input.depthMode
+					: "off",
 		depthStrength: Math.min(Math.max(num(input?.depthStrength, d.depthStrength), DEPTH_STRENGTH_RANGE.min), DEPTH_STRENGTH_RANGE.max),
 		depthSpacing: Math.min(Math.max(num(input?.depthSpacing, d.depthSpacing), DEPTH_SPACING_RANGE.min), DEPTH_SPACING_RANGE.max),
 		depthBaseRadius: Math.min(Math.max(num(input?.depthBaseRadius, d.depthBaseRadius), DEPTH_BASE_RADIUS_RANGE.min), DEPTH_BASE_RADIUS_RANGE.max),
@@ -323,7 +336,7 @@ export const LINK_DISTANCE_RANGE = { min: 10, max: 160 } as const; // gm = 40
 export const GRAVITY_RANGE = { min: 0.03, max: 0.48 } as const; // gm = 0.12
 export const CLUSTER_PULL_RANGE = { min: 0.0225, max: 1 } as const; // gm = 0.15; 0 = off
 export const VELOCITY_DECAY_RANGE = { min: 0.18, max: 0.9 } as const; // gm ≈ 0.40
-export const DEPTH_STRENGTH_RANGE = { min: 0.2, max: 3.2 } as const; // gm = 0.8
+export const DEPTH_STRENGTH_RANGE = { min: 0.7, max: 3.2 } as const; // gm ≈ 1.5 (the radial default)
 export const DEPTH_SPACING_RANGE = { min: 15, max: 240 } as const; // gm = 60
 export const DEPTH_BASE_RADIUS_RANGE = { min: 55, max: 880 } as const; // gm = 220
 

@@ -300,6 +300,24 @@ const ZOOM_EASE_MS = 45; // wheel-zoom glide: exponential-ease time constant (~2
  *  hit-testable (the old flicker fix, minus the picking shader). */
 const PICKING_PAD = 10;
 
+/** Screen-space floors (issue #44): at the fit view of a large graph the
+ *  world-unit dots and arrowheads shrink into a dust field. These keep
+ *  them readable without rewriting the user's size settings — a floored
+ *  size never grows past the setting when zoomed in. */
+const MIN_NODE_SCREEN_R = 3; // px radius of every proposition disc
+const MIN_JUNCTION_SCREEN_R = 1.8; // px radius of an implication junction
+const MIN_ARROW_SCREEN_LEN = 5; // px head length
+/** Isolated propositions read as loose background notes, not structure. */
+const ORPHAN_NODE_ALPHA = 0.35;
+/** Edge curvature (issue #44): shallow quadratic bows — at most this
+ *  fraction of the chord, capped in world units, so long edges do not
+ *  flap and short ones stay nearly straight. */
+const EDGE_BOW_RATIO = 0.06;
+const EDGE_BOW_MAX = 10;
+/** Rebuild the cached edge geometry once the camera zoom drifts this
+ *  much from the zoom it was built at (the head floor is screen-relative). */
+const EDGE_ZOOM_REBUILD = 0.08;
+
 /** Click vs drag threshold: pointer travel under this many px is a click. */
 const CLICK_SLOP = 4;
 /** Live-sim tuning — see the class doc comment. */
@@ -441,41 +459,76 @@ export function fitTransform(
 	return { x: w / 2 - cx * k, y: h / 2 - cy * k, k };
 }
 
-/** The arrowhead geometry for a directed edge a→b: shaft endpoints
- *  (clear of both node discs) and the head triangle (tip on the target
- *  disc edge, wideness = 0.8 × head length — the sigma arrow shape). */
-/** One complete arrow glyph: shaft + head triangle. */
-export interface ArrowGeom {
-	shaftFrom: Pt;
-	shaftTo: Pt;
-	tip: Pt;
-	left: Pt;
-	right: Pt;
+/** A CURVED edge glyph (issue #44, owner-picked direction): a shallow
+ *  quadratic bow instead of the old straight web. Endpoints are trimmed
+ *  clear of the node discs along the curve's own tangents; the head
+ *  triangle turns with the curve so the arrow still reads as an arrow.
+ *  A headless junction spoke (toRadius 0) ends exactly at the junction
+ *  point — `to === b`, with no head triangle. */
+export interface CurveGeom {
+	from: Pt;
+	control: Pt;
+	to: Pt;
+	head: { tip: Pt; left: Pt; right: Pt } | null;
 }
 
-export function arrowGeometry(
+/** Unit vector, falling back to (fx, fy) when the vector is degenerate. */
+function unitOr(x: number, y: number, fx: number, fy: number): Pt {
+	const len = Math.hypot(x, y);
+	return len < 1e-9 ? { x: fx, y: fy } : { x: x / len, y: y / len };
+}
+
+export function curvedArrowGeometry(
 	a: Pt,
 	b: Pt,
 	fromRadius: number,
 	toRadius: number,
 	headLength: number,
-): ArrowGeom | null {
+	bend: number,
+): CurveGeom | null {
 	const dx = b.x - a.x;
 	const dy = b.y - a.y;
 	const len = Math.hypot(dx, dy);
-	if (len < 1e-6) return null; // degenerate (coincident) — skip
+	if (len < 1e-6) return null;
 	const ux = dx / len;
 	const uy = dy / len;
-	const tip = { x: b.x - ux * toRadius, y: b.y - uy * toRadius };
-	const base = { x: tip.x - ux * headLength, y: tip.y - uy * headLength };
+	// The bow lives at the midpoint, perpendicular to the chord.
+	const control = { x: (a.x + b.x) / 2 - uy * bend, y: (a.y + b.y) / 2 + ux * bend };
+	const start = unitOr(control.x - a.x, control.y - a.y, ux, uy);
+	const end = unitOr(b.x - control.x, b.y - control.y, ux, uy);
+	const from = { x: a.x + start.x * fromRadius, y: a.y + start.y * fromRadius };
+	const tip = { x: b.x - end.x * toRadius, y: b.y - end.y * toRadius };
+	if (toRadius <= 0 || headLength <= 0) return { from, control, to: tip, head: null };
+	// Orient the head on the CURVE's ending tangent (≈ b − control) so it
+	// stays collinear with the drawn shaft.
+	const tangent = unitOr(tip.x - control.x, tip.y - control.y, end.x, end.y);
+	const base = { x: tip.x - tangent.x * headLength, y: tip.y - tangent.y * headLength };
 	const halfW = 0.4 * headLength;
 	return {
-		shaftFrom: { x: a.x + ux * fromRadius, y: a.y + uy * fromRadius },
-		shaftTo: base,
-		tip,
-		left: { x: base.x - uy * halfW, y: base.y + ux * halfW },
-		right: { x: base.x + uy * halfW, y: base.y - ux * halfW },
+		from,
+		control,
+		to: tip,
+		head: {
+			tip,
+			left: { x: base.x - tangent.y * halfW, y: base.y + tangent.x * halfW },
+			right: { x: base.x + tangent.y * halfW, y: base.y - tangent.x * halfW },
+		},
 	};
+}
+
+/** The deterministic bow of one edge: a capped fraction of its length,
+ *  alternating side by a stable hash of the endpoints so neighbouring
+ *  edges do not all swirl the same way. Pure — pinned by tests. */
+export function edgeBow(from: string, to: string, length: number): number {
+	const magnitude = Math.min(length * EDGE_BOW_RATIO, EDGE_BOW_MAX);
+	if (magnitude < 0.5) return 0;
+	let hash = 0x811c9dc5;
+	const key = `${from}\u0000${to}`;
+	for (let i = 0; i < key.length; i++) {
+		hash ^= key.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return (hash & 1) === 0 ? magnitude : -magnitude;
 }
 
 
@@ -643,9 +696,16 @@ export class GraphCanvasRenderer {
 	// changes (geoVersion). Camera moves just re-rasterize the same paths.
 	private geoVersion = 0; // bump = geometry inputs changed
 	private builtVersion = -1; // version the cache was built at
-	private nodesPath: Path2D | null = null;
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
+	/** Implication junctions with at least one drawn edge, and the
+	 *  propositions with no drawn edge at all (issue #44: the junctions
+	 *  are now visible dots; loose propositions are drawn dimmed). */
+	private junctionIds = new Set<string>();
+	private orphanIds = new Set<string>();
+	/** Camera zoom the cached edge paths were built at (the arrowhead
+	 *  floor depends on it) — a big zoom change rebuilds them. */
+	private edgeBuiltK = 0;
 	private regionCanvas: HTMLCanvasElement | null = null;
 	/** World rect the bitmap covers (drawImage target coords). */
 	private regionRect: { minX: number; minY: number; w: number; h: number } | null = null;
@@ -1068,7 +1128,7 @@ export class GraphCanvasRenderer {
 		// nodeSize is world units now (2026-09-15): the on-screen hit radius
 		// is the disc's world radius × the camera zoom, plus the constant
 		// screen pad — the whole halo stays hit-testable.
-		const maxDist = this.settings.nodeSize * k + PICKING_PAD;
+		const maxDist = Math.max(this.settings.nodeSize * k, MIN_NODE_SCREEN_R) + PICKING_PAD;
 		const projected: { id: string; x: number; y: number }[] = [];
 		for (const n of this.data.nodes) {
 			if (this.visible && !this.visible.has(n.id)) continue;
@@ -1243,51 +1303,23 @@ export class GraphCanvasRenderer {
 		const visible = this.visible;
 		const isVisible = (id: string) => !visible || visible.has(id);
 
-		// Node discs: one Path2D, one fill() per frame. Implication nodes
-		// are pure geometry — never a disc, never a label, never picked.
-		const nodesPath = new Path2D();
-		for (const n of data.nodes) {
-			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
-			nodesPath.moveTo(n.x + nodeR, n.y);
-			nodesPath.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
-		}
-		this.nodesPath = nodesPath;
-
-		// Edge shafts + arrowheads (rendering arc, owner 2026-09-30): all
-		// arrows are PLAIN single shafts — the old double-shaft glyph is
-		// gone entirely. An argument's geometry: lines INTO an implication
-		// node are HEADLESS and run all the way to the imp node's CENTER
-		// (co-premise lines converge to a point); the line OUT of it starts
-		// at the center and its arrowhead lands on the conclusion's disc
-		// edge. Single-premise arguments arrive here as ordinary
-		// proposition→proposition edges and draw exactly like any arrow.
-		const arrowLen = settings.arrowLength;
-		const shafts = new Path2D();
-		const heads = new Path2D();
+		// Loose propositions (issue #44): nodes with NO drawn edge at all
+		// are not structure — the draw pass gives them a faded dot so they
+		// recede instead of reading as stray specks. Structural, not
+		// search-dependent: filtering never changes what counts as loose.
+		const linked = new Set<string>();
 		for (const e of data.edges) {
-			if (!isVisible(e.from) || !isVisible(e.to)) continue;
-			const a = this.nodeById.get(e.from);
-			const b = this.nodeById.get(e.to);
-			if (!a || !b) continue;
-			const intoImp = isImpNodeId(e.to);
-			const outOfImp = isImpNodeId(e.from);
-			const g = arrowGeometry(a, b, outOfImp ? 0 : nodeR, intoImp ? 0 : nodeR, arrowLen);
-			if (!g) continue;
-			shafts.moveTo(g.shaftFrom.x, g.shaftFrom.y);
-			if (intoImp) {
-				// toRadius 0 put the tip AT the imp node's center: the
-				// headless shaft terminates there (no head triangle).
-				shafts.lineTo(g.tip.x, g.tip.y);
-			} else {
-				shafts.lineTo(g.shaftTo.x, g.shaftTo.y);
-				heads.moveTo(g.tip.x, g.tip.y);
-				heads.lineTo(g.left.x, g.left.y);
-				heads.lineTo(g.right.x, g.right.y);
-				heads.closePath();
-			}
+			linked.add(e.from);
+			linked.add(e.to);
 		}
-		this.shaftsPath = shafts;
-		this.headsPath = heads;
+		this.orphanIds = new Set();
+		for (const n of data.nodes) {
+			if (!isImpNodeId(n.id) && !linked.has(n.id)) this.orphanIds.add(n.id);
+		}
+
+		// Edge shafts + arrowheads: rebuilt separately because their head
+		// floor is screen-relative (see buildEdgePaths).
+		this.buildEdgePaths();
 
 		// Cluster regions are NOT built here: they rasterize into their own
 		// low-res bitmap (see buildRegions), on their own rebuild schedule
@@ -1305,6 +1337,60 @@ export class GraphCanvasRenderer {
 			if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
 		}
 		ctx.font = prevFont;
+	}
+
+	/** Edge layer geometry (issue #44): shallow quadratic shafts, heads
+	 *  that turn with the curve, and the junction dots where co-premise
+	 *  lines meet an implication node. Built here (not with the labels)
+	 *  because the head length has a SCREEN floor: the same graph zoomed
+	 *  far out still draws readable arrowheads, so the cached paths are
+	 *  rebuilt whenever the camera zoom drifts far enough. */
+	private buildEdgePaths(): void {
+		const data = this.data;
+		const settings = this.settings;
+		if (!data || !settings) return;
+		const k = this.transform.k;
+		this.edgeBuiltK = k;
+		const visible = this.visible;
+		const isVisible = (id: string) => !visible || visible.has(id);
+		const nodeR = settings.nodeSize;
+		const arrowLen = Math.max(settings.arrowLength, MIN_ARROW_SCREEN_LEN / Math.max(k, 1e-6));
+		const shafts = new Path2D();
+		const heads = new Path2D();
+		const junctions = new Set<string>();
+		for (const e of data.edges) {
+			if (!isVisible(e.from) || !isVisible(e.to)) continue;
+			const a = this.nodeById.get(e.from);
+			const b = this.nodeById.get(e.to);
+			if (!a || !b) continue;
+			const intoImp = isImpNodeId(e.to);
+			const outOfImp = isImpNodeId(e.from);
+			const bow = edgeBow(e.from, e.to, Math.hypot(b.x - a.x, b.y - a.y));
+			const g = curvedArrowGeometry(
+				a,
+				b,
+				outOfImp ? 0 : nodeR,
+				intoImp ? 0 : nodeR,
+				arrowLen,
+				bow,
+			);
+			if (!g) continue;
+			shafts.moveTo(g.from.x, g.from.y);
+			shafts.quadraticCurveTo(g.control.x, g.control.y, g.to.x, g.to.y);
+			if (g.head) {
+				heads.moveTo(g.head.tip.x, g.head.tip.y);
+				heads.lineTo(g.head.left.x, g.head.left.y);
+				heads.lineTo(g.head.right.x, g.head.right.y);
+				heads.closePath();
+			} else if (intoImp) {
+				// A headless spoke ends exactly on the junction point.
+				junctions.add(e.to);
+			}
+			if (outOfImp) junctions.add(e.from);
+		}
+		this.shaftsPath = shafts;
+		this.headsPath = heads;
+		this.junctionIds = junctions;
 	}
 
 	/** (Re)create the live sim from data.nodes at their current
@@ -1605,9 +1691,13 @@ export class GraphCanvasRenderer {
 		this.regionRect = { minX, minY, w: spanX, h: spanY };
 	}
 
-	/** THE draw function: every layer, one frame, one camera. All drawing
-	 *  happens in WORLD coordinates under the camera transform; nothing is
-	 *  recomputed per frame except layer styling. */
+	/** THE draw function: every layer, one frame, one camera. Content
+	 *  (regions, edges, labels, glow) draws in WORLD coordinates under the
+	 *  camera transform; the node/junction dots switch to screen space for
+	 *  their readable-size floor (issue #44). Per frame only layer styling
+	 *  and the screen-space dot paths recompute; cached edge paths are
+	 *  rebuilt only on a large zoom change (their head floor is screen
+	 *  relative). */
 	private draw(): void {
 		this.dirty = false;
 		const data = this.data;
@@ -1632,9 +1722,12 @@ export class GraphCanvasRenderer {
 			this.regionBuiltVersion = this.geoVersion;
 		}
 		if (this.builtVersion !== this.geoVersion) this.buildGeometry();
-		if (!this.nodesPath) return;
-
 		const { x: tx, y: ty, k } = this.transform;
+		// The arrowhead floor is screen-relative: a zoom far from the one
+		// the edge paths were built at rebuilds them (issue #44).
+		if (this.edgeBuiltK <= 0 || Math.abs(k / this.edgeBuiltK - 1) > EDGE_ZOOM_REBUILD) {
+			this.buildEdgePaths();
+		}
 		// THE camera: one transform, then everything is world coordinates.
 		ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
 
@@ -1668,9 +1761,55 @@ export class GraphCanvasRenderer {
 			ctx.fill(this.headsPath);
 		}
 
-		// 4. Nodes: one cached Path2D, one fill.
+		// 4. Node discs + junction dots — SCREEN-SPACE (issue #44): the
+		//    world-unit size is floored at a readable pixel radius, so the
+		//    whole-graph view is not a dust field. Loose propositions (no
+		//    drawn edge at all) fade back; every implication junction gets a
+		//    small solid dot so the co-premise lines visibly meet something.
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		const nodeRadius = Math.max(nodeR * k, MIN_NODE_SCREEN_R);
+		const junctionRadius = Math.max(nodeR * k * 0.6, MIN_JUNCTION_SCREEN_R);
+		const dots = new Path2D();
+		const looseDots = new Path2D();
+		let hasDots = false;
+		let hasLoose = false;
+		for (const n of data.nodes) {
+			if (isImpNodeId(n.id)) continue;
+			if (this.visible && !this.visible.has(n.id)) continue;
+			const sx = n.x * k + tx;
+			const sy = n.y * k + ty;
+			const path = this.orphanIds.has(n.id) ? looseDots : dots;
+			if (path === dots) hasDots = true;
+			else hasLoose = true;
+			path.moveTo(sx + nodeRadius, sy);
+			path.arc(sx, sy, nodeRadius, 0, Math.PI * 2);
+		}
+		const junctions = new Path2D();
+		let hasJunctions = false;
+		for (const id of this.junctionIds) {
+			const n = this.nodeById.get(id);
+			if (!n) continue;
+			if (this.visible && !this.visible.has(id)) continue;
+			const sx = n.x * k + tx;
+			const sy = n.y * k + ty;
+			junctions.moveTo(sx + junctionRadius, sy);
+			junctions.arc(sx, sy, junctionRadius, 0, Math.PI * 2);
+			hasJunctions = true;
+		}
+		if (hasJunctions) {
+			ctx.fillStyle = data.colors.edge;
+			ctx.fill(junctions);
+		}
 		ctx.fillStyle = data.colors.node;
-		ctx.fill(this.nodesPath);
+		if (hasLoose) {
+			ctx.save();
+			ctx.globalAlpha = ORPHAN_NODE_ALPHA;
+			ctx.fill(looseDots);
+			ctx.restore();
+		}
+		if (hasDots) ctx.fill(dots);
+		// Back to world coordinates for the label layers.
+		ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
 
 		// 6. Node labels — one global gate, faded together. World-scaled
 		// with the graph (they grow as you zoom in, Obsidian-style).
