@@ -20,6 +20,7 @@ import { QuestionDock } from "../components/question-dock.tsx";
 import { ProbeDoneCard } from "../components/artifacts/probe-done-card.tsx";
 import { DispatchCard, SweepMaterialsJobCard } from "../components/artifacts/dispatch-card.tsx";
 import { artifactRenderers } from "../components/artifacts/index.ts";
+import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { ChatActionsContext } from "../components/chat.tsx";
 import type { JobRecord } from "../src/core/contracts.ts";
@@ -832,5 +833,52 @@ describe("sweep_materials dispatch card (test material sweep)", () => {
 
 	it("is registered for the sweep_materials tool part", () => {
 		assert.equal(artifactRenderers.sweep_materials, SweepMaterialsJobCard);
+	});
+});
+
+describe("browse result card — saved documents grouped by kind (issue #42)", () => {
+	const browseMessage = (result: unknown) => ({ id: "m1", parts: [{ type: "data-subagent-artifact", data: { kind: "browse", result } }] }) as never;
+
+	it("groups the saved files by kind and puts each reading one click away", () => {
+		const result = {
+			ok: true,
+			goal: "Get the Chapter 3 material",
+			report: "Saved the Chapter 3 files.",
+			steps: 4,
+			saved: [
+				{ kind: "file", name: "3.1.pdf", path: "C:/m/3.1.pdf", source: "https://c.example/a" },
+				{ kind: "file", name: "3.2.pdf", path: "C:/m/3.2.pdf", source: "https://c.example/b" },
+				{ kind: "file", name: "Unit 4 Slides.pptx", path: "C:/m/u4.pptx", source: "https://c.example/c" },
+				{ kind: "file", name: "notes.md", path: "C:/m/notes.md", source: "https://c.example/d" },
+				{ kind: "problems", name: "problems.md", path: "C:/m/problems.md", source: "https://c.example/e" },
+			],
+			readings: [
+				{ path: "C:/m/3.1.pdf", name: "3.1.pdf", brief: "The integral rule appears on page 1." },
+				{ path: "C:/m/3.2.pdf", name: "3.2.pdf", brief: "PDF failed: the file is encrypted" },
+				{ path: "C:/m/u4.pptx", name: "Unit 4 Slides.pptx", brief: "The slides cover the chain rule." },
+			],
+		};
+		const html = renderToStaticMarkup(<SubagentSteerCard message={browseMessage(result)} />);
+		assert.match(html, /data-testid="browse-saved-pdfs"/);
+		assert.match(html, /data-testid="browse-saved-slides"/);
+		assert.match(html, /data-testid="browse-saved-notes"/);
+		assert.match(html, /data-testid="browse-saved-problems"/);
+		assert.ok(!html.includes('data-testid="browse-saved-documents"'), "no empty group is shown");
+		assert.equal((html.match(/data-testid="browse-reading"/g) ?? []).length, 3, "one expandable row per reading");
+		assert.ok(html.includes("The integral rule appears on page 1."));
+		assert.ok(html.includes("The slides cover the chain rule."));
+		assert.match(html, /couldn(?:&#x27;|')t read/, "a failed reading says so");
+		assert.ok(html.includes("the file is encrypted"), "a failed reading keeps its reason");
+	});
+
+	it("shows the saved files plainly while a run has no readings (Tests mode)", () => {
+		const result = {
+			ok: true, goal: "g", report: "r", steps: 2,
+			saved: [{ kind: "file", name: "3.1.pdf", path: "C:/m/3.1.pdf", source: "https://c.example/a" }],
+		};
+		const html = renderToStaticMarkup(<SubagentSteerCard message={browseMessage(result)} />);
+		assert.match(html, /data-testid="browse-saved-pdfs"/);
+		assert.ok(html.includes("3.1.pdf"));
+		assert.ok(!html.includes('data-testid="browse-reading"'));
 	});
 });

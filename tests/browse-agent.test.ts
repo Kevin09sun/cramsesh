@@ -184,19 +184,23 @@ describe("browse job messages (approved wording)", () => {
 			"Files the app saved (this list is complete; trust it over the report if they differ):\n- a.pdf — C:/m/a.pdf",
 		].join("\n\n"));
 	});
-	it("carries a reading of each saved PDF after the report", () => {
+	it("carries a reading of each saved document after the report", () => {
 		const ok: BrowseResult = {
 			ok: true, goal: "g", report: "REPORT", steps: 3,
 			readings: [
-				{ path: "C:/m/3.1.pdf", brief: "BRIEF ONE" },
-				{ path: "C:/m/locked.pdf", brief: "PDF failed: the file is encrypted" },
+				{ path: "C:/m/3.1.pdf", name: "3.1.pdf", brief: "BRIEF ONE" },
+				{ path: "C:/m/locked.pdf", name: "locked.pdf", brief: "PDF failed: the file is encrypted" },
+				{ path: "C:/m/Unit 4 Slides.pptx", name: "Unit 4 Slides.pptx", brief: "BRIEF TWO" },
+				{ path: "C:/m/scan.png", name: "scan.png", brief: "Reading failed: no picture-reading model is set up" },
 			],
 		};
 		assert.equal(buildSubagentSteer(job, ok).content, [
 			"Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:\n\nREPORT",
 			"No files were saved.",
-			"PDF reading complete — the reader's brief on \"C:/m/3.1.pdf\" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\nBRIEF ONE",
-			"PDF failed on \"C:/m/locked.pdf\": the file is encrypted",
+			"Reading complete — the reader's brief on \"3.1.pdf\" follows, with page or slide citations. Weave it into the lesson and cite pages when you use it:\n\nBRIEF ONE",
+			"PDF failed on \"locked.pdf\": the file is encrypted",
+			"Reading complete — the reader's brief on \"Unit 4 Slides.pptx\" follows, with page or slide citations. Weave it into the lesson and cite pages when you use it:\n\nBRIEF TWO",
+			"Reading failed on \"scan.png\": no picture-reading model is set up",
 		].join("\n\n"));
 	});
 });

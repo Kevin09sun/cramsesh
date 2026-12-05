@@ -341,9 +341,12 @@ export interface BrowseCopy {
 	markdown: string;
 }
 
-/** One saved PDF's reading: the PDF reader's brief ("PDF failed: …" when it couldn't). */
+/** One saved document's reading: the reader's brief ("PDF failed: …" or
+ *  "Reading failed: …" when it couldn't). */
 export interface BrowseReading {
 	path: string;
+	/** File name as saved (older records omit it; the path's last part serves). */
+	name?: string;
 	brief: string;
 }
 
@@ -468,13 +471,16 @@ Tell the learner plainly what couldn't be done and what they can do about it (fo
 		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
 	if (kind === "browse") {
 		const r = result as BrowseResult;
-		const readings = (r.readings ?? []).map((reading) =>
-			/^PDF failed:/i.test(reading.brief)
-				? reading.brief.replace(/^PDF failed:/i, `PDF failed on "${reading.path}":`)
-				: `PDF reading complete — the reader's brief on "${reading.path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:
+		const readings = (r.readings ?? []).map((reading) => {
+			const name = reading.name ?? reading.path;
+			if (/^PDF failed:/i.test(reading.brief))
+				return reading.brief.replace(/^PDF failed:/i, `PDF failed on "${name}":`);
+			if (/^Reading failed:/i.test(reading.brief))
+				return reading.brief.replace(/^Reading failed:/i, `Reading failed on "${name}":`);
+			return `Reading complete — the reader's brief on "${name}" follows, with page or slide citations. Weave it into the lesson and cite pages when you use it:
 
-${reading.brief}`,
-		);
+${reading.brief}`;
+		});
 		const copies = (r.copies ?? []).map((copy) =>
 			`Problems copied from pages ${copy.pages || "(unnumbered)"}, saved to "${copy.path}":\n\n${copy.markdown}`);
 		const copyFailures = (r.copyFailures ?? []).map((reason) => `Copying one spread of pages failed: ${reason}`);

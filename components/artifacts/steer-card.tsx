@@ -146,10 +146,32 @@ function ApIndexBriefCard({ output }: { output: unknown }) {
 /** The sweep summary (test material sweep): how much the plan proposes and
  *  what the folder contained. The plan itself is reviewed on the test page,
  *  so the transcript stays a quiet card. Failure shows the error alone. */
+/** The saved files' groups, in the order a learner reads them. */
+const SAVED_GROUPS = ["PDFs", "Slides", "Documents", "Notes", "Images", "Problems", "Other files"] as const;
+
+/** Which group a saved file belongs to (by its name's extension). */
+function savedGroupOf(item: { kind: string; name: string }): (typeof SAVED_GROUPS)[number] {
+	if (item.kind === "problems") return "Problems";
+	const dot = item.name.lastIndexOf(".");
+	const ext = dot >= 0 ? item.name.slice(dot).toLowerCase() : "";
+	if (ext === ".pdf") return "PDFs";
+	if (ext === ".ppt" || ext === ".pptx") return "Slides";
+	if (ext === ".doc" || ext === ".docx") return "Documents";
+	if (ext === ".md" || ext === ".markdown" || ext === ".txt") return "Notes";
+	if (/^\.(png|jpe?g|gif|webp|bmp)$/.test(ext)) return "Images";
+	return "Other files";
+}
+
+/** A reading failed (its brief is the failure sentence). */
+function readingFailed(brief: string): boolean {
+	return /^(PDF|Reading) failed:/i.test(brief);
+}
+
 /** The browsing agent's outcome (browser agent stage 3): a failure states
  *  why; a finished run is a quiet one-liner with the report on demand (the
- *  tutor walks the learner through what it found). */
-function BrowseSteerCard({ result }: { result: BrowseResult }) {
+ *  tutor walks the learner through what it found), then the saved files
+ *  grouped by kind, each document's reading one click away (issue #42). */
+export function BrowseSteerCard({ result }: { result: BrowseResult }) {
 	if (isSubagentFailure("browse", result)) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="browse-steer-card">
@@ -159,6 +181,12 @@ function BrowseSteerCard({ result }: { result: BrowseResult }) {
 		);
 	}
 	const saved = result.saved ?? [];
+	const readings = new Map((result.readings ?? []).map((reading) => [reading.path, reading]));
+	const groups = new Map<(typeof SAVED_GROUPS)[number], typeof saved>();
+	for (const item of saved) {
+		const group = savedGroupOf(item);
+		groups.set(group, [...(groups.get(group) ?? []), item]);
+	}
 	return (
 		<div className="flex w-full flex-col gap-2">
 		<details data-testid="browse-complete-badge" className="group w-full text-xs text-muted-foreground">
@@ -173,11 +201,42 @@ function BrowseSteerCard({ result }: { result: BrowseResult }) {
 				<MessageResponse>{result.report}</MessageResponse>
 			</div>
 		</details>
-		{saved.length > 0 && <ul data-testid="browse-saved" className="flex flex-col gap-0.5 pl-5 text-xs text-muted-foreground">
-			{saved.map((item) => <li key={item.path} className="truncate" title={item.path}>
-				{item.kind === "problems" ? "Problems: " : ""}{item.name}
-			</li>)}
-		</ul>}
+		{saved.length > 0 && <div data-testid="browse-saved" className="flex flex-col gap-2">
+			{SAVED_GROUPS.filter((group) => groups.has(group)).map((group) => {
+				const items = groups.get(group)!;
+				return (
+					<section key={group} className="flex flex-col gap-0.5" data-testid={`browse-saved-${group.toLowerCase().replace(/\s+/g, "-")}`}>
+						<h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+							{group} · {items.length}
+						</h4>
+						<ul className="flex flex-col gap-0.5 pl-1">
+							{items.map((item) => {
+								const reading = readings.get(item.path);
+								if (!reading) {
+									return <li key={item.path} className="truncate text-xs text-muted-foreground" title={item.path}>{item.name}</li>;
+								}
+								const failed = readingFailed(reading.brief);
+								const reason = reading.brief.replace(/^(PDF|Reading) failed:\s*/i, "");
+								return (
+									<li key={item.path}>
+										<details data-testid="browse-reading" className="group/reading text-xs text-muted-foreground">
+											<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+												<span className="min-w-0 flex-1 truncate" title={item.path}>{item.name}</span>
+												<span className="shrink-0">{failed ? "couldn't read" : "read"}</span>
+												<span className="shrink-0 text-muted-foreground/70 group-open/reading:hidden">view</span>
+											</summary>
+											<div className="mt-1 rounded-lg border bg-card p-3 text-sm text-card-foreground [&_p:first-child]:mt-0 [&_p:last-child]:mb-0">
+												{failed ? <p>{reason || "The reader couldn't open this file."}</p> : <MessageResponse>{reading.brief}</MessageResponse>}
+											</div>
+										</details>
+									</li>
+								);
+							})}
+						</ul>
+					</section>
+				);
+			})}
+		</div>}
 		{(result.proposedMaps ?? []).map((proposal) => <BrowserMapCard key={proposal.name} proposal={proposal} />)}
 		</div>
 	);

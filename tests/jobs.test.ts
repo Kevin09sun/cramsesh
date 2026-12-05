@@ -860,15 +860,71 @@ describe("pdf runner (sources v0)", () => {
 		const done = jobStore.getJob(job.id)!;
 		assert.equal(done.status, "done", JSON.stringify(done.result));
 		const result = done.result as BrowseResult;
-		assert.equal(result.readings?.length, 1, "only the PDF is read");
+		assert.equal(result.readings?.length, 1, "the saved PDF is read, and the problems item is not");
 		assert.equal(result.readings![0]!.path, PDF_FIXTURE);
 		assert.match(result.readings![0]!.brief, /integral rule/);
 		assert.equal(delivery.steers.length, 1, "one message for the run and its readings");
-		assert.match(delivery.steers[0]!.content, /Saved the notes\.[\s\S]*PDF reading complete — the reader's brief on/);
+		assert.match(delivery.steers[0]!.content, /Saved the notes\.[\s\S]*Reading complete — the reader's brief on/);
 		assert.ok((done.usage?.steps ?? 0) >= 5, "the reading's model calls count under the browse job");
 		assert.deepEqual(result.log?.map((entry) => entry.tool), ["save_file", "done"], "every action is in the step log");
 		assert.match(result.log![0]!.input, /"refs":\[1,2\]/);
 		assert.match(result.log![0]!.outcome, /Saved "notes\.pdf"/);
+	});
+
+	it("a browse job reads saved documents that aren't PDFs, each named on its reading", async () => {
+		const chat = chatStore.createChat("Test: browse reads office docs");
+		trackChat(chat.id);
+		const input = { goal: "Get the Unit 4 slides" };
+		chatStore.saveMessages(chat.id, nativeToolMessages("get unit 4 slides", "browse", "call-browse-doc", input));
+		const job = jobStore.createJob({ kind: "browse", chatId: chat.id, toolCallId: "call-browse-doc" });
+		trackJob(job.id);
+
+		const folder = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-doc-"));
+		const saved = path.join(folder, "Unit 4 notes.md");
+		fs.writeFileSync(saved, "# Unit 4\n\nThe chain rule links rates of change.\n");
+		const browseModel = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("save_file", { refs: [1] }, { id: "s1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("done", { report: "Saved the Unit 4 notes." }, { id: "d1" })], { stopReason: "toolUse" }),
+		]);
+		const snapshot = { title: "Unit 4", url: "https://school.example/u4", text: "", elements: [], truncated: false };
+		const browser = {
+			async begin() {}, async end() {}, setActivity() {},
+			async snapshot() { return snapshot; },
+			async click() { return ""; }, async open() { return ""; }, async scroll() { return ""; }, async back() { return ""; },
+			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
+			async clickAt() { return ""; }, async typeIn() { return ""; },
+			async saveFile() { return [{ kind: "file" as const, name: "Unit 4 notes.md", path: saved, source: "https://school.example/u4.md" }]; },
+			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async capturePages() { return { png: "", url: "", title: "" }; },
+			async saveProblems() { throw new Error("unused"); },
+		};
+		const delivery = fakeDeliver();
+		const runner = createJobRunner({
+			chatStore, jobStore, deliver: delivery.deliver,
+			engineFor: (role) => (role === "browser" ? browseModel : undefined),
+			browser: {
+				forRun: () => browser,
+				startingPlaces: () => [],
+				classMaps: () => [],
+				saveTargetFor: () => ({ dir: folder }),
+			},
+		});
+		pdfModelOverride.current = fauxEngine([fauxAssistantMessage("The Unit 4 notes cover the chain rule with examples.")]);
+		try {
+			await runner.runJob(job.id);
+		} finally {
+			pdfModelOverride.current = undefined;
+			fs.rmSync(folder, { recursive: true, force: true });
+		}
+
+		const done = jobStore.getJob(job.id)!;
+		assert.equal(done.status, "done", JSON.stringify(done.result));
+		const result = done.result as BrowseResult;
+		assert.equal(result.readings?.length, 1);
+		assert.equal(result.readings![0]!.path, saved);
+		assert.equal(result.readings![0]!.name, "Unit 4 notes.md", "the reading is named after its file");
+		assert.match(result.readings![0]!.brief, /chain rule/);
+		assert.match(delivery.steers[0]!.content, /Reading complete — the reader's brief on "Unit 4 notes\.md"/);
 	});
 
 	it("in Tests mode a browse job reads its saves into the test's sweep, not as readings", async () => {
