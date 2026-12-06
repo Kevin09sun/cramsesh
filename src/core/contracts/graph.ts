@@ -296,6 +296,12 @@ export interface Cluster {
 	id: string;
 	/** null until the naming call has minted/claimed a labeling. */
 	label: string | null;
+	/** The test / AP course readiness behind a study-group region
+	 *  (solid/total items); null for any other region. */
+	readiness: { solid: number; total: number } | null;
+	/** When the region was last studied (ISO): the test / course record,
+	 *  the chat, or the notes import. null when unknown. */
+	lastActive: string | null;
 	/** Node ids, sorted. Hull + centroid are renderer concerns. */
 	members: string[];
 }

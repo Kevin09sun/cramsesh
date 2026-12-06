@@ -21,11 +21,17 @@ import { callCost } from "./pricing.ts";
 export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
-	const studyTitles = {
-		tests: Object.fromEntries(stores.testStore.list().map((test) => [test.id, test.title])),
-		courses: Object.fromEntries(stores.apCourseStore.list().map((course) => [course.id, course.title])),
+	const info = (record: { title: string; solid: number; total: number; updatedAt: string }) => ({
+		title: record.title,
+		solid: record.solid,
+		total: record.total,
+		updatedAt: record.updatedAt,
+	});
+	const studyGroups = {
+		tests: Object.fromEntries(stores.testStore.list().map((test) => [test.id, info(test)])),
+		courses: Object.fromEntries(stores.apCourseStore.list().map((course) => [course.id, info(course)])),
 	};
-	return graphSnapshot({ ...stores, studyTitles }, names);
+	return graphSnapshot({ ...stores, studyGroups }, names);
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

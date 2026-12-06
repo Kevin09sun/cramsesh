@@ -48,7 +48,7 @@ function fakeStores(
 		chats?: Array<Pick<ChatSummary, "id" | "title" | "createdAt" | "updatedAt"> & Partial<Pick<ChatSummary, "kind" | "testId" | "apCourseId">>>;
 		sources?: Array<Pick<NotesSource, "id" | "filePath" | "importedAt">>;
 		chains?: GraphChain[];
-		studyTitles?: GraphDeps["studyTitles"];
+		studyGroups?: GraphDeps["studyGroups"];
 	} = {},
 ): GraphDeps {
 	const chains: GraphChain[] = over.chains ?? [];
@@ -68,7 +68,7 @@ function fakeStores(
 		getChat: (id: string) =>
 			((over.chats ?? []).find((c) => c.id === id) as unknown as ChatSummary) ?? undefined,
 	} as unknown as ChatStore;
-	return over.studyTitles === undefined ? { chatStore, graphStore } : { chatStore, graphStore, studyTitles: over.studyTitles };
+	return over.studyGroups === undefined ? { chatStore, graphStore } : { chatStore, graphStore, studyGroups: over.studyGroups };
 }
 
 // ─── the partition ──────────────────────────────────────────────────────────
@@ -169,11 +169,15 @@ describe("graphSnapshot birth-session clusters", () => {
 		assert.deepEqual(byLabel.get("Learning session"), {
 			id: "chat1",
 			label: "Learning session",
+			readiness: null,
+			lastActive: "2026-09-21T00:00:00.000Z",
 			members: ["a", "b", "c"],
 		});
 		assert.deepEqual(byLabel.get("notes"), {
 			id: "src_notes",
 			label: "notes",
+			readiness: null,
+			lastActive: "2026-09-22T00:00:00.000Z",
 			members: ["d", "e", "f"],
 		}, "a notes file is a birth-session too (owner ruling)");
 		// A 2-proposition session renders no hull (the presentation rule).
@@ -413,10 +417,21 @@ describe("graphSnapshot study-group regions", () => {
 					{ id: "chatA", title: "MDM4U1 Chapter 3 Test Prep", createdAt: at, updatedAt: at, kind: "testprep", testId: "t1" },
 					{ id: "chatB", title: "Continue.", createdAt: at, updatedAt: at, kind: "testprep", testId: "t1" },
 				],
-				studyTitles: { tests: { t1: "MDM4U1 Chapter 3 Test" }, courses: {} },
+				studyGroups: {
+					tests: { t1: { title: "MDM4U1 Chapter 3 Test", solid: 3, total: 10, updatedAt: "2026-12-01T00:00:00.000Z" } },
+					courses: {},
+				},
 			}),
 		);
-		assert.deepEqual(snap.clusters, [{ id: "test:t1", label: "MDM4U1 Chapter 3 Test", members: ["a1", "a2", "b1", "b2"] }]);
+		assert.deepEqual(snap.clusters, [
+			{
+				id: "test:t1",
+				label: "MDM4U1 Chapter 3 Test",
+				readiness: { solid: 3, total: 10 },
+				lastActive: "2026-12-01T00:00:00.000Z",
+				members: ["a1", "a2", "b1", "b2"],
+			},
+		]);
 		assert.deepEqual(snap.nodeSessions["a1"], ["chatA"], "per-node provenance stays per session");
 	});
 
@@ -444,10 +459,13 @@ describe("graphSnapshot study-group regions", () => {
 					{ id: "chatT", title: "Teach me vectors", createdAt: at, updatedAt: at, kind: "teach" },
 					{ id: "chatP", title: "Loose prep", createdAt: at, updatedAt: at, kind: "testprep" },
 				],
-				studyTitles: { tests: { t1: "Some test" }, courses: {} },
+				studyGroups: { tests: { t1: { title: "Some test", solid: 0, total: 1, updatedAt: at } }, courses: {} },
 			}),
 		);
 		const byId = new Map(snap.clusters.map((c) => [c.id, c.label]));
+		const teach = snap.clusters.find((c) => c.id === "chatT")!;
+		assert.equal(teach.readiness, null, "a teach region has no readiness");
+		assert.equal(teach.lastActive, at, "a chat region was last active when its chat was");
 		assert.equal(byId.get("chatT"), "Teach me vectors");
 		assert.equal(byId.get("chatP"), "Loose prep");
 		assert.equal(snap.clusters.length, 2);
