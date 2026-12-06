@@ -51,10 +51,10 @@ describe("Composer", () => {
 		assert.ok(idleStop.includes('aria-label="Stop"'), "empty composer: stop replaces send while streaming");
 	});
 
-	it("send button radius is 10px = 25% of the 40px button (concentric with the shell)", () => {
+	it("send button radius is 8px (rounded-md), concentric with the shell", () => {
 		const html = render();
-		assert.ok(html.includes("rounded-[10px]"), "send radius = shell radius − row padding");
-		assert.ok(html.includes("size-10"), "40px send button (10px = 25%)");
+		assert.match(html, /aria-label="Send"[^>]*rounded-md|rounded-md[^>]*aria-label="Send"/, "send radius = the shell's radius step");
+		assert.ok(html.includes("size-10"), "40px send button");
 	});
 
 	it("disabled when nothing to send", () => {
@@ -62,11 +62,11 @@ describe("Composer", () => {
 		assert.ok(/aria-label="Send"[^>]*disabled|disabled[^>]*aria-label="Send"/.test(html), "send disabled");
 	});
 
-	it("THE NEXT MORPH (owner round 16 refinement): empty composer in the pause → wide green Next problem", () => {
+	it("THE NEXT MORPH: empty composer in the pause shows the primary Next problem", () => {
 		const html = render({ canSend: false, nextProblem: true });
 		assert.ok(html.includes('data-testid="next-problem-button"'), "the morphed button");
 		assert.match(html, /Next problem/, "the label");
-		assert.ok(html.includes("bg-green-600"), "green — the correct-answer register");
+		assert.ok(html.includes("bg-primary"), "the one primary action, on the brand accent");
 		assert.ok(!html.includes('aria-label="Send"'), "the square send is gone in the pause");
 	});
 

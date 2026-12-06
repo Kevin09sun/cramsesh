@@ -66,7 +66,7 @@ export function FrqScoreCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available" || !isFrqScoreDetails(part.output)) return null;
 	const details = part.output;
 	return (
-		<div data-testid="frq-score-card" className="my-1 rounded-xl border bg-card p-4">
+		<div data-testid="frq-score-card" className="my-1 rounded-lg border bg-card p-4">
 			<div data-testid="score-header" className="text-[15px] font-medium">
 				{`${details.title} — scored ${details.earned}/${details.total}`}
 			</div>

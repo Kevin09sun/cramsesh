@@ -51,7 +51,7 @@ export function ImageCard({ part }: ArtifactPartProps) {
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+			<div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
 				Image shown, but it could not be displayed.
 			</div>
 		);
@@ -91,7 +91,7 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 			</div>
 			<figcaption className="mt-2 flex w-0 min-w-full items-start justify-between gap-2">
 				<div className="flex min-w-0 items-baseline gap-2">
-					<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Image</span>
+					<span className="shrink-0 text-xs font-medium text-muted-foreground">Image</span>
 					{image.caption && (
 						<span className="text-sm text-muted-foreground" data-testid="image-caption">
 							{image.caption}

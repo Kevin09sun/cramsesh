@@ -247,7 +247,7 @@ export function useSessionContextMenu({
 					anchorRef={ctxAnchorRef}
 					testid="session-context-menu"
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-lg border bg-card p-2 text-xs shadow-sm"
 				>
 					<SessionMenuItems
 						onRename={() => {

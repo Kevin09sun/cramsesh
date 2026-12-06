@@ -187,7 +187,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 			{...backdropDismiss}
 		>
 			<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl"
+				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-lg border bg-card p-5 shadow-sm"
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="mb-4 flex items-baseline justify-between">
@@ -199,7 +199,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 					if (actions.length === 0) return null;
 					return (
 						<div key={scope} className="mb-4">
-							<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
+							<div className="mb-1.5 text-xs text-muted-foreground/70">
 								{scopeLabels[scope]}
 							</div>
 							<div className="flex flex-col gap-1">

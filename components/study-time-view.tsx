@@ -51,9 +51,9 @@ export function StudyTimeView({ days, today }: { days: StudyTimeDay[]; today: Da
 				<Stat label="All time" ms={allMs} testId="study-total-all" />
 			</div>
 
-			<section className="rounded-xl border bg-card p-4">
+			<section className="rounded-lg border bg-card p-4">
 				<div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-					<h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+					<h2 className="text-xs font-medium text-muted-foreground">
 						Last 16 weeks
 					</h2>
 					<span className="text-xs text-muted-foreground">
@@ -103,7 +103,7 @@ export function StudyTimeView({ days, today }: { days: StudyTimeDay[]; today: Da
 												data-testid="study-day"
 												data-day={day.day}
 												data-level={level}
-												className={`size-3 rounded-[3px] ${LEVEL_CLASS[level]}`}
+												className={`size-3 rounded-sm ${LEVEL_CLASS[level]}`}
 											/>
 										);
 									})}
@@ -115,7 +115,7 @@ export function StudyTimeView({ days, today }: { days: StudyTimeDay[]; today: Da
 				<div className="mt-3 flex items-center gap-1.5 text-[10px] text-muted-foreground">
 					<span>Less</span>
 					{LEVEL_CLASS.map((className, level) => (
-						<span key={level} className={`size-3 rounded-[3px] ${className}`} aria-hidden="true" />
+						<span key={level} className={`size-3 rounded-sm ${className}`} aria-hidden="true" />
 					))}
 					<span>More</span>
 					<span className="ml-2">· under 15m, under 30m, under 1h, 1h or more</span>
@@ -133,8 +133,8 @@ export function StudyTimeView({ days, today }: { days: StudyTimeDay[]; today: Da
 
 function Stat({ label, ms, testId }: { label: string; ms: number; testId: string }) {
 	return (
-		<div className="rounded-xl border bg-card p-4">
-			<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
+		<div className="rounded-lg border bg-card p-4">
+			<div className="text-xs font-medium text-muted-foreground">{label}</div>
 			<div data-testid={testId} className="mt-1 text-2xl font-semibold tabular-nums">
 				{formatStudySpan(ms)}
 			</div>

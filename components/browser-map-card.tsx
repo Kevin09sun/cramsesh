@@ -71,8 +71,8 @@ export function BrowserMapCard({ proposal }: { proposal: Proposal }) {
 		return <p className="text-xs text-muted-foreground" data-testid="browser-map-dropped">Not saved: where {proposal.name} lives.</p>;
 	}
 
-	return <div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="browser-map-card">
-		<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Where {draft.name || "this class"} lives</div>
+	return <div className="rounded-lg border bg-card p-4 text-card-foreground" data-testid="browser-map-card">
+		<div className="mb-2 text-xs font-medium text-muted-foreground">Where {draft.name || "this class"} lives</div>
 		{!editing ? <ul className="flex flex-col gap-1.5 text-sm">
 			{draft.entries.map((e, i) => <li key={i} className="min-w-0">
 				<span className="font-medium">{e.site}</span>

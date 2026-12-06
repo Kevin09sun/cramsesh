@@ -18,7 +18,10 @@ import { mermaidThemeForMode } from "../components/mermaid-render.ts";
 const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
 
 function block(selector: string): Record<string, string> {
-	const start = css.search(new RegExp(`^\\${selector} \\{`, "m"));
+	// The palettes are declared as :root:not(.light) / :root:not(.dark) so
+	// the stylesheet reads them as declared theme blocks; the class on
+	// <html> still selects which one applies.
+	const start = css.indexOf(`${selector} {`);
 	assert.ok(start >= 0, `${selector} block exists`);
 	const body = css.slice(start, css.indexOf("\n}", start));
 	return Object.fromEntries([...body.matchAll(/^\s*(--[\w-]+|color-scheme):\s*([^;]+);/gm)].map((m) => [m[1]!, m[2]!]));
@@ -47,17 +50,17 @@ function contrast(a: string, b: string): number {
 
 describe("light palette", () => {
 	it("defines every token the dark palette does", () => {
-		const dark = block(".dark");
-		const light = block(".light");
+		const dark = block(":root:not(.light)");
+		const light = block(":root:not(.dark)");
 		for (const token of Object.keys(dark)) assert.ok(token in light, `${token} missing from .light`);
 	});
 
 	it("tells the browser the page is light", () => {
-		assert.equal(block(".light")["color-scheme"], "light");
+		assert.equal(block(":root:not(.dark)")["color-scheme"], "light");
 	});
 
 	it("text stays readable on the page and on raised surfaces", () => {
-		const t = block(".light");
+		const t = block(":root:not(.dark)");
 		assert.ok(contrast(t["--foreground"]!, t["--background"]!) >= 7, "body text");
 		assert.ok(contrast(t["--muted-foreground"]!, t["--background"]!) >= 4.5, "muted text on page");
 		assert.ok(contrast(t["--muted-foreground"]!, t["--card"]!) >= 4.5, "muted text on cards");
@@ -157,10 +160,12 @@ describe("light mode readability", () => {
 		}
 	});
 
-	it("graph region labels are dark on the light page and unchanged on dark", async () => {
+	it("graph region labels use the page's own ink, not a per-region hue", async () => {
 		const { regionLabelColor } = await import("../components/graph-canvas.ts");
-		assert.equal(regionLabelColor(120, "dark"), "hsla(120, 55%, 78%, 0.85)");
-		const lightness = Number(regionLabelColor(120, "light").match(/,\s*(\d+)%,\s*[\d.]+\)$/)?.[1]);
-		assert.ok(lightness <= 32, `light label lightness ${lightness}%`);
+		// Redesign 2026-12-06: one neutral wash per island; the label is the
+		// foreground token the caller resolved, so it is dark on the light
+		// page and pale on the dark one by construction.
+		assert.equal(regionLabelColor({ hoverText: "#1f3a5f" } as never), "#1f3a5f");
+		assert.equal(regionLabelColor({ hoverText: "#ede6d6" } as never), "#ede6d6");
 	});
 });

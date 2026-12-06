@@ -54,7 +54,7 @@
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { Simulation, SimulationLinkDatum } from "d3-force";
-import { clusterHue, type Pt } from "./cluster-geometry.ts";
+import type { Pt } from "./cluster-geometry.ts";
 import {
 	CHARGE_STRENGTH,
 	CLUSTER_PULL_STRENGTH,
@@ -120,13 +120,14 @@ export interface CanvasColors {
 	/** The page background: the outline that keeps region labels legible
 	 *  over the lines and dots under them. */
 	background: string;
-	/** The page's theme: region labels need dark ink on a light page. */
-	mode: "dark" | "light";
 }
 
-/** Region label ink: pale on the dark page, deep on the light one. */
-export function regionLabelColor(hue: number, mode: "dark" | "light"): string {
-	return mode === "light" ? `hsla(${hue}, 60%, 30%, 0.95)` : `hsla(${hue}, 55%, 78%, 0.85)`;
+/** Region ink: the page's own text colour, not a per-region hue. One
+ *  island is shown at a time, so colour never carried information here —
+ *  the old rainbow wash only made the map look generated (redesign
+ *  2026-12-06). */
+export function regionLabelColor(colors: CanvasColors): string {
+	return colors.hoverText;
 }
 
 /**
@@ -768,14 +769,13 @@ export class GraphCanvasRenderer {
 	private regionCanvas: HTMLCanvasElement | null = null;
 	/** World rect the bitmap covers (drawImage target coords). */
 	private regionRect: { minX: number; minY: number; w: number; h: number } | null = null;
-	/** Region labels: cluster centroid + hue, computed at splat build. */
+	/** Region labels: cluster centroid, computed at splat build. */
 	private regionMeta: {
 		id: string;
 		label: string | null;
 		lines: string[] | null;
 		cx: number;
 		cy: number;
-		hue: number;
 		/** Visible members: bigger regions claim their label slot first. */
 		size: number;
 	}[] = [];
@@ -1612,7 +1612,6 @@ export class GraphCanvasRenderer {
 					label: cluster.label || null,
 					cx: sumX / members,
 					cy: sumY / members,
-					hue: clusterHue(cluster.id),
 					lines: null,
 					size: members,
 				});
@@ -1697,7 +1696,6 @@ export class GraphCanvasRenderer {
 		// — they double-counted where nodes sit on edges (user-identified
 		// hot spots, when clusters were edge-based).
 		data.clusters.forEach((cluster, ci) => {
-			const hue = clusterHue(cluster.id);
 			// Full-opacity strokes: alpha is applied ONCE at the very end
 			// (dilate at 1 → blur → scale by edgeAlpha). Baking per-stroke
 			// alpha in here made source-over stacking ACCUMULATE it — an
@@ -1705,7 +1703,10 @@ export class GraphCanvasRenderer {
 			// counted spot (user report 2026-09-14). At alpha 1 the alpha
 			// channel is a pure coverage indicator: overlaps of any count
 			// contribute exactly 1.0.
-			rctx.strokeStyle = `hsla(${hue}, 65%, 60%, 1)`;
+			// One neutral ink for every region (redesign 2026-12-06): the
+			// per-cluster hue wash read as an AI aurora, and only one island
+			// is on screen at a time, so hue carried no information.
+			rctx.strokeStyle = data.colors.label;
 			rctx.beginPath();
 			// Endpoints actually covered by a stroke's round caps.
 			const touched = new Set<string>();
@@ -1734,7 +1735,7 @@ export class GraphCanvasRenderer {
 			// radius as a round cap = dilation) covers exactly the members no
 			// stroke reached: every member is painted by its edges' caps OR
 			// one disc, never both — the no-double-counting rule survives.
-			rctx.fillStyle = `hsla(${hue}, 65%, 60%, 1)`;
+			rctx.fillStyle = data.colors.label;
 			const discR = dilationW / cell;
 			for (const id of cluster.members) {
 				if (touched.has(id) || !isVisible(id)) continue;
@@ -1998,7 +1999,7 @@ export class GraphCanvasRenderer {
 				lineH,
 				(text) => ctx.measureText(text).width,
 			)) {
-				ctx.fillStyle = regionLabelColor(placed.item.rm.hue, data.colors.mode);
+				ctx.fillStyle = regionLabelColor(data.colors);
 				const firstOffset = (-(placed.lines.length - 1) / 2) * lineH;
 				for (let i = 0; i < placed.lines.length; i++) {
 					const y = placed.y + firstOffset + i * lineH;

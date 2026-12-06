@@ -44,9 +44,9 @@ export function StudySessionList({
 		onDeleted: () => onSessionsChanged?.(),
 	});
 	return (
-		<div data-testid="study-sessions" className="rounded-xl border bg-card p-4">
+		<div data-testid="study-sessions" className="rounded-lg border bg-card p-4">
 			<div className="mb-2 flex items-center justify-between gap-2">
-				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Sessions</div>
+				<div className="text-xs font-medium text-muted-foreground">Sessions</div>
 				<Button
 					type="button"
 					variant="outline"

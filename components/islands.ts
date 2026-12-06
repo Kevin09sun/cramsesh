@@ -79,7 +79,7 @@ export function islandMeta(island: Pick<Island, "ideas" | "readiness">): string 
 	if (!island.readiness || island.readiness.total === 0) return ideas;
 	const { solid, total } = island.readiness;
 	const percent = solid === total ? 100 : Math.floor((solid * 100) / total);
-	return `${ideas} · ${percent}% ready`;
+	return `${ideas}, ${percent}% ready`;
 }
 
 export interface PlacedIsland {

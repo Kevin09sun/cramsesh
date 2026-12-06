@@ -67,9 +67,9 @@ const TOKENS = [
 
 describe("Cramsesh palette", () => {
 	it("light and dark tokens use the Cramsesh palette", () => {
-		const light = block(".light");
+		const light = block(":root:not(.dark)");
 		const root = block(":root");
-		const dark = block(".dark");
+		const dark = block(":root:not(.light)");
 
 		assert.equal(light["--background"], "#fbf6ea", "light page is cream");
 		assert.equal(light["--primary"], "#345e9a", "light primary is the darker ink blue (4.5:1 as text)");
@@ -93,7 +93,7 @@ describe("Cramsesh palette", () => {
 
 	it("token pairs meet contrast", () => {
 		for (const [mode, tokens] of [
-			["light", block(".light")],
+			["light", block(":root:not(.dark)")],
 			[":root", block(":root")],
 		] as const) {
 			assert.ok(contrast(tokens["--foreground"]!, tokens["--background"]!) >= 4.5, `${mode} body text on page`);
@@ -119,7 +119,7 @@ describe("Cramsesh palette", () => {
 	});
 
 	it("light primary text meets 4.5:1 on every light surface and its tint", () => {
-		const light = block(".light");
+		const light = block(":root:not(.dark)");
 		const primary = light["--primary"]!;
 		const surfaces = {
 			background: light["--background"]!,

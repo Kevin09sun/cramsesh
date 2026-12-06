@@ -18,7 +18,7 @@ export const MermaidError = ({
 }: MermaidErrorComponentProps & { className?: string }) => (
 	<div
 		className={cn(
-			"my-4 rounded-xl border border-destructive/40 bg-destructive/5 p-4",
+			"my-4 rounded-lg border border-destructive/40 bg-destructive/5 p-4",
 			className,
 		)}
 		data-streamdown="mermaid-error"

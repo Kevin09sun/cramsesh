@@ -50,7 +50,7 @@ export const ConversationEmptyState = ({
 }: ConversationEmptyStateProps) => (
   <div
     className={cn(
-      "flex size-full flex-col items-center justify-center gap-3 p-8 text-center",
+      "flex size-full flex-col items-start justify-start gap-2 p-8 pt-16 text-left",
       className
     )}
     {...props}
@@ -58,10 +58,10 @@ export const ConversationEmptyState = ({
     {children ?? (
       <>
         {icon && <div className="text-muted-foreground">{icon}</div>}
-        <div className="space-y-1">
-          <h3 className="font-medium text-sm">{title}</h3>
+        <div className="space-y-2">
+          <h3 className="font-title text-2xl text-foreground">{title}</h3>
           {description && (
-            <p className="text-muted-foreground text-sm">{description}</p>
+            <p className="max-w-md text-base text-muted-foreground">{description}</p>
           )}
         </div>
       </>

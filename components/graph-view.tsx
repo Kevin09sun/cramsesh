@@ -66,7 +66,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import Link from "next/link";
-import { ArrowLeftIcon, FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftIcon, FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon } from "lucide-react";
 import { incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { GraphCanvasRenderer, isImpNodeId, type GraphRenderSettings } from "./graph-canvas.ts";
@@ -408,15 +408,15 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 	// the pill and this panel must agree).
 	const { unpricedRuns } = displayCostTotals(costs);
 	return (
-		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
+		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-lg border bg-card p-3 text-xs shadow-sm">
 			<div className="mb-2 flex items-baseline justify-between">
-				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+				<span className="text-[10px] font-medium text-muted-foreground">
 					Graph pipeline costs
 				</span>
 				<span className="text-foreground tabular-nums">
 					{graphUsageLabel(costs)}
 					{unpricedRuns > 0 && (
-						<span className="text-muted-foreground"> · {unpricedRuns} unpriced</span>
+						<span className="text-muted-foreground">, {unpricedRuns} unpriced</span>
 					)}
 				</span>
 			</div>
@@ -429,9 +429,8 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 							{stage.unpricedRuns > 0 && (stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) > 0 || (stage.subscriptionRuns ?? 0) > 0) && (
 								<span className="text-muted-foreground"> +{stage.unpricedRuns} unpriced</span>
 							)}
-							<span className="text-muted-foreground">
-								{" "}
-								· {fmtTokens(stage.tokens.inputTokens)} in / {fmtTokens(stage.tokens.outputTokens)} out
+							<span className="block text-muted-foreground">
+								{fmtTokens(stage.tokens.inputTokens)} in / {fmtTokens(stage.tokens.outputTokens)} out
 							</span>
 						</span>
 					</div>
@@ -492,7 +491,7 @@ function GraphSettingsControl({
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
-				className={`flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
+				className={`flex size-9 items-center justify-center rounded-lg border bg-card shadow-sm transition-colors hover:bg-accent ${
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
@@ -511,7 +510,7 @@ function GraphSettingsControl({
 				// (pr-2.5) -> scrollbar -> 10px (p-2.5) -> panel edge. The
 				// scrollbar itself does NOT move: it stays pinned at the same
 				// distance from the panel's right border.
-				<div className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
+				<div className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-lg border bg-card p-2.5 shadow-sm">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
 							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
 							    stops, every DEFAULT dead-center at 50, every value a nice
@@ -576,7 +575,7 @@ function GraphSettingsControl({
 						    the whole build (splat/blur/readback/blit), not just
 						    the paint. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
-							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+							<span className="text-[10px] font-medium text-muted-foreground">
 								Regions
 							</span>
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
@@ -697,7 +696,7 @@ function GraphSettingsControl({
 						    Order (user 2026-09-17): general forces first; depth
 						    anchor + its gray-out-able controls last. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
-							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+							<span className="text-[10px] font-medium text-muted-foreground">
 								Physics
 							</span>
 							<SettingSlider
@@ -887,7 +886,7 @@ export function GraphChromeRow({
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-lg border bg-card px-1 py-[3px] shadow-sm">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label="Search ideas"
@@ -914,7 +913,7 @@ export function GraphChromeRow({
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
-			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+			<div className="graph-chrome-fade-in shrink-0 rounded-lg border bg-card px-1 py-[3px] shadow-sm">
 					<Hint label="Every reasoning chain" side="bottom">
 						<button
 							type="button"
@@ -1461,7 +1460,6 @@ export function GraphView({
 				label: tokenHex("--muted-foreground"),
 				hoverText: tokenHex("--foreground"),
 				background: tokenHex("--background"),
-				mode: themeMode,
 			},
 			// Match the app typography (Geist via the body's stack).
 			fontFamily: getComputedStyle(document.body).fontFamily,
@@ -1546,21 +1544,23 @@ export function GraphView({
 		<div className="relative h-full w-full">
 			{isEmpty ? (
 				// The empty graph keeps the first action clear without zero-valued statistics.
-				<div className="flex h-full w-full items-center justify-center px-4">
-					<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
-						<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-						<div className="text-lg font-medium text-foreground">Knowledge graph</div>
-						<div className="max-w-sm text-sm">
-							<p>Start a session to begin learning.</p>
-							<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
-						</div>
+				// Left-aligned like a page head, not a centred stock empty state.
+				<div className="flex h-full w-full items-start px-8 pt-20">
+					<div className="max-w-md">
+						<h1 className="font-title text-2xl text-foreground">Knowledge graph</h1>
+						<p className="mt-3 max-w-sm text-base text-muted-foreground">
+							Start a session to begin learning.
+						</p>
+						<p className="mt-1 max-w-sm text-sm text-muted-foreground">
+							Attach your material with the paperclip, or drag and drop it here.
+						</p>
 					</div>
 				</div>
 			) : (
 				<div ref={containerRef} className={`relative h-full w-full ${island ? "" : "invisible"}`}>
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
 					    label systems, hover) draws into it, once per frame. */}
-					<canvas ref={canvasRef} className="block h-full w-full touch-none" />
+					<canvas ref={canvasRef} aria-label="Knowledge graph" className="block h-full w-full touch-none" />
 					{/* The context menu's anchor: a zero-size point at the
 					    right-click position (canvas-relative == container-relative,
 					    the canvas fills this div). */}
@@ -1574,7 +1574,7 @@ export function GraphView({
 			)}
 
 			{!isEmpty && !island && (
-				<IslandOverview islands={islands} matches={islandMatches} mode={themeMode} onOpen={(id) => showIsland(id)} />
+				<IslandOverview islands={islands} matches={islandMatches} onOpen={(id) => showIsland(id)} />
 			)}
 			{!isEmpty && island && (
 				<div className="lh-no-drag absolute left-14 top-2 z-10 flex max-w-[calc(100%-36rem)] min-w-0 items-center gap-3">
@@ -1582,16 +1582,16 @@ export function GraphView({
 						type="button"
 						data-testid="island-back"
 						onClick={() => showIsland(null)}
-						className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-card/85 px-3 text-sm text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+						className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border bg-card px-3 text-sm text-muted-foreground shadow-sm transition-colors hover:text-foreground"
 					>
 						<ArrowLeftIcon className="size-4" />
 						All islands
 					</button>
 					<div className="min-w-0">
-						<div data-testid="island-name" className="truncate text-sm font-medium">
+						<div data-testid="island-name" className="truncate text-lg font-medium">
 							{island.name}
 						</div>
-						<div className="truncate text-xs text-muted-foreground">
+						<div className="truncate text-sm text-muted-foreground">
 							{islandMatches
 								? `${islandMatches.get(island.id) ?? 0} of ${island.ideas} ideas match`
 								: islandMeta(island)}
@@ -1609,7 +1609,7 @@ export function GraphView({
 					anchorRef={ctxAnchorRef}
 					testid="node-context-menu"
 					preferredSide="down"
-					menuClass="flex w-fit flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-fit flex-col gap-0.5 rounded-lg border bg-card p-2 text-xs shadow-sm"
 				>
 					<button
 						type="button"
@@ -1706,7 +1706,7 @@ export function GraphView({
 			{pipelineRuns.map((run) => (
 				<div
 					key={run.id}
-					className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
+					className="flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
 				>
 					<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
 					<span className="capitalize">{run.phase}</span>
@@ -1725,7 +1725,7 @@ export function GraphView({
 					// lh-no-drag: the card is placed anywhere on the canvas —
 					// when it lands in the top strip it must stay interactive
 					// over home.tsx's drag surface (2026-09-17).
-					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
+					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-lg border bg-card p-4 text-left shadow-sm"
 				>
 					<div className="text-sm font-medium leading-snug">{selected.node.name}</div>
 					<div className="mt-1 text-xs leading-relaxed text-muted-foreground">{selected.node.statement}</div>

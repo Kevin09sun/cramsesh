@@ -84,7 +84,7 @@ describe("AP: the live ap_mcq dock", () => {
 		const html = renderDock();
 		for (const option of apMcqInput.options) assert.ok(html.includes(option.label), `option ${option.label} renders`);
 		assert.match(html, /AP · generated/);
-		assert.match(html, /YOUR REASONING \(optional\)/);
+		assert.match(html, /Your reasoning \(optional\)/);
 		assert.match(html, /I don(?:&#x27;|'|’)t know/);
 		assert.ok(!html.includes('data-testid="confidence-slider"'), "no confidence slider on an AP question");
 		assert.ok(!html.includes('data-testid="confidence-track"'), "no confidence rail on an AP question");
@@ -165,10 +165,10 @@ describe("AP: the answered ap_mcq card withholds the verdict", () => {
 		assert.equal(withoutPick(correct), withoutPick(wrong));
 	});
 
-	it("labels the learner's reasoning YOUR REASONING", () => {
+	it("labels the learner's reasoning Your reasoning", () => {
 		const html = renderToStaticMarkup(<AnsweredCard answer={answeredApMcq()} input={apMcqInput} />);
-		assert.ok(html.includes("YOUR REASONING"));
-		assert.ok(!html.includes("YOUR THINKING"));
+		assert.ok(html.includes("Your reasoning"));
+		assert.ok(!html.includes("Your thinking"));
 	});
 
 	it("renders the call's details, and never the commitment or the option notes", () => {

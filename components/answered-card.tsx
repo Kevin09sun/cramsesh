@@ -50,8 +50,8 @@ export function AnsweredCard({
 	const [whyOpen, setWhyOpen] = useState(false); // the tucked explanation (predictions, owner 2026-10-03)
 	if (answer.dismissed) {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				<span className="font-medium">{answer.questionText}</span> — skipped
+			<div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+				<span className="font-medium">{answer.questionText}</span>, skipped
 			</div>
 		);
 	}
@@ -103,17 +103,17 @@ export function AnsweredCard({
 		    ThinkingBlock, instead of an inset inside the answer. Same muted
 		    rail as before; the label is now plain "Your thinking". */}
 		{answer.readingThinking && (
-			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking} defaultOpen />
+			<ThinkingBlock testId="reading-thinking-block" label="Your thinking" text={answer.readingThinking} defaultOpen />
 		)}
 		{/* [&>*:last-child]:mb-0 (owner round, 2026-10-07): on ask cards the
 		    thinking row is the last child — its my-3 stacked with the card's
 		    p-4 into a 28px void below (12px above); the card's own padding is
 		    the bottom rhythm when a row ends the card. */}
 		<div
-			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			className="rounded-lg border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
 			data-testid="answered-card"
 		>
-			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
 				{/* The tool's OWN name first (owner 2026-10-09): probe-phase
 			    cards label Probe/Recall — the phase boundary visible in the
 			    transcript. No `tool` on old records: kind labels as before. */}
@@ -248,7 +248,7 @@ export function AnsweredCard({
 				    the accent lift read too light); rail only, heights identical. */
 				<ThinkingBlock
 					testId="your-thinking"
-					label={isAp ? "YOUR REASONING" : "YOUR THINKING"}
+					label={isAp ? "Your reasoning" : "Your thinking"}
 					text={answer.thinking ?? answer.note ?? ""}
 					inCard
 				/>
@@ -319,10 +319,10 @@ function FrqAnsweredCard({
 
 	return (
 		<div
-			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			className="rounded-lg border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
 			data-testid="answered-card"
 		>
-			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
 				AP · released
 			</div>
 			<div className="mb-3 font-medium">
@@ -364,7 +364,7 @@ function FrqAnsweredCard({
 							{part.text.trim() ? (
 								<PathText text={part.text} />
 							) : (
-								<span className="text-muted-foreground">—</span>
+								<span className="text-muted-foreground">No answer</span>
 							)}
 						</div>
 					</div>
@@ -411,10 +411,10 @@ function FrqGenAnsweredCard({
 
 	return (
 		<div
-			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			className="rounded-lg border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
 			data-testid="answered-card"
 		>
-			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
 				AP · generated
 			</div>
 			<div className="mb-3 font-medium">
@@ -447,7 +447,7 @@ function FrqGenAnsweredCard({
 							{(texts.get(part.label) ?? "").trim() ? (
 								<PathText text={texts.get(part.label) ?? ""} />
 							) : (
-								<span className="text-muted-foreground">—</span>
+								<span className="text-muted-foreground">No answer</span>
 							)}
 						</div>
 					</div>

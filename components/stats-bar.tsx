@@ -150,11 +150,11 @@ export function StatsBar({
 				<span data-testid="stats-context">
 					{contextLabel}
 				</span>
-				<span aria-hidden>·</span>
+				<span aria-hidden className="h-3 w-px bg-border" />
 				{tokens?.total ? (
 					<>
 						<span data-testid="stats-tokens" title={tokenBreakdown(tokens)}>{formatTokens(tokens.total)} tokens</span>
-						<span aria-hidden>·</span>
+						<span aria-hidden className="h-3 w-px bg-border" />
 					</>
 				) : null}
 				<span data-testid="stats-cost">{costLabel}</span>
@@ -162,9 +162,9 @@ export function StatsBar({
 				{open && (
 					<div
 						data-testid="stats-detail"
-						className="absolute bottom-full left-1/2 z-40 mb-1.5 w-72 -translate-x-1/2 rounded-xl border bg-card p-3 text-xs shadow-xl"
+						className="absolute bottom-full left-1/2 z-40 mb-1.5 w-72 -translate-x-1/2 rounded-lg border bg-card p-3 text-xs shadow-sm"
 					>
-						<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+						<div className="mb-2 text-xs font-medium text-muted-foreground">
 							Session stats
 						</div>
 						<div className="flex flex-col gap-1 text-muted-foreground">
@@ -215,7 +215,7 @@ export function StatsBar({
 						</div>
 						{turns.length > 0 && (
 							<>
-								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium text-muted-foreground">
 									Turns
 								</div>
 								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
@@ -224,7 +224,7 @@ export function StatsBar({
 										return (
 											<li key={`${turn.messageId}-${i}`} className="flex items-center justify-between gap-2">
 												<span className="truncate text-muted-foreground">
-													#{i + 1} · {prettyModel(turn.model, true)}
+													#{i + 1} {prettyModel(turn.model, true)}
 												</span>
 												<span className="flex shrink-0 items-center gap-2 tabular-nums text-card-foreground">
 													<span className="text-muted-foreground">{turn.steps.length} steps</span>
