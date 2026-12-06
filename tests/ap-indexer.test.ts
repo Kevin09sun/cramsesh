@@ -102,14 +102,28 @@ function courseOf(documents: ApDocument[]): ApCourseRecord {
 				id: "unit_limits",
 				title: "Unit 1 Limits",
 				points: [
-					{ id: "t_limits", text: "1.1 Introducing Calculus", source: "p. 12", status: "unchecked", history: [] },
+					{
+						id: "t_limits",
+						text: "1.1 Introducing Calculus",
+						source: "p. 12",
+						items: [{ id: "t_limits-1", text: "1.1 Introducing Calculus", status: "unchecked", history: [] }],
+						status: "unchecked",
+						history: [],
+					},
 				],
 			},
 			{
 				id: "unit_deriv",
 				title: "Unit 2 Derivatives",
 				points: [
-					{ id: "t_deriv", text: "2.1 Definition of the Derivative", source: "p. 30", status: "unchecked", history: [] },
+					{
+						id: "t_deriv",
+						text: "2.1 Definition of the Derivative",
+						source: "p. 30",
+						items: [{ id: "t_deriv-1", text: "2.1 Definition of the Derivative", status: "unchecked", history: [] }],
+						status: "unchecked",
+						history: [],
+					},
 				],
 			},
 		],

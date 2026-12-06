@@ -32,15 +32,36 @@ const course: ApCourseRecord = {
 			id: "u1",
 			title: "Unit 1 Limits",
 			points: [
-				{ id: "t11", text: "1.1 Limits intro", source: "CED p. 1", status: "unchecked", history: [] },
-				{ id: "t12", text: "1.2 Limits at infinity", source: "CED p. 2", status: "unchecked", history: [] },
+				{
+					id: "t11",
+					text: "1.1 Limits intro",
+					source: "CED p. 1",
+					items: [{ id: "t11-1", text: "1.1 Limits intro", status: "unchecked", history: [] }],
+					status: "unchecked",
+					history: [],
+				},
+				{
+					id: "t12",
+					text: "1.2 Limits at infinity",
+					source: "CED p. 2",
+					items: [{ id: "t12-1", text: "1.2 Limits at infinity", status: "unchecked", history: [] }],
+					status: "unchecked",
+					history: [],
+				},
 			],
 		},
 		{
 			id: "u2",
 			title: "Unit 2 Derivatives",
 			points: [
-				{ id: "t21", text: "2.1 Definition of derivative", source: "CED p. 3", status: "unchecked", history: [] },
+				{
+					id: "t21",
+					text: "2.1 Definition of derivative",
+					source: "CED p. 3",
+					items: [{ id: "t21-1", text: "2.1 Definition of derivative", status: "unchecked", history: [] }],
+					status: "unchecked",
+					history: [],
+				},
 			],
 		},
 	],
@@ -48,7 +69,7 @@ const course: ApCourseRecord = {
 	version: 1,
 };
 
-/** A copy of the fixture with one topic's status (and fixedIn) set. */
+/** A copy of the fixture with one topic's single item status (and fixedIn) set. */
 function withStatus(
 	fixture: ApCourseRecord,
 	topicId: string,
@@ -60,7 +81,17 @@ function withStatus(
 		sections: fixture.sections.map((section) => ({
 			...section,
 			points: section.points.map((point) =>
-				point.id === topicId ? { ...point, status, fixedIn } : point,
+				point.id === topicId
+					? {
+							...point,
+							items: point.items.map((entry) => ({
+								...entry,
+								status,
+								...(fixedIn === undefined ? {} : { fixedIn }),
+							})),
+							status,
+						}
+					: point,
 			),
 		})),
 	};
@@ -136,11 +167,11 @@ describe("fillAddedTopicSources — a learner-added topic gets a fixed source", 
 				id: "u1",
 				title: "Unit 1 Limits",
 				points: [
-					{ id: "t1", text: "Existing topic", source: "p. 5" },
-					{ id: "t2", text: "Existing topic with a blank source", source: "" },
-					{ text: "Added topic", source: "" },
-					{ text: "Added topic with whitespace", source: "   " },
-					{ text: "Added topic with a source", source: "p. 9" },
+					{ id: "t1", text: "Existing topic", source: "p. 5", items: [{ text: "Existing topic" }] },
+					{ id: "t2", text: "Existing topic with a blank source", source: "", items: [{ text: "Existing topic with a blank source" }] },
+					{ text: "Added topic", source: "", items: [{ text: "Added topic" }] },
+					{ text: "Added topic with whitespace", source: "   ", items: [{ text: "Added topic with whitespace" }] },
+					{ text: "Added topic with a source", source: "p. 9", items: [{ text: "Added topic with a source" }] },
 				],
 			},
 		];
@@ -153,10 +184,19 @@ describe("fillAddedTopicSources — a learner-added topic gets a fixed source", 
 		assert.equal(points[2]!.source, AP_ADDED_TOPIC_SOURCE, "a new topic with no source gets the fixed source");
 		assert.equal(points[3]!.source, AP_ADDED_TOPIC_SOURCE, "whitespace counts as no source");
 		assert.equal(points[4]!.source, "p. 9", "a new topic with a source keeps it");
-		assert.deepEqual(points[0], { id: "t1", text: "Existing topic", source: "p. 5" });
+		assert.deepEqual(points[0], {
+			id: "t1",
+			text: "Existing topic",
+			source: "p. 5",
+			items: [{ text: "Existing topic" }],
+		});
 		assert.equal(points[2]!.id, undefined, "a new topic stays new");
 
-		assert.deepEqual(draft[0]!.points[2], { text: "Added topic", source: "" }, "the input draft is not mutated");
+		assert.deepEqual(
+			draft[0]!.points[2],
+			{ text: "Added topic", source: "", items: [{ text: "Added topic" }] },
+			"the input draft is not mutated",
+		);
 		assert.notEqual(filled, draft, "the result is a copy");
 	});
 });

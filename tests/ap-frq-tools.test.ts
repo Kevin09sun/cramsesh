@@ -20,7 +20,7 @@ import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 
-import { applyResult } from "../src/core/test-prep.ts";
+import { applyPointResult } from "../src/core/test-prep.ts";
 import type { AnswerResult } from "../src/core/test-prep.ts";
 import type { ApCourseRecord, ApDocument, ApSitting } from "../src/core/ap.ts";
 import type { ApQuestionIndex, ApRealAttempt, ApRealQuestion } from "../src/core/ap-frq.ts";
@@ -112,6 +112,7 @@ function courseOf(overrides: Partial<ApCourseRecord> = {}): ApCourseRecord {
 						id: "t_limits",
 						text: "1.1 Introducing Calculus",
 						source: "p. 12",
+						items: [{ id: "t_limits-1", text: "1.1 Introducing Calculus", status: "unchecked", history: [] }],
 						status: "unchecked",
 						history: [],
 					},
@@ -125,6 +126,7 @@ function courseOf(overrides: Partial<ApCourseRecord> = {}): ApCourseRecord {
 						id: "t_deriv",
 						text: "2.1 Definition of the Derivative",
 						source: "p. 30",
+						items: [{ id: "t_deriv-1", text: "2.1 Definition of the Derivative", status: "unchecked", history: [] }],
 						status: "unchecked",
 						history: [],
 					},
@@ -248,7 +250,7 @@ function fakeCourseStores(initial: ApCourseRecord) {
 					...section,
 					points: section.points.map((point) => {
 						const topic = topics.find((candidate) => candidate.topicId === point.id);
-						return topic ? applyResult(point, topic.result, attempt.chatId, attempt.at) : point;
+						return topic ? applyPointResult(point, topic.result, attempt.chatId, attempt.at) : point;
 					}),
 				})),
 				realAttempts: [...(current.realAttempts ?? []), attempt],

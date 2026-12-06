@@ -80,8 +80,22 @@ function record(overrides: Partial<TestRecord> = {}): TestRecord {
 				id: "section_1",
 				title: "Section A",
 				points: [
-					{ id: "point_1", text: "Point one", source: "outline.md", status: "unchecked", history: [] },
-					{ id: "point_2", text: "Point two", source: "slides 4-6", status: "unchecked", history: [] },
+					{
+						id: "point_1",
+						text: "Point one",
+						source: "outline.md",
+						items: [{ id: "point_1-1", text: "Fact one", status: "unchecked", history: [] }],
+						status: "unchecked",
+						history: [],
+					},
+					{
+						id: "point_2",
+						text: "Point two",
+						source: "slides 4-6",
+						items: [{ id: "point_2-1", text: "Fact two", status: "unchecked", history: [] }],
+						status: "unchecked",
+						history: [],
+					},
 				],
 			},
 		],
@@ -149,7 +163,7 @@ async function mount(
 						// Deliberately different from the record: the card must
 						// render the saved plan, never the call arguments.
 						input: {
-							sections: [{ title: "From the call", points: [{ text: "Call text", source: "call.md" }] }],
+							sections: [{ title: "From the call", points: [{ text: "Call text", source: "call.md", items: [{ text: "Call fact" }] }] }],
 						},
 					}}
 				/>

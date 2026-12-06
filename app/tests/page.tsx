@@ -71,7 +71,7 @@ export default function TestsPage() {
 																? "Plan confirmed"
 																: "Plan awaiting review"}
 															{" · "}
-															{test.solid}/{test.total} points solid
+															{test.solid}/{test.total} items solid
 														</div>
 													</div>
 													<span className="shrink-0 text-sm font-semibold tabular-nums">

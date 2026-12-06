@@ -53,7 +53,7 @@ function courseWithUnit(title: string, confirm = false): { id: string; unitId: s
 	const course = apCourseStore.create(title);
 	const saved = apCourseStore.savePlan(
 		course.id,
-		[{ title: "Unit 1", points: [{ text: "Topic 1", source: "ced" }] }],
+		[{ title: "Unit 1", points: [{ text: "Topic 1", source: "ced", items: [{ text: "Topic 1" }] }] }],
 		confirm,
 	);
 	return { id: saved.id, unitId: saved.sections[0]!.id, topicId: saved.sections[0]!.points[0]!.id };
@@ -238,7 +238,7 @@ describe("POST /api/chats (kind: ap)", () => {
 		// The edit drops Unit 1 and adds a different one.
 		apCourseStore.savePlan(
 			course.id,
-			[{ title: "Unit 2", points: [{ text: "Topic 2", source: "ced" }] }],
+			[{ title: "Unit 2", points: [{ text: "Topic 2", source: "ced", items: [{ text: "Topic 2" }] }] }],
 			false,
 		);
 		const res = await post({

@@ -16,16 +16,17 @@ import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import {
 	applyAdditions,
-	applyResult,
+	applyItemResults,
 	forgetChatInPoint,
 	mergePlan,
+	migratePoint,
 	readiness,
 	removePoint,
 } from "../core/test-prep.ts";
 import { normalizeCheatSheet } from "../core/cheat-sheet.ts";
 import type { CheatSheet, CheatSheetBuild } from "../core/cheat-sheet.ts";
 import type {
-	AnswerResult,
+	ItemResult,
 	LeftOutItem,
 	PendingAdditions,
 	PlanDraftSection,
@@ -56,7 +57,40 @@ function writeTest(record: TestRecord): void {
 
 /** The record shape a file must satisfy before the store trusts it. A
  *  parseable file can still be foreign (a conflict copy, a hand-edited
- *  notes file), and projecting readiness off it would crash or lie. */
+ *  notes file), and projecting readiness off it would crash or lie. A point
+ *  carries either a valid non-empty `items` checklist or the pre-checklist
+ *  legacy shape (no `items`); `get` migrates the latter. */
+function isTestItem(value: unknown): boolean {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const item = value as Record<string, unknown>;
+	return (
+		typeof item.id === "string" &&
+		typeof item.text === "string" &&
+		typeof item.status === "string" &&
+		POINT_STATUSES.has(item.status) &&
+		Array.isArray(item.history)
+	);
+}
+
+function isTestPoint(value: unknown): boolean {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const point = value as Record<string, unknown>;
+	if (
+		typeof point.id !== "string" ||
+		typeof point.text !== "string" ||
+		typeof point.source !== "string" ||
+		typeof point.status !== "string" ||
+		!POINT_STATUSES.has(point.status) ||
+		!Array.isArray(point.history)
+	) {
+		return false;
+	}
+	if (point.items === undefined) return true;
+	// An empty checklist is read, not rejected: migratePoint rebuilds it as one
+	// item, so a single bad point never hides the whole test.
+	return Array.isArray(point.items) && point.items.every(isTestItem);
+}
+
 function isTestRecord(value: unknown): value is TestRecord {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const record = value as Record<string, unknown>;
@@ -76,19 +110,20 @@ function isTestRecord(value: unknown): value is TestRecord {
 		if (typeof candidate.id !== "string" || typeof candidate.title !== "string" || !Array.isArray(candidate.points)) {
 			return false;
 		}
-		return candidate.points.every((point) => {
-			if (typeof point !== "object" || point === null || Array.isArray(point)) return false;
-			const item = point as Record<string, unknown>;
-			return (
-				typeof item.id === "string" &&
-				typeof item.text === "string" &&
-				typeof item.source === "string" &&
-				typeof item.status === "string" &&
-				POINT_STATUSES.has(item.status) &&
-				Array.isArray(item.history)
-			);
-		});
+		return candidate.points.every(isTestPoint);
 	});
+}
+
+/** Migrate every stored point to the checklist shape (the file itself is
+ *  never rewritten on read; the next write persists the migrated shape). */
+function migrateRecord(record: TestRecord): TestRecord {
+	return {
+		...record,
+		sections: record.sections.map((section) => ({
+			...section,
+			points: section.points.map(migratePoint),
+		})),
+	};
 }
 
 /** Give every left-out item its permanent id; an explicit id wins. */
@@ -145,7 +180,7 @@ function get(id: string): TestRecord | null {
 	}
 	// Parseable but wrong-shaped reads the same as absent; the file is never
 	// rewritten here.
-	return isTestRecord(parsed) ? withoutMalformedSweepFields(parsed) : null;
+	return isTestRecord(parsed) ? migrateRecord(withoutMalformedSweepFields(parsed)) : null;
 }
 
 function loadOrThrow(id: string): TestRecord {
@@ -231,12 +266,13 @@ function savePlan(id: string, draft: PlanDraftSection[], confirm: boolean): Test
 	return next;
 }
 
-/** Apply one answer to a point. The confirmation guard comes first so an
- *  unconfirmed plan refuses with "plan not confirmed" even when the point
- *  id is also unknown. */
-function recordResult(id: string, pointId: string, result: AnswerResult, chatId: string): TestRecord {
+/** Apply one graded outcome per covered item to a point. The confirmation
+ *  guard comes first so an unconfirmed plan refuses with "plan not
+ *  confirmed" even when the point id is also unknown. */
+function recordResult(id: string, pointId: string, results: ItemResult[], chatId: string): TestRecord {
 	const record = loadOrThrow(id);
 	if (!record.planConfirmed) throw new Error("plan not confirmed");
+	if (results.length === 0) throw new Error("no results");
 
 	const at = new Date().toISOString();
 	let found = false;
@@ -245,7 +281,7 @@ function recordResult(id: string, pointId: string, result: AnswerResult, chatId:
 		points: section.points.map((point) => {
 			if (point.id !== pointId) return point;
 			found = true;
-			return applyResult(point, result, chatId, at);
+			return applyItemResults(point, results, chatId, at);
 		}),
 	}));
 	if (!found) throw new Error("unknown point");
@@ -480,7 +516,7 @@ function promoteLeftOut(id: string, itemId: string): TestRecord {
 		...record,
 		sections: applyAdditions(
 			record.sections,
-			[{ title, points: [{ text: item.text, source: item.source }] }],
+			[{ title, points: [{ text: item.text, source: item.source, items: [{ text: item.text }] }] }],
 			newId,
 		),
 		leftOut: leftOut.filter((candidate) => candidate.id !== itemId),

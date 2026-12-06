@@ -49,10 +49,10 @@ function draft(): PlanDraftSection[] {
 		{
 			title: "Section A",
 			points: [
-				{ text: "Point one", source: "outline.md" },
-				{ text: "Point two", source: "outline.md" },
-				{ text: "Point three", source: "outline.md" },
-				{ text: "Point four", source: "outline.md" },
+				{ text: "Point one", source: "outline.md", items: [{ text: "Fact one" }] },
+				{ text: "Point two", source: "outline.md", items: [{ text: "Fact two" }] },
+				{ text: "Point three", source: "outline.md", items: [{ text: "Fact three" }] },
+				{ text: "Point four", source: "outline.md", items: [{ text: "Fact four" }] },
 			],
 		},
 	];
@@ -63,7 +63,7 @@ function seeded(title: string): string {
 	const test = testStore.create(title);
 	const saved = testStore.savePlan(test.id, draft(), true);
 	for (const point of saved.sections[0]!.points.slice(0, 2)) {
-		testStore.recordResult(test.id, point.id, "correct", "chat_1");
+		testStore.recordResult(test.id, point.id, [{ itemId: point.items[0]!.id, result: "correct" }], "chat_1");
 	}
 	return test.id;
 }

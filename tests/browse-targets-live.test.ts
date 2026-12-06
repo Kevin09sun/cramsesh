@@ -27,7 +27,7 @@ sweepServer.resweepOverride.current = async (testId) => {
 after(() => { sweepServer.resweepOverride.current = undefined; });
 
 const saved: BrowseResult = { ok: true, goal: "g", report: "r", steps: 2, saved: [{ kind: "file", name: "a.pdf", path: "x", source: "https://c.example/a.pdf" }] };
-const draft = [{ title: "Unit 4", points: [{ text: "Limiting reagent", source: "outline.md" }] }];
+const draft = [{ title: "Unit 4", points: [{ text: "Limiting reagent", source: "outline.md", items: [{ text: "Limiting reagent" }] }] }];
 
 test("a grab in a planned test chat saves under the test's folder and starts the real re-sweep", async () => {
 	const folder = path.join(TMP, "Chem");

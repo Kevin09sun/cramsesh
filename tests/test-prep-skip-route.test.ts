@@ -43,8 +43,8 @@ const DRAFT = [
 	{
 		title: "Section A",
 		points: [
-			{ text: "Point one", source: "outline.md" },
-			{ text: "Point two", source: "outline.md" },
+			{ text: "Point one", source: "outline.md", items: [{ text: "Fact one" }] },
+			{ text: "Point two", source: "outline.md", items: [{ text: "Fact two" }] },
 		],
 	},
 ];
@@ -98,7 +98,7 @@ describe("POST /api/tests/[id]/skip", () => {
 		const test = testStore.create("Skip last");
 		const saved = testStore.savePlan(
 			test.id,
-			[{ title: "Only", points: [{ text: "The only point", source: "n.md" }] }],
+			[{ title: "Only", points: [{ text: "The only point", source: "n.md", items: [{ text: "The fact" }] }] }],
 			true,
 		);
 		const res = await post(test.id, { pointId: saved.sections[0]!.points[0]!.id });

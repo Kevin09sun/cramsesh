@@ -67,7 +67,7 @@ export interface CheatSheetDraft {
 export interface PlanSectionLike {
 	id: string;
 	title: string;
-	points: Array<{ text: string; source: string }>;
+	points: Array<{ text: string; source: string; items?: Array<{ text: string }> }>;
 }
 
 const MAX_FACTS = 8;

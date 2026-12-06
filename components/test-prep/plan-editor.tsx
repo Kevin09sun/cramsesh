@@ -5,13 +5,16 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { PlanDraftSection } from "@/src/core";
+import type { PlanDraftItem, PlanDraftSection } from "@/src/core";
 
 /**
  * The plan editor (test prep, 2026-11-10): section titles and point text are
  * inline-editable; points can be added or removed and sections can be added.
  * Each point's `source` stays visible in muted text — the learner audits
  * coverage against the outline, so it is provenance, not an editable field.
+ * With `checklist` (Test prep) each point shows its editable checklist items;
+ * without it (AP topics) a point is its own single item, whose text follows
+ * the point text on save.
  *
  * Ids are the merge contract: every existing section/point carries its id
  * into the draft sent to onSave, so mergePlan keeps its status/history. New
@@ -33,6 +36,10 @@ function cloneDraft(sections: PlanDraftSection[]): PlanDraftSection[] {
 			...(point.id === undefined ? {} : { id: point.id }),
 			text: point.text,
 			source: point.source,
+			items: point.items.map((item) => ({
+				...(item.id === undefined ? {} : { id: item.id }),
+				text: item.text,
+			})),
 		})),
 	}));
 }
@@ -46,6 +53,7 @@ export function PlanEditor({
 	submitLabel = "Confirm plan",
 	sectionLabel = "section",
 	pointLabel = "point",
+	checklist = true,
 }: {
 	/** Uncontrolled seed (the readiness view's "Edit plan"). */
 	initial?: PlanDraftSection[];
@@ -63,6 +71,9 @@ export function PlanEditor({
 	 *  "section"/"point"; the AP course editor passes "unit"/"topic". */
 	sectionLabel?: string;
 	pointLabel?: string;
+	/** Show and edit each point's checklist items. Off for AP, where every
+	 *  topic is exactly one item mirroring the topic text. */
+	checklist?: boolean;
 }) {
 	const sectionWord = capitalise(sectionLabel);
 	const [internalSections, setInternalSections] = useState<PlanDraftSection[]>(() =>
@@ -89,6 +100,31 @@ export function PlanEditor({
 			...section,
 			points: section.points.map((point, i) => (i === pointIndex ? update(point) : point)),
 		}));
+	}
+
+	function editItems(
+		sectionIndex: number,
+		pointIndex: number,
+		update: (items: PlanDraftItem[]) => PlanDraftItem[],
+	): void {
+		editPoint(sectionIndex, pointIndex, (point) => ({ ...point, items: update(point.items) }));
+	}
+
+	function save(): void {
+		if (checklist) {
+			onSave(sections, true);
+			return;
+		}
+		onSave(
+			sections.map((section) => ({
+				...section,
+				points: section.points.map((point) => ({
+					...point,
+					items: [{ ...(point.items[0]?.id === undefined ? {} : { id: point.items[0].id }), text: point.text }],
+				})),
+			})),
+			true,
+		);
 	}
 
 	return (
@@ -137,6 +173,47 @@ export function PlanEditor({
 											{point.source}
 										</div>
 									)}
+									{checklist && (
+										<div data-testid="plan-items" className="mt-1.5 ml-2 space-y-1 border-l pl-3">
+											{point.items.map((item, itemIndex) => (
+												<div key={item.id ?? `item-${itemIndex}`} className="flex items-center gap-1">
+													<Input
+														aria-label={`${sectionWord} ${sectionIndex + 1}, ${pointLabel} ${pointIndex + 1}, item ${itemIndex + 1}`}
+														value={item.text}
+														placeholder="A fact, term, case or quote to cover"
+														onChange={(event) =>
+															editItems(sectionIndex, pointIndex, (items) =>
+																items.map((current, i) =>
+																	i === itemIndex ? { ...current, text: event.target.value } : current,
+																),
+															)
+														}
+														className="h-7 text-xs"
+													/>
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon-sm"
+														aria-label={`Remove ${sectionLabel} ${sectionIndex + 1}, ${pointLabel} ${pointIndex + 1}, item ${itemIndex + 1}`}
+														disabled={point.items.length === 1}
+														onClick={() =>
+															editItems(sectionIndex, pointIndex, (items) => items.filter((_, i) => i !== itemIndex))
+														}
+													>
+														<XIcon className="size-3" />
+													</Button>
+												</div>
+											))}
+											<Button
+												type="button"
+												variant="ghost"
+												size="xs"
+												onClick={() => editItems(sectionIndex, pointIndex, (items) => [...items, { text: "" }])}
+											>
+												Add item
+											</Button>
+										</div>
+									)}
 								</div>
 								<Button
 									type="button"
@@ -165,7 +242,7 @@ export function PlanEditor({
 							changeSections((current) =>
 								current.map((section, i) =>
 									i === sectionIndex
-										? { ...section, points: [...section.points, { text: "", source: "" }] }
+										? { ...section, points: [...section.points, { text: "", source: "", items: [{ text: "" }] }] }
 										: section,
 								),
 							)
@@ -182,12 +259,15 @@ export function PlanEditor({
 					variant="outline"
 					size="sm"
 					onClick={() =>
-						changeSections((current) => [...current, { title: "", points: [{ text: "", source: "" }] }])
+						changeSections((current) => [
+							...current,
+							{ title: "", points: [{ text: "", source: "", items: [{ text: "" }] }] },
+						])
 					}
 				>
 					Add {sectionLabel}
 				</Button>
-				<Button type="button" size="sm" disabled={saving} onClick={() => onSave(sections, true)}>
+				<Button type="button" size="sm" disabled={saving} onClick={save}>
 					{saving ? "Saving…" : submitLabel}
 				</Button>
 			</div>

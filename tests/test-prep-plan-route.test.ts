@@ -47,8 +47,8 @@ function draft(): PlanDraftSection[] {
 		{
 			title: "Section A",
 			points: [
-				{ text: "Point one", source: "outline.md" },
-				{ text: "Point two", source: "outline.md" },
+				{ text: "Point one", source: "outline.md", items: [{ text: "Fact one" }] },
+				{ text: "Point two", source: "outline.md", items: [{ text: "Fact two" }] },
 			],
 		},
 	];
@@ -98,7 +98,7 @@ describe("PUT /api/tests/[id]/plan", () => {
 		const before = testStore.get(test.id);
 
 		const res = await put(test.id, {
-			sections: [{ title: "", points: [{ text: "", source: "" }] }],
+			sections: [{ title: "", points: [{ text: "", source: "", items: [{ text: "" }] }] }],
 			confirm: true,
 		});
 		assert.equal(res.status, 400);
@@ -116,7 +116,7 @@ describe("PUT /api/tests/[id]/plan", () => {
 		const before = testStore.get(test.id);
 
 		const res = await put(test.id, {
-			sections: [{ title: "Section A", points: [{ text: "A new point", source: "" }] }],
+			sections: [{ title: "Section A", points: [{ text: "A new point", source: "", items: [{ text: "A fact" }] }] }],
 			confirm: true,
 		});
 		assert.equal(res.status, 400);
@@ -151,7 +151,12 @@ describe("PUT /api/tests/[id]/plan", () => {
 		const section = saved.sections[0]!;
 		const [pointOne, pointTwo] = section.points;
 
-		const answered = testStore.recordResult(test.id, pointOne!.id, "correct", "chat_1");
+		const answered = testStore.recordResult(
+			test.id,
+			pointOne!.id,
+			[{ itemId: pointOne!.items[0]!.id, result: "correct" }],
+			"chat_1",
+		);
 		assert.equal(answered.sections[0]?.points[0]?.status, "solid");
 
 		const res = await put(test.id, {
@@ -160,8 +165,18 @@ describe("PUT /api/tests/[id]/plan", () => {
 					id: section.id,
 					title: "Section A",
 					points: [
-						{ id: pointOne!.id, text: pointOne!.text, source: pointOne!.source },
-						{ id: pointTwo!.id, text: pointTwo!.text, source: pointTwo!.source },
+						{
+							id: pointOne!.id,
+							text: pointOne!.text,
+							source: pointOne!.source,
+							items: pointOne!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
+						{
+							id: pointTwo!.id,
+							text: pointTwo!.text,
+							source: pointTwo!.source,
+							items: pointTwo!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
 					],
 				},
 			],

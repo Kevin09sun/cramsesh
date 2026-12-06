@@ -15,7 +15,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
-import { applyResult, forgetChatInPoint, mergePlan, readiness } from "../core/test-prep.ts";
+import {
+	applyPointResult,
+	forgetChatInPoint,
+	mergePlan,
+	migratePoint,
+	readiness,
+	rollUpPoint,
+} from "../core/test-prep.ts";
 import type { AnswerResult, PlanDraftSection } from "../core/test-prep.ts";
 import type { ApCourseRecord, ApDocument } from "../core/ap.ts";
 import type { ApRealAttempt } from "../core/ap-frq.ts";
@@ -65,11 +72,43 @@ function isRealAttempt(value: unknown): value is ApRealAttempt {
 	});
 }
 
+function isApTestItem(value: unknown): boolean {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const item = value as Record<string, unknown>;
+	return (
+		typeof item.id === "string" &&
+		typeof item.text === "string" &&
+		typeof item.status === "string" &&
+		POINT_STATUSES.has(item.status) &&
+		Array.isArray(item.history)
+	);
+}
+
+function isApTestPoint(value: unknown): boolean {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const point = value as Record<string, unknown>;
+	if (
+		typeof point.id !== "string" ||
+		typeof point.text !== "string" ||
+		typeof point.source !== "string" ||
+		typeof point.status !== "string" ||
+		!POINT_STATUSES.has(point.status) ||
+		!Array.isArray(point.history)
+	) {
+		return false;
+	}
+	if (point.items === undefined) return true;
+	// An empty checklist is read, not rejected: migratePoint rebuilds it as one
+	// item, so a single bad topic never hides the whole course.
+	return Array.isArray(point.items) && point.items.every(isApTestItem);
+}
+
 /** The record shape a file must satisfy before the store trusts it. A
  *  parseable file can still be foreign (a conflict copy, a hand-edited
  *  notes file), and projecting readiness off it would crash or lie. A
  *  course also always carries a documents array — an outside file without
- *  one is not a course. */
+ *  one is not a course. A topic carries a valid non-empty `items` checklist
+ *  or the pre-checklist legacy shape; `get` migrates the latter. */
 function isApCourseRecord(value: unknown): value is ApCourseRecord {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const record = value as Record<string, unknown>;
@@ -113,19 +152,20 @@ function isApCourseRecord(value: unknown): value is ApCourseRecord {
 		if (typeof candidate.id !== "string" || typeof candidate.title !== "string" || !Array.isArray(candidate.points)) {
 			return false;
 		}
-		return candidate.points.every((point) => {
-			if (typeof point !== "object" || point === null || Array.isArray(point)) return false;
-			const item = point as Record<string, unknown>;
-			return (
-				typeof item.id === "string" &&
-				typeof item.text === "string" &&
-				typeof item.source === "string" &&
-				typeof item.status === "string" &&
-				POINT_STATUSES.has(item.status) &&
-				Array.isArray(item.history)
-			);
-		});
+		return candidate.points.every(isApTestPoint);
 	});
+}
+
+/** Migrate every stored topic to the checklist shape (the file itself is
+ *  never rewritten on read; the next write persists the migrated shape). */
+function migrateCourse(record: ApCourseRecord): ApCourseRecord {
+	return {
+		...record,
+		sections: record.sections.map((section) => ({
+			...section,
+			points: section.points.map(migratePoint),
+		})),
+	};
 }
 
 function get(id: string): ApCourseRecord | null {
@@ -140,7 +180,7 @@ function get(id: string): ApCourseRecord | null {
 	}
 	// Parseable but wrong-shaped reads the same as absent; the file is never
 	// rewritten here.
-	return isApCourseRecord(parsed) ? parsed : null;
+	return isApCourseRecord(parsed) ? migrateCourse(parsed) : null;
 }
 
 function loadOrThrow(id: string): ApCourseRecord {
@@ -215,9 +255,19 @@ function list(): Array<
  *  learner has not approved, and questions must be refused until they do. */
 function savePlan(id: string, draft: PlanDraftSection[], confirm: boolean): ApCourseRecord {
 	const record = loadOrThrow(id);
+	const sections = mergePlan(record.sections, draft, newId).map((section) => ({
+		...section,
+		// An AP topic's single checklist item mirrors the topic text, so a
+		// revised topic keeps its item's progress and its text follows.
+		points: section.points.map((point) =>
+			point.items.length === 1
+				? rollUpPoint({ ...point, items: [{ ...point.items[0]!, text: point.text }] })
+				: point,
+		),
+	}));
 	const next: ApCourseRecord = {
 		...record,
-		sections: mergePlan(record.sections, draft, newId),
+		sections,
 		planConfirmed: confirm,
 		updatedAt: new Date().toISOString(),
 	};
@@ -240,7 +290,7 @@ function recordResult(id: string, topicId: string, result: AnswerResult, chatId:
 		points: section.points.map((point) => {
 			if (point.id !== topicId) return point;
 			found = true;
-			return applyResult(point, result, chatId, at);
+			return applyPointResult(point, result, chatId, at);
 		}),
 	}));
 	if (!found) throw new Error("unknown topic");
@@ -274,7 +324,7 @@ function recordRealAttempt(
 		...section,
 		points: section.points.map((point) => {
 			const result = results.get(point.id);
-			return result === undefined ? point : applyResult(point, result, attempt.chatId, attempt.at);
+			return result === undefined ? point : applyPointResult(point, result, attempt.chatId, attempt.at);
 		}),
 	}));
 

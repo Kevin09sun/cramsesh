@@ -50,11 +50,24 @@ const STATUS_CLASS: Record<PointStatus, string> = {
 	unchecked: "bg-muted text-muted-foreground",
 };
 
+/** One checklist item's status as a dot, in the same colours as the chips. */
+const STATUS_DOT: Record<PointStatus, string> = {
+	solid: "bg-green-500",
+	gap: "bg-red-500",
+	"fixed-recheck": "bg-amber-500",
+	unchecked: "bg-muted-foreground/40",
+};
+
 function toDraft(sections: TestRecord["sections"]): PlanDraftSection[] {
 	return sections.map((section) => ({
 		id: section.id,
 		title: section.title,
-		points: section.points.map((point) => ({ id: point.id, text: point.text, source: point.source })),
+		points: section.points.map((point) => ({
+			id: point.id,
+			text: point.text,
+			source: point.source,
+			items: point.items.map((item) => ({ id: item.id, text: item.text })),
+		})),
 	}));
 }
 
@@ -354,67 +367,15 @@ export function ReadinessView({
 							{totals.total > 0 && (
 								<span>
 									{" "}
-									· {totals.solid}/{totals.total} points solid
+									· {totals.solid}/{totals.total} items solid
 								</span>
 							)}
 							{studyMs > 0 && (
 								<span data-testid="test-study-time"> · {formatStudySpan(studyMs)} studied</span>
 							)}
 						</p>
-					)}
-				</div>
-				<div className="flex shrink-0 flex-wrap gap-2">
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						data-testid="edit-plan"
-						disabled={starting}
-						onClick={() => {
-							setError(null);
-							setEditing((current) => !current);
-						}}
-					>
-						{editing ? "Close editor" : "Edit plan"}
-					</Button>
-					{test.planConfirmed && (
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							data-testid="open-cheat-sheet"
-							disabled={starting}
-							onClick={() => go(`/tests/${test.id}/cheat-sheet`)}
-						>
-							Cheat sheet
-						</Button>
-					)}
-					{folder ? (
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							data-testid="resweep-folder"
-							disabled={resweepDisabled}
-							title={resweepTitle}
-							onClick={() => void resweep()}
-						>
-							{sweepRunning ? "Re-sweeping…" : "Re-sweep folder"}
-						</Button>
-					) : null}
-					{folder ? (
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							data-testid="change-folder"
-							disabled={choosing || sweepRunning || pendingAdditions !== undefined}
-							title={changeFolderTitle}
-							onClick={() => void chooseFolder()}
-						>
-							Change folder…
-						</Button>
-					) : (
+					</div>
+					<div className="flex flex-wrap gap-2">
 						<Button
 							type="button"
 							variant="outline"
@@ -450,7 +411,7 @@ export function ReadinessView({
 								title={resweepTitle}
 								onClick={() => void resweep()}
 							>
-								{sweepRunning ? (sweep?.activity ?? "Re-sweeping…") : "Re-sweep folder"}
+								{sweepRunning ? "Re-sweeping…" : "Re-sweep folder"}
 							</Button>
 						) : null}
 						{folder ? (
@@ -585,14 +546,37 @@ export function ReadinessView({
 								) : (
 									<ul className="mt-3 space-y-2">
 										{points.map((point) => (
-											<li key={point.id} className="flex items-start justify-between gap-3">
-												<span className="min-w-0 text-sm">{point.text}</span>
-												<span
-													data-testid="point-status"
-													className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${STATUS_CLASS[point.status]}`}
-												>
-													{STATUS_LABEL[point.status]}
-												</span>
+											<li key={point.id}>
+												<div className="flex items-start justify-between gap-3">
+													<span className="min-w-0 text-sm">{point.text}</span>
+													<span className="flex shrink-0 items-center gap-2">
+														{point.items.length > 1 && (
+															<span data-testid="point-items-count" className="text-xs tabular-nums text-muted-foreground">
+																{point.items.filter((item) => item.status === "solid").length}/{point.items.length}
+															</span>
+														)}
+														<span
+															data-testid="point-status"
+															className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${STATUS_CLASS[point.status]}`}
+														>
+															{STATUS_LABEL[point.status]}
+														</span>
+													</span>
+												</div>
+												{point.items.length > 1 && (
+													<ul data-testid="point-items" className="mt-1 ml-2 space-y-0.5 border-l pl-3">
+														{point.items.map((item) => (
+															<li key={item.id} className="flex items-start gap-2 text-xs text-muted-foreground">
+																<span
+																	aria-label={STATUS_LABEL[item.status]}
+																	title={STATUS_LABEL[item.status]}
+																	className={`mt-1 size-2 shrink-0 rounded-full ${STATUS_DOT[item.status]}`}
+																/>
+																<span className="min-w-0">{item.text}</span>
+															</li>
+														))}
+													</ul>
+												)}
 											</li>
 										))}
 									</ul>

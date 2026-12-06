@@ -174,7 +174,7 @@ describe("sweep stages", () => {
 			sections: [
 				{
 					title: "Quadratic equations",
-					points: [{ text: "Solve a quadratic by factoring", source: "unit.pdf p. 2" }],
+					points: [{ text: "Solve a quadratic by factoring", source: "unit.pdf p. 2", items: [{ text: "factor" }] }],
 				},
 			],
 			leftOut: [{ text: "Chapter 4 title slide", source: "unit.pdf p. 1", reason: "slide title" }],
@@ -182,7 +182,7 @@ describe("sweep stages", () => {
 		const engine = fauxEngine([submit("submit_plan", plan, "plan-1")]);
 
 		const out = await mergeCandidates(
-			{ candidates: CANDIDATES, outlineHeadings: [], existingPoints: [], existingLeftOut: [] },
+			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [] },
 			{ engine, onUsage: noUsage },
 		);
 
@@ -190,16 +190,48 @@ describe("sweep stages", () => {
 		assert.deepEqual(out.leftOut, plan.leftOut);
 	});
 
-	it("mergeCandidates prompt contains the archetype, folded-fact, size and noise rules", () => {
-		assert.match(SWEEP_MERGER_SYSTEM, /skill archetype/);
-		assert.match(SWEEP_MERGER_SYSTEM, /Facts are never their own point/);
-		assert.match(SWEEP_MERGER_SYSTEM, /10–20 points/);
-		assert.match(SWEEP_MERGER_SYSTEM, /noise/);
+	it("mergeCandidates prompt contains the question-type, checklist, size and noise rules", () => {
+		assert.match(SWEEP_MERGER_SYSTEM, /one point for every kind of question/);
+		assert.match(SWEEP_MERGER_SYSTEM, /Every testable fact is an item on exactly one point's checklist/);
+		assert.match(SWEEP_MERGER_SYSTEM, /Size each point so one or two questions can cover its checklist/);
+		assert.match(SWEEP_MERGER_SYSTEM, /Noise/);
 		assert.match(SWEEP_MERGER_SYSTEM, /Left out/);
 		assert.match(SWEEP_EXTRACTOR_SYSTEM, /recall over precision/);
-		assert.match(SWEEP_RECONCILE_SYSTEM, /duplicate archetypes/);
-		assert.match(SWEEP_RECONCILE_SYSTEM, /Facts are never their own point/);
+		assert.match(SWEEP_RECONCILE_SYSTEM, /Merge duplicate archetypes/);
+		assert.match(SWEEP_RECONCILE_SYSTEM, /Every testable fact is an item/);
 		assert.match(SWEEP_RECONCILE_SYSTEM, /Never drop a point except into Left out/);
+	});
+
+	it("the merger prompt carries the full outline text and the schema carries items", async () => {
+		const plan = {
+			sections: [
+				{ title: "Unit", points: [{ text: "Q type", source: "p. 1", items: [{ text: "fact" }] }] },
+			],
+			leftOut: [],
+		};
+		const base = fauxEngine([submit("submit_plan", plan, "outline")]);
+		let prompt = "";
+		const engine: PiEngine = {
+			...base,
+			streamFn: ((model: unknown, context: unknown, ...rest: unknown[]) => {
+				prompt = JSON.stringify(context);
+				return (base.streamFn as (...args: unknown[]) => unknown)(model, context, ...rest);
+			}) as PiEngine["streamFn"],
+		};
+		const out = await mergeCandidates(
+			{
+				candidates: CANDIDATES,
+				outline: "UNIT 1 — LIMITS\n- question type: match graphs",
+				existingPoints: ["old point\n  - old item"],
+				existingLeftOut: [],
+			},
+			{ engine, onUsage: noUsage },
+		);
+		assert.match(prompt, /TEST OUTLINE \/ REVIEW SHEET \(full text\)/);
+		assert.match(prompt, /UNIT 1 — LIMITS/);
+		assert.match(prompt, /old point/);
+		assert.match(prompt, /old item/);
+		assert.deepEqual(out.sections[0]!.points[0]!.items, [{ text: "fact" }]);
 	});
 
 	it("mergeCandidates allows an empty plan in re-sweep mode", async () => {
@@ -209,7 +241,7 @@ describe("sweep stages", () => {
 		const out = await mergeCandidates(
 			{
 				candidates: CANDIDATES,
-				outlineHeadings: [],
+				outline: "",
 				existingPoints: ["Solve a quadratic by factoring"],
 				existingLeftOut: [],
 			},
@@ -258,7 +290,7 @@ describe("sweep stages", () => {
 				"submit_plan",
 				{
 					sections: [
-						{ title: "Beta material", points: [{ text: "A beta point", source: "b.pdf p. 1" }] },
+						{ title: "Beta material", points: [{ text: "A beta point", source: "b.pdf p. 1", items: [{ text: "beta fact" }] }] },
 					],
 					leftOut: [{ text: "a beta citation", source: "b.pdf p. 1", reason: "citation" }],
 				},
@@ -268,7 +300,7 @@ describe("sweep stages", () => {
 				"submit_plan",
 				{
 					sections: [
-						{ title: "Beta material", points: [{ text: "A beta point", source: "b.pdf p. 1" }] },
+						{ title: "Beta material", points: [{ text: "A beta point", source: "b.pdf p. 1", items: [{ text: "beta fact" }] }] },
 					],
 					leftOut: [
 						{ text: "all of alpha", source: "a.pdf p. 1", reason: "filler examples" },
@@ -280,12 +312,12 @@ describe("sweep stages", () => {
 		]);
 
 		const out = await mergeCandidates(
-			{ candidates, outlineHeadings: [], existingPoints: [], existingLeftOut: [] },
+			{ candidates, outline: "", existingPoints: [], existingLeftOut: [] },
 			{ engine, onUsage: noUsage },
 		);
 
 		assert.deepEqual(out.sections, [
-			{ title: "Beta material", points: [{ text: "A beta point", source: "b.pdf p. 1" }] },
+			{ title: "Beta material", points: [{ text: "A beta point", source: "b.pdf p. 1", items: [{ text: "beta fact" }] }] },
 		]);
 		assert.deepEqual(
 			out.leftOut.map((item) => item.text).sort(),
@@ -312,7 +344,7 @@ describe("sweep stages", () => {
 				"submit_plan",
 				{
 					sections: [
-						{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 1" }] },
+						{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 1", items: [{ text: "shared fact" }] }] },
 					],
 					leftOut: [],
 				},
@@ -322,7 +354,7 @@ describe("sweep stages", () => {
 				"submit_plan",
 				{
 					sections: [
-						{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 2" }] },
+						{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 2", items: [{ text: "shared fact" }] }] },
 					],
 					leftOut: [],
 				},
@@ -333,7 +365,7 @@ describe("sweep stages", () => {
 				"submit_plan",
 				{
 					sections: [
-						{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 1" }] },
+						{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 1", items: [{ text: "shared fact" }] }] },
 					],
 					leftOut: [],
 				},
@@ -342,12 +374,12 @@ describe("sweep stages", () => {
 		]);
 
 		const out = await mergeCandidates(
-			{ candidates, outlineHeadings: [], existingPoints: [], existingLeftOut: [] },
+			{ candidates, outline: "", existingPoints: [], existingLeftOut: [] },
 			{ engine, onUsage: noUsage },
 		);
 
 		assert.deepEqual(out.sections, [
-			{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 1" }] },
+			{ title: "Topic", points: [{ text: "Shared archetype", source: "big.pdf p. 1", items: [{ text: "shared fact" }] }] },
 		], "the duplicate archetype is one point after the single reconcile pass");
 	});
 
@@ -383,7 +415,7 @@ describe("sweep stages", () => {
 		);
 		assert.deepEqual(
 			unplacedByMerger(bucket, {
-				sections: [{ title: "T", points: [{ text: "placed", source: "a.pdf p. 1" }] }],
+				sections: [{ title: "T", points: [{ text: "placed", source: "a.pdf p. 1", items: [{ text: "placed fact" }] }] }],
 				leftOut: [],
 			}),
 			[],
@@ -421,7 +453,7 @@ describe("sweep stages", () => {
 
 		await assert.rejects(
 			mergeCandidates(
-				{ candidates: CANDIDATES, outlineHeadings: [], existingPoints: [], existingLeftOut: [] },
+				{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [] },
 				{ engine: fauxEngine(steps), onUsage: noUsage },
 			),
 			/never submitted/,

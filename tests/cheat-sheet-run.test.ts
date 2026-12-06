@@ -42,6 +42,7 @@ function record(overrides: Partial<TestRecord> = {}): TestRecord {
 						id: "point_1",
 						text: "Passive vs active transport",
 						source: "notes.pdf p. 3",
+						items: [{ id: "point_1-1", text: "passive transport", status: "unchecked", history: [] }],
 						status: "unchecked",
 						history: [],
 					},
@@ -55,6 +56,7 @@ function record(overrides: Partial<TestRecord> = {}): TestRecord {
 						id: "point_2",
 						text: "Activation energy",
 						source: "slides.pptx slide 2",
+						items: [{ id: "point_2-1", text: "activation energy", status: "unchecked", history: [] }],
 						status: "unchecked",
 						history: [],
 					},
@@ -167,6 +169,8 @@ describe("buildSheetPrompt", () => {
 		assert.match(prompt, /## 1\. Membranes/);
 		assert.match(prompt, /## 2\. Enzymes/);
 		assert.match(prompt, /Passive vs active transport \(from notes\.pdf p\. 3\)/);
+		assert.match(prompt, /  - passive transport/);
+		assert.match(prompt, /  - activation energy/);
 		assert.match(prompt, /Passive transport needs no ATP/);
 		assert.match(prompt, /Enzymes lower activation energy/);
 		assert.doesNotMatch(prompt, /Cell theory history/);

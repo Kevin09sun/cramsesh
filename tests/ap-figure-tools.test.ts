@@ -68,7 +68,14 @@ const COURSE: ApCourseRecord = {
 			id: "unit_limits",
 			title: "Unit 1 Limits",
 			points: [
-				{ id: "t_unchecked", text: "1.2 Defining Limits", source: "p. 14", status: "unchecked", history: [] },
+				{
+					id: "t_unchecked",
+					text: "1.2 Defining Limits",
+					source: "p. 14",
+					items: [{ id: "t_unchecked-1", text: "1.2 Defining Limits", status: "unchecked", history: [] }],
+					status: "unchecked",
+					history: [],
+				},
 			],
 		},
 	],
@@ -86,6 +93,12 @@ function withLastAttempt(result: AnswerResult, chatId: string): ApCourseRecord {
 			...section,
 			points: section.points.map((point) => ({
 				...point,
+				status: result === "correct" ? "solid" : "gap",
+				items: point.items.map((entry) => ({
+					...entry,
+					status: result === "correct" ? "solid" : "gap",
+					history: [{ at: "2026-11-15T01:00:00.000Z", chatId, result }],
+				})),
 				history: [{ at: "2026-11-15T01:00:00.000Z", chatId, result }],
 			})),
 		})),
@@ -104,6 +117,12 @@ function fakeCourses(initial: ApCourseRecord): { courses: ApCourseStorePort; cur
 					id: point.id ?? "topic",
 					text: point.text,
 					source: point.source,
+					items: point.items.map((item) => ({
+						id: item.id ?? "item",
+						text: item.text,
+						status: "unchecked" as const,
+						history: [],
+					})),
 					status: "unchecked" as const,
 					history: [],
 				})),

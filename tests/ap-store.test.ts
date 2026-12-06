@@ -32,8 +32,8 @@ function draft(): PlanDraftSection[] {
 		{
 			title: "Unit 1",
 			points: [
-				{ text: "Topic 1.1", source: "ced.pdf" },
-				{ text: "Topic 1.2", source: "ced.pdf" },
+				{ text: "Topic 1.1", source: "ced.pdf", items: [{ text: "Topic 1.1" }] },
+				{ text: "Topic 1.2", source: "ced.pdf", items: [{ text: "Topic 1.2" }] },
 			],
 		},
 	];
@@ -153,9 +153,19 @@ describe("AP course store (AP prep stage 1, 2026-11-13)", () => {
 					id: unitId,
 					title: "Unit 1",
 					points: [
-						{ id: topicOne!.id, text: topicOne!.text, source: topicOne!.source },
-						{ id: topicTwo!.id, text: topicTwo!.text, source: topicTwo!.source },
-						{ text: "Topic 1.3", source: "ced.pdf" },
+						{
+							id: topicOne!.id,
+							text: topicOne!.text,
+							source: topicOne!.source,
+							items: topicOne!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
+						{
+							id: topicTwo!.id,
+							text: topicTwo!.text,
+							source: topicTwo!.source,
+							items: topicTwo!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
+						{ text: "Topic 1.3", source: "ced.pdf", items: [{ text: "Topic 1.3" }] },
 					],
 				},
 			],
@@ -239,7 +249,7 @@ describe("AP course store (AP prep stage 1, 2026-11-13)", () => {
 		const course = apCourseStore.create("Forget chat");
 		const saved = apCourseStore.savePlan(
 			course.id,
-			[{ title: "Unit 1", points: [{ text: "Topic 1.1", source: "ced.pdf" }] }],
+			[{ title: "Unit 1", points: [{ text: "Topic 1.1", source: "ced.pdf", items: [{ text: "Topic 1.1" }] }] }],
 			true,
 		);
 		const topicId = saved.sections[0]!.points[0]!.id;

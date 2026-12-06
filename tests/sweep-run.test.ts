@@ -147,7 +147,7 @@ function wrapRuns(text: string): Run[] {
 
 const section = (title: string, points: Array<[string, string]>): MergeOutput["sections"][number] => ({
 	title,
-	points: points.map(([text, source]) => ({ text, source })),
+	points: points.map(([text, source]) => ({ text, source, items: [{ text }] })),
 });
 
 // ── tests ───────────────────────────────────────────────────────────────────
@@ -341,8 +341,10 @@ describe("runSweep", () => {
 		assert.equal(captured.length, 1);
 		assert.deepEqual(
 			captured[0]!.existingPoints,
-			before.sections.flatMap((s) => s.points.map((point) => point.text)),
-			"the merger receives the existing point texts",
+			before.sections.flatMap((s) =>
+				s.points.map((point) => [point.text, ...point.items.map((item) => `  - ${item.text}`)].join("\n")),
+			),
+			"the merger receives each existing point followed by its items",
 		);
 		assert.deepEqual(
 			captured[0]!.existingLeftOut,
@@ -690,9 +692,9 @@ describe("runSweep", () => {
 		const outcome = await runSweep(record.id, "resweep", deps(stages));
 
 		assert.equal(outcome.ok, true);
-		assert.deepEqual(
-			captured[0]!.outlineHeadings,
-			["Algebra", "Geometry"],
+		assert.equal(
+			captured[0]!.outline,
+			"Algebra\nGeometry",
 			"additions land under the sections the learner already has",
 		);
 	});

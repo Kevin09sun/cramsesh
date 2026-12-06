@@ -1,13 +1,14 @@
 /**
  * Test-material sweep, stage 3 (Task 5) — merge every extracted candidate
- * into one plan: sections of points plus a Left out list.
+ * into one plan: sections of points (each with its checklist of items) plus
+ * a Left out list.
  *
- * The product owner's rule: one point for every archetype of question that
- * can be asked on the test — no noise — with facts and vocab folded into the
- * archetype that tests them, about 10–20 points per test. The strong merger model reads all candidates at once; when that
- * input is pathologically large (> 150k chars serialized) it is first
- * deduped by fact text, then merged per source file and the group outputs
- * are concatenated by section title.
+ * The product owner's rule: one point for every kind of question that can be
+ * asked on the test — no noise — with every testable fact named as an item on
+ * the point that asks about it. The strong merger model reads all candidates
+ * at once; when that input is pathologically large (> 150k chars serialized)
+ * it is first deduped by fact text, then merged per source file and the group
+ * outputs are concatenated by section title.
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
@@ -20,7 +21,9 @@ import { SWEEP_MERGER_SYSTEM, SWEEP_RECONCILE_SYSTEM } from "./prompts.ts";
 
 export interface MergeInput {
 	candidates: Candidate[];
-	outlineHeadings: string[];
+	/** The full outline/review-sheet transcript, or "" when none is given. */
+	outline: string;
+	/** Each existing point followed by its items, one per line. */
 	existingPoints: string[];
 	existingLeftOut: string[];
 }
@@ -45,8 +48,18 @@ const planSchema = Type.Object({
 			title: Type.String({ description: "The section heading." }),
 			points: Type.Array(
 				Type.Object({
-					text: Type.String({ description: "One testable point, stated on its own." }),
+					text: Type.String({
+						description: "The kind of question this point asks, stated on its own.",
+					}),
 					source: Type.String({ description: "The representative pages the point came from." }),
+					items: Type.Array(
+						Type.Object({
+							text: Type.String({
+								description: "One fact, term, case, quote or skill this point's checklist must cover.",
+							}),
+						}),
+						{ minItems: 1, description: "The point's checklist; at least one item." },
+					),
 				}),
 			),
 		}),
@@ -74,6 +87,9 @@ function fillPlan(input: any): SubmitValue {
 			points: (section.points as any[]).map((point) => ({
 				text: String(point.text ?? "").trim(),
 				source: String(point.source ?? "").trim(),
+				items: ((point.items ?? []) as any[])
+					.map((item) => ({ text: String(item.text ?? "").trim() }))
+					.filter((item) => item.text !== ""),
 			})),
 		})),
 		leftOut: (input.leftOut as any[]).map((item) => {
@@ -106,8 +122,10 @@ function mergePrompt(input: MergeInput): string {
 		"=== CANDIDATES ===",
 		...candidateLines(input.candidates),
 		"",
-		"=== OUTLINE HEADINGS ===",
-		...listLines(input.outlineHeadings, "choose coherent topic headings from the material"),
+		"=== TEST OUTLINE / REVIEW SHEET (full text) ===",
+		input.outline.trim() === ""
+			? "(none — choose coherent topic headings from the material)"
+			: input.outline,
 		"",
 		"=== EXISTING POINTS (never re-propose these) ===",
 		...listLines(input.existingPoints, "this is the first sweep"),
@@ -137,9 +155,9 @@ async function mergeOnce(
 		role: "sweepMerger",
 		toolName: "submit_plan",
 		toolDescription:
-			"Submit the merged study plan: sections of testable points and a Left out list of noise. " +
-			"One point per skill archetype with its facts and vocab folded in (about 10–20 points), " +
-			"and noise goes to Left out with a reason.",
+			"Submit the merged study plan: sections of points, each with a checklist of every fact it covers, and " +
+			"a Left out list of noise. One point per question type, each with a checklist of every fact it covers; " +
+			"noise goes to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_MERGER_SYSTEM,
@@ -275,7 +293,10 @@ function reconcilePrompt(outputs: MergeOutput[]): string {
 		if (output.sections.length === 0) lines.push("  (no sections)");
 		for (const section of output.sections) {
 			lines.push(`  ${section.title}`);
-			for (const point of section.points) lines.push(`    - ${point.text} — source: ${point.source}`);
+			for (const point of section.points) {
+				lines.push(`    - ${point.text} — source: ${point.source}`);
+				for (const item of point.items) lines.push(`        · ${item.text}`);
+			}
 		}
 	});
 	lines.push("", "=== LEFT OUT FROM THE PARTIAL PLANS ===");
@@ -307,9 +328,10 @@ async function reconcileOutputs(
 		role: "sweepMerger",
 		toolName: "submit_plan",
 		toolDescription:
-			"Submit the reconciled plan: merge duplicate archetypes and facts across the partial plans into " +
-			"one point (best source citation), keep section titles coherent, and never drop a point except " +
-			"into Left out with a reason.",
+			"Submit the reconciled plan: merge duplicate question types and their checklist items across the " +
+			"partial plans into one point (best source citation), keep section titles coherent, and never drop a " +
+			"point except into Left out with a reason. One point per question type, each with a checklist of every " +
+			"fact it covers; noise goes to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_RECONCILE_SYSTEM,

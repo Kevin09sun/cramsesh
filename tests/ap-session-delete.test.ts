@@ -33,7 +33,7 @@ function confirmedCourse(title: string): { courseId: string; topicId: string } {
 	const course = apCourseStore.create(title);
 	const saved = apCourseStore.savePlan(
 		course.id,
-		[{ title: "Unit 1", points: [{ text: "Topic 1.1", source: "ced.pdf" }] }],
+		[{ title: "Unit 1", points: [{ text: "Topic 1.1", source: "ced.pdf", items: [{ text: "Topic 1.1" }] }] }],
 		true,
 	);
 	return { courseId: saved.id, topicId: saved.sections[0]!.points[0]!.id };
