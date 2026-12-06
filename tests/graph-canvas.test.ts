@@ -20,6 +20,7 @@ import {
 	fitTransform,
 	labelAlpha,
 	pickNearest,
+	placeRegionLabels,
 	wrapRegionLabel,
 	zoomRatioOf,
 	LABELS_FADE_RATIO,
@@ -416,5 +417,46 @@ describe("applyClusterLabels (the label-only rename channel)", () => {
 			W, MAXL, measure,
 		);
 		assert.equal(changed, false);
+	});
+});
+
+describe("placeRegionLabels (owner 2026-12-06: region names never overlap)", () => {
+	// 10px per character, 20px lines: boxes are easy to reason about.
+	const measure = (text: string) => text.length * 10;
+	const lineH = 20;
+	const at = (x: number, y: number, lines: string[] | null, size: number) => ({ x, y, lines, size });
+
+	it("keeps labels that do not touch where they are", () => {
+		const placed = placeRegionLabels([at(0, 0, ["Alpha"], 3), at(500, 0, ["Beta"], 2)], lineH, measure);
+		assert.deepEqual(
+			placed.map((p) => [p.lines[0], p.x, p.y]),
+			[
+				["Alpha", 0, 0],
+				["Beta", 500, 0],
+			],
+		);
+	});
+
+	it("the bigger region keeps its spot; a colliding smaller one is nudged by a whole line", () => {
+		const placed = placeRegionLabels([at(0, 0, ["Small one"], 2), at(0, 5, ["Big one"], 9)], lineH, measure);
+		assert.equal(placed[0]!.lines[0], "Big one", "biggest region is placed first");
+		assert.equal(placed[0]!.y, 5);
+		const small = placed.find((p) => p.lines[0] === "Small one")!;
+		assert.ok(Math.abs(small.y - 0) >= lineH, "the smaller label moved off the bigger one");
+	});
+
+	it("a label with no free slot is left out instead of drawn on top", () => {
+		const stack = [0, 1, 2, 3, 4, 5].map((i) => at(0, i, [`Label ${i}`], 10 - i));
+		const placed = placeRegionLabels(stack, lineH, measure);
+		assert.ok(placed.length < stack.length, "some labels are hidden");
+		for (let i = 0; i < placed.length; i++) {
+			for (let j = i + 1; j < placed.length; j++) {
+				assert.ok(Math.abs(placed[i]!.y - placed[j]!.y) >= lineH, "no two placed labels overlap");
+			}
+		}
+	});
+
+	it("skips regions without a label", () => {
+		assert.deepEqual(placeRegionLabels([at(0, 0, null, 5)], lineH, measure), []);
 	});
 });

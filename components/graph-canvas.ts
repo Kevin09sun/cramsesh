@@ -117,6 +117,9 @@ export interface CanvasColors {
 	edge: string;
 	label: string;
 	hoverText: string;
+	/** The page background: the outline that keeps region labels legible
+	 *  over the lines and dots under them. */
+	background: string;
 	/** The page's theme: region labels need dark ink on a light page. */
 	mode: "dark" | "light";
 }
@@ -124,6 +127,46 @@ export interface CanvasColors {
 /** Region label ink: pale on the dark page, deep on the light one. */
 export function regionLabelColor(hue: number, mode: "dark" | "light"): string {
 	return mode === "light" ? `hsla(${hue}, 60%, 30%, 0.95)` : `hsla(${hue}, 55%, 78%, 0.85)`;
+}
+
+/**
+ * Place region labels so none overlap: biggest region first; a label that
+ * would collide with one already placed tries whole-line nudges (up, down,
+ * further up, further down), and is left out when no slot is free. Pure —
+ * screen px in, placed labels out.
+ */
+export function placeRegionLabels<T extends { lines: string[] | null; size: number; x: number; y: number }>(
+	candidates: T[],
+	lineH: number,
+	measure: (text: string) => number,
+): Array<{ item: T; x: number; y: number; lines: string[] }> {
+	type Box = { left: number; right: number; top: number; bottom: number };
+	const boxes: Box[] = [];
+	const placed: Array<{ item: T; x: number; y: number; lines: string[] }> = [];
+	const order = candidates
+		.map((item, index) => ({ item, index }))
+		.filter(({ item }) => item.lines !== null && item.lines.length > 0)
+		.sort((a, b) => b.item.size - a.item.size || a.index - b.index);
+	for (const { item } of order) {
+		const lines = item.lines!;
+		const halfW = Math.max(...lines.map(measure)) / 2 + REGION_LABEL_PAD;
+		const halfH = (lines.length * lineH) / 2 + REGION_LABEL_PAD / 2;
+		const offsets = [0];
+		for (let step = 1; step <= REGION_LABEL_NUDGE_STEPS; step++) offsets.push(-step * lineH, step * lineH);
+		for (const dy of offsets) {
+			const y = item.y + dy;
+			const box = { left: item.x - halfW, right: item.x + halfW, top: y - halfH, bottom: y + halfH };
+			const hit = boxes.some(
+				(other) =>
+					box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top,
+			);
+			if (hit) continue;
+			boxes.push(box);
+			placed.push({ item, x: item.x, y, lines });
+			break;
+		}
+	}
+	return placed;
 }
 
 export interface CanvasData {
@@ -304,11 +347,22 @@ const PICKING_PAD = 10;
  *  world-unit dots and arrowheads shrink into a dust field. These keep
  *  them readable without rewriting the user's size settings — a floored
  *  size never grows past the setting when zoomed in. */
-const MIN_NODE_SCREEN_R = 3; // px radius of every proposition disc
-const MIN_JUNCTION_SCREEN_R = 1.8; // px radius of an implication junction
-const MIN_ARROW_SCREEN_LEN = 5; // px head length
+const MIN_NODE_SCREEN_R = 2.2; // px radius of every proposition disc
+const MIN_JUNCTION_SCREEN_R = 1.3; // px radius of an implication junction
+const MIN_ARROW_SCREEN_LEN = 4; // px head length
+/** Ink weights (owner, 2026-12-06: the full-strength map read too bold).
+ *  Lines sit behind the dots; both stay below full opacity. */
+const EDGE_ALPHA = 0.45;
+const NODE_ALPHA = 0.8;
 /** Isolated propositions read as loose background notes, not structure. */
-const ORPHAN_NODE_ALPHA = 0.35;
+const ORPHAN_NODE_ALPHA = 0.3;
+/** Region labels never overlap (owner, 2026-12-06): a label that collides
+ *  with a larger region's label is nudged up or down by whole lines, at
+ *  most this many steps each way, and hidden when no slot is free — it
+ *  returns as the zoom spreads the regions apart. */
+const REGION_LABEL_NUDGE_STEPS = 2;
+const REGION_LABEL_PAD = 4; // px clearance around each placed label
+const REGION_LABEL_OUTLINE = 5; // px page-colour outline behind the text
 /** Edge curvature (issue #44): shallow quadratic bows — at most this
  *  fraction of the chord, capped in world units, so long edges do not
  *  flap and short ones stay nearly straight. */
@@ -710,7 +764,16 @@ export class GraphCanvasRenderer {
 	/** World rect the bitmap covers (drawImage target coords). */
 	private regionRect: { minX: number; minY: number; w: number; h: number } | null = null;
 	/** Region labels: cluster centroid + hue, computed at splat build. */
-	private regionMeta: { id: string; label: string | null; lines: string[] | null; cx: number; cy: number; hue: number }[] = [];
+	private regionMeta: {
+		id: string;
+		label: string | null;
+		lines: string[] | null;
+		cx: number;
+		cy: number;
+		hue: number;
+		/** Visible members: bigger regions claim their label slot first. */
+		size: number;
+	}[] = [];
 	private regionTuning: RegionTuning = DEFAULT_REGION_TUNING;
 	private physicsTuning: PhysicsTuning = DEFAULT_PHYSICS_TUNING;
 	/** Gravity center for the live sim (graph bbox centroid at setData). */
@@ -1508,6 +1571,7 @@ export class GraphCanvasRenderer {
 					cy: sumY / members,
 					hue: clusterHue(cluster.id),
 					lines: null,
+					size: members,
 				});
 			}
 		});
@@ -1753,12 +1817,15 @@ export class GraphCanvasRenderer {
 		// A true 0-width stroke is undefined on canvas: the ratio's 0 end
 		// floors to a hairline (0.5px on screen — hiding is the toggle's).
 		if (settings.edgeWidth > 0) {
+			ctx.save();
+			ctx.globalAlpha = EDGE_ALPHA;
 			ctx.strokeStyle = data.colors.edge;
 			ctx.fillStyle = data.colors.edge;
 			ctx.lineWidth = settings.edgeWidth / k;
 			ctx.lineCap = "round";
 			ctx.stroke(this.shaftsPath);
 			ctx.fill(this.headsPath);
+			ctx.restore();
 		}
 
 		// 4. Node discs + junction dots — SCREEN-SPACE (issue #44): the
@@ -1796,18 +1863,22 @@ export class GraphCanvasRenderer {
 			junctions.arc(sx, sy, junctionRadius, 0, Math.PI * 2);
 			hasJunctions = true;
 		}
+		ctx.save();
 		if (hasJunctions) {
+			ctx.globalAlpha = EDGE_ALPHA;
 			ctx.fillStyle = data.colors.edge;
 			ctx.fill(junctions);
 		}
 		ctx.fillStyle = data.colors.node;
 		if (hasLoose) {
-			ctx.save();
 			ctx.globalAlpha = ORPHAN_NODE_ALPHA;
 			ctx.fill(looseDots);
-			ctx.restore();
 		}
-		if (hasDots) ctx.fill(dots);
+		if (hasDots) {
+			ctx.globalAlpha = NODE_ALPHA;
+			ctx.fill(dots);
+		}
+		ctx.restore();
 		// Back to world coordinates for the label layers.
 		ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
 
@@ -1861,23 +1932,39 @@ export class GraphCanvasRenderer {
 		// the geometry build (cap + ellipsis), drawn centered on the
 		// centroid line by line.
 		if (settings.clusterLabels && regionAlpha > 0.01) {
+			// Drawn in SCREEN space at a fixed px size, so the collision
+			// boxes below are plain pixels.
 			ctx.save();
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 			ctx.globalAlpha = regionAlpha;
-			ctx.font = `${LABEL_WEIGHT} ${settings.clusterLabelSize / k}px ${data.fontFamily}`;
+			ctx.font = `${LABEL_WEIGHT} ${settings.clusterLabelSize}px ${data.fontFamily}`;
 			ctx.textAlign = "center";
 			ctx.textBaseline = "middle";
-			// Screen px ÷ k = world units — the lines stay evenly spaced
-			// at a constant on-screen pitch at any zoom.
-			const lineH = (settings.clusterLabelSize * REGION_LABEL_LINE_HEIGHT) / k;
-			for (const rm of this.regionMeta) {
-				if (!rm.lines) continue;
-				ctx.fillStyle = regionLabelColor(rm.hue, data.colors.mode);
-				const firstOffset = (-(rm.lines.length - 1) / 2) * lineH;
-				for (let i = 0; i < rm.lines.length; i++) {
-					ctx.fillText(rm.lines[i]!, rm.cx, rm.cy + firstOffset + i * lineH);
+			ctx.lineJoin = "round";
+			ctx.lineWidth = REGION_LABEL_OUTLINE;
+			ctx.strokeStyle = data.colors.background;
+			const lineH = settings.clusterLabelSize * REGION_LABEL_LINE_HEIGHT;
+			for (const placed of placeRegionLabels(
+				this.regionMeta.map((rm) => ({
+					rm,
+					x: rm.cx * k + tx,
+					y: rm.cy * k + ty,
+					lines: rm.lines,
+					size: rm.size,
+				})),
+				lineH,
+				(text) => ctx.measureText(text).width,
+			)) {
+				ctx.fillStyle = regionLabelColor(placed.item.rm.hue, data.colors.mode);
+				const firstOffset = (-(placed.lines.length - 1) / 2) * lineH;
+				for (let i = 0; i < placed.lines.length; i++) {
+					const y = placed.y + firstOffset + i * lineH;
+					ctx.strokeText(placed.lines[i]!, placed.x, y);
+					ctx.fillText(placed.lines[i]!, placed.x, y);
 				}
 			}
 			ctx.restore();
 		}
+
 	}
 }
