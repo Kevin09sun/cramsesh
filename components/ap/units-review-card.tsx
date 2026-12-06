@@ -22,6 +22,7 @@ export const AP_PLAN_CONFIG: PlanReviewConfig = {
 	pageBase: "/ap",
 	sectionLabel: "unit",
 	pointLabel: "topic",
+	checklist: false,
 	submitLabel: "Confirm units and topics",
 	proposedTitle: "Proposed units and topics",
 	confirmedTitle: "Units and topics confirmed",

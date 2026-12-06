@@ -198,7 +198,10 @@ export function buildSheetPrompt(record: TestRecord, material: string[]): string
 		[
 			`## ${index + 1}. ${section.title}`,
 			"Points this sheet must cover:",
-			...section.points.map((point) => `- ${point.text} (from ${point.source})`),
+			...section.points.flatMap((point) => [
+				`- ${point.text} (from ${point.source})`,
+				...(point.items ?? []).map((item) => `  - ${item.text}`),
+			]),
 			"",
 			excerpt === ""
 				? "No material excerpt found for this section. Write only what the plan points themselves state — no invented facts."

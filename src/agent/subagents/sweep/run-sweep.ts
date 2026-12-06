@@ -192,16 +192,21 @@ function unreadableCovers(marker: string, unreadable: string[]): boolean {
 	});
 }
 
-/** The detected outline file's heading lines, without the `#` marks. */
-function headingsFromOutline(transcripts: Transcript[]): string[] {
+/** The detected outline/review-sheet file's full transcript, or "". */
+function outlineText(transcripts: Transcript[]): string {
 	const outline = transcripts.find((transcript) => OUTLINE_FILE.test(path.basename(transcript.rel)));
-	if (!outline) return [];
-	const headings: string[] = [];
-	for (const line of outline.markdown.split("\n")) {
-		const match = /^\s*#{1,6}\s+(.+?)\s*$/.exec(line);
-		if (match) headings.push(match[1]!);
-	}
-	return headings;
+	if (!outline) return "";
+	return outline.markdown.replace(/^<!-- sweep-cache: .* -->\r?\n/, "");
+}
+
+/** Each existing point followed by its checklist items (one per line), so a
+ *  re-sweep never re-proposes them. */
+function existingPointLines(record: TestRecord): string[] {
+	return record.sections.flatMap((section) =>
+		section.points.map((point) =>
+			[point.text, ...point.items.map((item) => `  - ${item.text}`)].join("\n"),
+		),
+	);
 }
 
 /** Marker lines survive an interrupted (or retried) transcription; derive a page count from them. */
@@ -654,12 +659,12 @@ export async function runSweep(
 		const input: MergeInput = {
 			candidates: extracted.candidates,
 			// A re-sweep must slot additions into the plan the learner already
-			// has; only a first sweep derives headings from an outline file.
-			outlineHeadings:
+			// has; only a first sweep derives the outline from the material.
+			outline:
 				mode === "resweep"
-					? record.sections.map((section) => section.title)
-					: headingsFromOutline(transcripts),
-			existingPoints: record.sections.flatMap((section) => section.points.map((point) => point.text)),
+					? record.sections.map((section) => section.title).join("\n")
+					: outlineText(transcripts),
+			existingPoints: existingPointLines(record),
 			existingLeftOut: (record.leftOut ?? []).map((item) => item.text),
 		};
 

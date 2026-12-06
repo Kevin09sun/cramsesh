@@ -30,8 +30,8 @@ function draft(): PlanDraftSection[] {
 		{
 			title: "Section A",
 			points: [
-				{ text: "Point one", source: "notes.md" },
-				{ text: "Point two", source: "notes.md" },
+				{ text: "Point one", source: "notes.md", items: [{ text: "Fact one" }] },
+				{ text: "Point two", source: "notes.md", items: [{ text: "Fact two" }] },
 			],
 		},
 	];
@@ -70,7 +70,12 @@ describe("test store (test prep, 2026-11-10)", () => {
 
 		testStore.savePlan(first.id, draft(), true);
 		const points = testStore.get(first.id)!.sections[0]!.points;
-		testStore.recordResult(first.id, points[0]!.id, "correct", "chat_1");
+		testStore.recordResult(
+			first.id,
+			points[0]!.id,
+			[{ itemId: points[0]!.items[0]!.id, result: "correct" }],
+			"chat_1",
+		);
 
 		const list = testStore.list();
 		assert.ok(
@@ -89,10 +94,11 @@ describe("test store (test prep, 2026-11-10)", () => {
 		const test = testStore.create("Unconfirmed");
 		const saved = testStore.savePlan(test.id, draft(), false);
 		const pointId = saved.sections[0]!.points[0]!.id;
+		const itemId = saved.sections[0]!.points[0]!.items[0]!.id;
 
 		assert.equal(saved.planConfirmed, false);
 		assert.throws(
-			() => testStore.recordResult(test.id, pointId, "correct", "chat_1"),
+			() => testStore.recordResult(test.id, pointId, [{ itemId, result: "correct" }], "chat_1"),
 			{ message: "plan not confirmed" },
 		);
 	});
@@ -109,8 +115,9 @@ describe("test store (test prep, 2026-11-10)", () => {
 		assert.equal(testStore.get(test.id)!.planConfirmed, false);
 
 		const pointId = revised.sections[0]!.points[0]!.id;
+		const itemId = revised.sections[0]!.points[0]!.items[0]!.id;
 		assert.throws(
-			() => testStore.recordResult(test.id, pointId, "correct", "chat_1"),
+			() => testStore.recordResult(test.id, pointId, [{ itemId, result: "correct" }], "chat_1"),
 			{ message: "plan not confirmed" },
 		);
 	});
@@ -120,8 +127,22 @@ describe("test store (test prep, 2026-11-10)", () => {
 		testStore.savePlan(test.id, draft(), true);
 
 		assert.throws(
-			() => testStore.recordResult(test.id, "point_never_existed", "correct", "chat_1"),
+			() => testStore.recordResult(test.id, "point_never_existed", [{ itemId: "i", result: "correct" }], "chat_1"),
 			{ message: "unknown point" },
+		);
+	});
+
+	it("recordResult refuses empty results and an unknown item", () => {
+		const test = testStore.create("Bad results");
+		const saved = testStore.savePlan(test.id, draft(), true);
+		const pointId = saved.sections[0]!.points[0]!.id;
+
+		assert.throws(() => testStore.recordResult(test.id, pointId, [], "chat_1"), {
+			message: "no results",
+		});
+		assert.throws(
+			() => testStore.recordResult(test.id, pointId, [{ itemId: "ghost", result: "correct" }], "chat_1"),
+			/unknown item ghost/,
 		);
 	});
 
@@ -140,9 +161,19 @@ describe("test store (test prep, 2026-11-10)", () => {
 					id: sectionId,
 					title: "Section A",
 					points: [
-						{ id: pointOne!.id, text: pointOne!.text, source: pointOne!.source },
-						{ id: pointTwo!.id, text: pointTwo!.text, source: pointTwo!.source },
-						{ text: "Point three", source: "notes.md" },
+						{
+							id: pointOne!.id,
+							text: pointOne!.text,
+							source: pointOne!.source,
+							items: pointOne!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
+						{
+							id: pointTwo!.id,
+							text: pointTwo!.text,
+							source: pointTwo!.source,
+							items: pointTwo!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
+						{ text: "Point three", source: "notes.md", items: [{ text: "Fact three" }] },
 					],
 				},
 			],
@@ -152,7 +183,7 @@ describe("test store (test prep, 2026-11-10)", () => {
 
 		// The next answer write re-reads the file, so the added point is not
 		// reverted by a stale in-memory plan.
-		const answered = testStore.recordResult(test.id, pointOne!.id, "correct", "chat_1");
+		const answered = testStore.recordResult(test.id, pointOne!.id, [{ itemId: pointOne!.items[0]!.id, result: "correct" }], "chat_1");
 		const ids = answered.sections[0]!.points.map((point) => point.id);
 		assert.deepEqual(ids, [pointOne!.id, pointTwo!.id, addedId]);
 		assert.equal(answered.sections[0]!.points[0]!.status, "solid");
@@ -193,13 +224,14 @@ describe("test store (test prep, 2026-11-10)", () => {
 		const test = testStore.create("Forget chat");
 		const saved = testStore.savePlan(
 			test.id,
-			[{ title: "Section A", points: [{ text: "Point one", source: "notes.md" }] }],
+			[{ title: "Section A", points: [{ text: "Point one", source: "notes.md", items: [{ text: "Fact one" }] }] }],
 			true,
 		);
 		const pointId = saved.sections[0]!.points[0]!.id;
+		const itemId = saved.sections[0]!.points[0]!.items[0]!.id;
 
 		// unchecked + correct → solid, so chat_A is the chat that earned the solid.
-		const solid = testStore.recordResult(test.id, pointId, "correct", "chat_A");
+		const solid = testStore.recordResult(test.id, pointId, [{ itemId, result: "correct" }], "chat_A");
 		assert.equal(solid.sections[0]!.points[0]!.status, "solid");
 		assert.equal(readiness(testStore.get(test.id)!).overall, 1);
 
@@ -211,7 +243,7 @@ describe("test store (test prep, 2026-11-10)", () => {
 		assert.equal(testStore.forgetChat(test.id, "chat_A"), true);
 		const after = testStore.get(test.id)!;
 		assert.notEqual(after.sections[0]!.points[0]!.status, "solid");
-		assert.equal(after.sections[0]!.points[0]!.history.length, 0);
+		assert.equal(after.sections[0]!.points[0]!.items[0]!.history.length, 0);
 		assert.equal(readiness(after).overall, 0);
 
 		// A missing test returns false.
@@ -230,7 +262,8 @@ describe("test store (test prep, 2026-11-10)", () => {
 		const saved = testStore.savePlan(test.id, draft(), true);
 		assert.equal(announces, 2, "savePlan announces");
 
-		testStore.recordResult(test.id, saved.sections[0]!.points[0]!.id, "correct", "chat_1");
+		const firstPoint = saved.sections[0]!.points[0]!;
+		testStore.recordResult(test.id, firstPoint.id, [{ itemId: firstPoint.items[0]!.id, result: "correct" }], "chat_1");
 		assert.equal(announces, 3, "recordResult announces");
 
 		off();
@@ -317,7 +350,7 @@ describe("test store — material sweep (2026-11-20)", () => {
 		const test = testStore.create("Resweep");
 		const base = testStore.saveSweepPlan(
 			test.id,
-			[{ title: "Section A", points: [{ text: "Existing", source: "notes.md" }] }],
+			[{ title: "Section A", points: [{ text: "Existing", source: "notes.md", items: [{ text: "Existing fact" }] }] }],
 			[],
 		);
 		const sectionId = base.sections[0]!.id;
@@ -328,7 +361,7 @@ describe("test store — material sweep (2026-11-20)", () => {
 				{
 					id: sectionId,
 					title: "Section A",
-					points: [{ id: existing.id, text: existing.text, source: existing.source }],
+					points: [{ id: existing.id, text: existing.text, source: existing.source, items: existing.items.map((item) => ({ id: item.id, text: item.text })) }],
 				},
 			],
 			true,
@@ -339,11 +372,11 @@ describe("test store — material sweep (2026-11-20)", () => {
 				{
 					title: "Section A",
 					points: [
-						{ text: "Accepted A", source: "ch1.pdf" },
-						{ text: "Dropped A", source: "ch1.pdf" },
+						{ text: "Accepted A", source: "ch1.pdf", items: [{ text: "Accepted A fact" }] },
+						{ text: "Dropped A", source: "ch1.pdf", items: [{ text: "Dropped A fact" }] },
 					],
 				},
-				{ title: "Section B", points: [{ text: "Accepted B", source: "ch2.pdf" }] },
+				{ title: "Section B", points: [{ text: "Accepted B", source: "ch2.pdf", items: [{ text: "Accepted B fact" }] }] },
 			],
 			leftOut: [{ id: "lo_noise", text: "Noise", source: "ch1.pdf", reason: "not exam material" }],
 		});
@@ -406,7 +439,12 @@ describe("test store — material sweep (2026-11-20)", () => {
 				{
 					id: section.id,
 					title: section.title,
-					points: section.points.map((point) => ({ id: point.id, text: point.text, source: point.source })),
+					points: section.points.map((point) => ({
+							id: point.id,
+							text: point.text,
+							source: point.source,
+							items: point.items.map((item) => ({ id: item.id, text: item.text })),
+						})),
 				},
 			],
 			true,
@@ -425,6 +463,10 @@ describe("test store — material sweep (2026-11-20)", () => {
 		assert.equal(appended.source, "notes.md");
 		assert.equal(appended.status, "unchecked");
 		assert.deepEqual(appended.history, []);
+		assert.deepEqual(
+			appended.items.map((item) => [item.text, item.status]),
+			[["Maybe useful", "unchecked"]],
+		);
 
 		// An unknown suggested section falls back to the first section instead
 		// of creating a new one.
@@ -473,6 +515,100 @@ describe("test store — material sweep (2026-11-20)", () => {
 		assert.equal(fs.readFileSync(file, "utf-8"), bytes, "the file is not rewritten on read");
 	});
 
+	it("a legacy point without items reads migrated and is only persisted by the next write", () => {
+		const testsDir = path.join(TMP_DATA, "tests");
+		fs.mkdirSync(testsDir, { recursive: true });
+		const file = path.join(testsDir, "test_legacy_point.json");
+		const bytes = JSON.stringify({
+			id: "test_legacy_point",
+			title: "Legacy point",
+			createdAt: "2026-11-20T00:00:00.000Z",
+			updatedAt: "2026-11-20T00:00:00.000Z",
+			planConfirmed: true,
+			sections: [
+				{
+					id: "s1",
+					title: "Section",
+					points: [
+						{
+							id: "p1",
+							text: "Old point",
+							source: "notes.md",
+							status: "fixed-recheck",
+							fixedIn: "c1",
+							history: [{ at: "2026-11-20T01:00:00.000Z", chatId: "c1", result: "correct" }],
+						},
+					],
+				},
+			],
+			version: 1,
+		});
+		fs.writeFileSync(file, bytes);
+
+		const read = testStore.get("test_legacy_point")!;
+		const migrated = read.sections[0]!.points[0]!;
+		assert.equal(migrated.items.length, 1);
+		assert.deepEqual(migrated.items[0], {
+			id: "p1-1",
+			text: "Old point",
+			status: "fixed-recheck",
+			fixedIn: "c1",
+			history: [{ at: "2026-11-20T01:00:00.000Z", chatId: "c1", result: "correct" }],
+		});
+		assert.equal(migrated.status, "fixed-recheck");
+		assert.equal("fixedIn" in migrated, false);
+		assert.equal(fs.readFileSync(file, "utf-8"), bytes, "get never rewrites the legacy file");
+
+		// The next write persists the migrated shape.
+		testStore.recordResult("test_legacy_point", "p1", [{ itemId: "p1-1", result: "correct" }], "c2");
+		const persisted = JSON.parse(fs.readFileSync(file, "utf-8")) as {
+			sections: Array<{ points: Array<Record<string, unknown>> }>;
+		};
+		const stored = persisted.sections[0]!.points[0]!;
+		assert.ok(Array.isArray(stored.items), "the write stores items");
+		assert.equal("fixedIn" in stored, false, "the point no longer carries fixedIn");
+	});
+
+	it("a point stored with an empty checklist still loads the test, as one item from the point text", () => {
+		const testsDir = path.join(TMP_DATA, "tests");
+		fs.mkdirSync(testsDir, { recursive: true });
+		fs.writeFileSync(
+			path.join(testsDir, "test_empty_items.json"),
+			JSON.stringify({
+				id: "test_empty_items",
+				title: "Empty checklist",
+				createdAt: "2026-11-20T00:00:00.000Z",
+				updatedAt: "2026-11-20T00:00:00.000Z",
+				planConfirmed: true,
+				sections: [
+					{
+						id: "s1",
+						title: "Section",
+						points: [
+							{ id: "p1", text: "Bad point", source: "notes.md", items: [], status: "solid", history: [] },
+							{
+								id: "p2",
+								text: "Good point",
+								source: "notes.md",
+								items: [{ id: "i1", text: "Fact", status: "unchecked", history: [] }],
+								status: "unchecked",
+								history: [],
+							},
+						],
+					},
+				],
+				version: 1,
+			}),
+		);
+
+		const read = testStore.get("test_empty_items");
+		assert.ok(read, "one bad point never hides the whole test");
+		assert.deepEqual(read!.sections[0]!.points[0]!.items, [
+			{ id: "p1-1", text: "Bad point", status: "solid", history: [] },
+		]);
+		assert.equal(read!.sections[0]!.points[1]!.items[0]!.id, "i1");
+	});
+
 	it("every sweep mutation announces tests-changed after the write", () => {
 		let announces = 0;
 		const off = subscribe((event) => {
@@ -498,7 +634,7 @@ describe("test store — material sweep (2026-11-20)", () => {
 		assert.equal(announces, 4, "saveSweepPlan announces");
 
 		testStore.setPendingAdditions(test.id, {
-			sections: [{ title: "Section A", points: [{ text: "New", source: "n.md" }] }],
+			sections: [{ title: "Section A", points: [{ text: "New", source: "n.md", items: [{ text: "New fact" }] }] }],
 			leftOut: [],
 		});
 		assert.equal(announces, 5, "setPendingAdditions announces");
@@ -536,7 +672,7 @@ describe("test store — the sitting's Skip (issue #13)", () => {
 		const test = testStore.create("Skip section");
 		const saved = testStore.savePlan(
 			test.id,
-			[...draft(), { title: "Section B", points: [{ text: "Only B point", source: "b.md" }] }],
+			[...draft(), { title: "Section B", points: [{ text: "Only B point", source: "b.md", items: [{ text: "B fact" }] }] }],
 			true,
 		);
 		const bPoint = saved.sections[1]!.points[0]!;
@@ -557,7 +693,7 @@ describe("test store — the sitting's Skip (issue #13)", () => {
 		const test = testStore.create("Skip last");
 		const saved = testStore.savePlan(
 			test.id,
-			[{ title: "Only", points: [{ text: "The only point", source: "notes.md" }] }],
+			[{ title: "Only", points: [{ text: "The only point", source: "notes.md", items: [{ text: "The fact" }] }] }],
 			true,
 		);
 

@@ -35,6 +35,7 @@ const point = (overrides: Partial<TestPoint> = {}): TestPoint => ({
 	id: "p",
 	text: "a point",
 	source: "outline line",
+	items: [{ id: "p-1", text: "an item", status: "unchecked", history: [] }],
 	status: "unchecked",
 	history: [],
 	...overrides,
@@ -141,9 +142,9 @@ describe("promoteIntoDraft — one-click promote of a left-out item", () => {
 		reason: "filler",
 	};
 
-	it("uses suggestedSection (trimmed) and appends a {text, source} point without an id", () => {
+	it("uses suggestedSection (trimmed) and appends a point with one item and no id", () => {
 		const draft: PlanDraftSection[] = [
-			{ title: "Alpha", points: [{ id: "p1", text: "existing", source: "src" }] },
+			{ title: "Alpha", points: [{ id: "p1", text: "existing", source: "src", items: [{ id: "p1-1", text: "an item" }] }] },
 			{ title: "Beta", points: [] },
 		];
 
@@ -151,7 +152,11 @@ describe("promoteIntoDraft — one-click promote of a left-out item", () => {
 
 		assert.equal(next.length, 2);
 		assert.equal(next[1]!.points.length, 1);
-		assert.deepEqual(next[1]!.points[0], { text: "New fact", source: "ch1 p. 2" });
+		assert.deepEqual(next[1]!.points[0], {
+			text: "New fact",
+			source: "ch1 p. 2",
+			items: [{ text: "New fact" }],
+		});
 		assert.equal(next[0]!.points.length, 1);
 	});
 
@@ -180,8 +185,8 @@ describe("applyAdditions — accepted re-sweep points", () => {
 		const pristine = JSON.parse(JSON.stringify(sections)) as TestSection[];
 
 		const accepted: PlanDraftSection[] = [
-			{ title: " Section A ", points: [{ text: "New one", source: "src 1" }] },
-			{ title: "New Section", points: [{ text: "Another", source: "src 2" }] },
+			{ title: " Section A ", points: [{ text: "New one", source: "src 1", items: [{ text: "New fact one" }] }] },
+			{ title: "New Section", points: [{ text: "Another", source: "src 2", items: [{ text: "New fact two" }] }] },
 		];
 		let n = 0;
 		const newId = () => `gen-${++n}`;

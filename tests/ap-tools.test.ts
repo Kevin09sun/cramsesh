@@ -17,7 +17,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { createFauxCore } from "@earendil-works/pi-ai";
 
-import { applyResult, mergePlan } from "../src/core/test-prep.ts";
+import { applyPointResult, mergePlan } from "../src/core/test-prep.ts";
 import type { AnswerResult, PlanDraftSection } from "../src/core/test-prep.ts";
 import type { ApCourseRecord, ApDocument, ApSitting } from "../src/core/ap.ts";
 import type { JobRecord } from "../src/core/contracts.ts";
@@ -45,25 +45,55 @@ const COURSE: ApCourseRecord = {
 					id: "t_recheck",
 					text: "1.1 Introducing Calculus",
 					source: "p. 12",
+					items: [
+						{
+							id: "t_recheck-1",
+							text: "1.1 Introducing Calculus",
+							status: "fixed-recheck",
+							fixedIn: "chat_old",
+							history: [],
+						},
+					],
 					status: "fixed-recheck",
-					fixedIn: "chat_old",
 					history: [],
 				},
 				{
 					id: "t_unchecked",
 					text: "1.2 Defining Limits",
 					source: "p. 14",
+					items: [
+						{
+							id: "t_unchecked-1",
+							text: "1.2 Defining Limits",
+							status: "unchecked",
+							history: [],
+						},
+					],
 					status: "unchecked",
 					history: [],
 				},
-				{ id: "t_solid", text: "1.3 Estimating", source: "p. 16", status: "solid", history: [] },
+				{
+					id: "t_solid",
+					text: "1.3 Estimating",
+					source: "p. 16",
+					items: [{ id: "t_solid-1", text: "1.3 Estimating", status: "solid", history: [] }],
+					status: "solid",
+					history: [],
+				},
 			],
 		},
 		{
 			id: "unit_deriv",
 			title: "Unit 2 Derivatives",
 			points: [
-				{ id: "t_gap", text: "2.1 Definition", source: "p. 30", status: "gap", history: [] },
+				{
+					id: "t_gap",
+					text: "2.1 Definition",
+					source: "p. 30",
+					items: [{ id: "t_gap-1", text: "2.1 Definition", status: "gap", history: [] }],
+					status: "gap",
+					history: [],
+				},
 			],
 		},
 	],
@@ -123,7 +153,7 @@ function fakeCourses(initial: ApCourseRecord): {
 					...section,
 					points: section.points.map((point) =>
 						point.id === topicId
-							? applyResult(point, result, chatId, "2026-11-13T01:00:00.000Z")
+							? applyPointResult(point, result, chatId, "2026-11-13T01:00:00.000Z")
 							: point,
 					),
 				})),
@@ -272,7 +302,14 @@ const DRAFT: PlanDraftSection[] = [
 	{
 		id: "unit_limits",
 		title: "Unit 1 Limits",
-		points: [{ id: "t_unchecked", text: "1.2 Defining Limits", source: "p. 14" }],
+		points: [
+		{
+			id: "t_unchecked",
+			text: "1.2 Defining Limits",
+			source: "p. 14",
+			items: [{ text: "1.2 Defining Limits" }],
+		},
+	],
 	},
 ];
 
@@ -283,7 +320,16 @@ function withLastAttempt(result: AnswerResult, chatId: string): ApCourseRecord {
 			...section,
 			points: section.points.map((point) =>
 				point.id === "t_unchecked"
-					? { ...point, status: result === "correct" ? "solid" : "gap", history: [{ at: "2026-11-13T01:00:00.000Z", chatId, result }] }
+					? {
+							...point,
+							status: result === "correct" ? "solid" : "gap",
+							items: point.items.map((item) => ({
+								...item,
+								status: result === "correct" ? "solid" : "gap",
+								history: [{ at: "2026-11-13T01:00:00.000Z", chatId, result }],
+							})),
+							history: [{ at: "2026-11-13T01:00:00.000Z", chatId, result }],
+						}
 					: point,
 			),
 		})),

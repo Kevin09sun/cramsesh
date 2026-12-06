@@ -391,16 +391,16 @@ const course: ApCourseRecord = {
 			id: "u1",
 			title: "Unit 1 Limits",
 			points: [
-				{ id: "t11", text: "1.1 Limits intro", source: "CED p. 1", status: "unchecked", history: [] },
-				{ id: "t12", text: "1.2 Limits at infinity", source: "CED p. 2", status: "gap", history: [] },
+				{ id: "t11", text: "1.1 Limits intro", source: "CED p. 1", items: [{ id: "t11-1", text: "1.1 Limits intro", status: "unchecked", history: [] }], status: "unchecked", history: [] },
+				{ id: "t12", text: "1.2 Limits at infinity", source: "CED p. 2", items: [{ id: "t12-1", text: "1.2 Limits at infinity", status: "gap", history: [] }], status: "gap", history: [] },
 			],
 		},
 		{
 			id: "u2",
 			title: "Unit 2 Derivatives",
 			points: [
-				{ id: "t21", text: "2.1 Definition of derivative", source: "CED p. 3", status: "unchecked", history: [] },
-				{ id: "t22", text: "2.2 Derivative rules", source: "CED p. 4", status: "solid", history: [] },
+				{ id: "t21", text: "2.1 Definition of derivative", source: "CED p. 3", items: [{ id: "t21-1", text: "2.1 Definition of derivative", status: "unchecked", history: [] }], status: "unchecked", history: [] },
+				{ id: "t22", text: "2.2 Derivative rules", source: "CED p. 4", items: [{ id: "t22-1", text: "2.2 Derivative rules", status: "solid", history: [] }], status: "solid", history: [] },
 			],
 		},
 	],

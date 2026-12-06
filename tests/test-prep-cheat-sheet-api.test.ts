@@ -48,8 +48,8 @@ function seeded(title: string, confirm = true): string {
 			{
 				title: "Section A",
 				points: [
-					{ text: "Point one", source: "notes.pdf p. 3" },
-					{ text: "Point two", source: "notes.pdf p. 4" },
+					{ text: "Point one", source: "notes.pdf p. 3", items: [{ text: "Fact one" }] },
+					{ text: "Point two", source: "notes.pdf p. 4", items: [{ text: "Fact two" }] },
 				],
 			},
 		],

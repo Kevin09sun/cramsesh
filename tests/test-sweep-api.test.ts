@@ -67,8 +67,8 @@ function draft(): PlanDraftSection[] {
 		{
 			title: "Section A",
 			points: [
-				{ text: "Point one", source: "outline.md" },
-				{ text: "Point two", source: "outline.md" },
+				{ text: "Point one", source: "outline.md", items: [{ text: "Fact one" }] },
+				{ text: "Point two", source: "outline.md", items: [{ text: "Fact two" }] },
 			],
 		},
 	];
@@ -442,7 +442,7 @@ describe("POST /api/tests/[id]/additions", () => {
 		const test = testStore.create("Additions", FOLDER);
 		testStore.savePlan(test.id, draft(), true);
 		testStore.setPendingAdditions(test.id, {
-			sections: [{ title: "Section A", points: [{ text: "New point", source: "new.pdf" }] }],
+			sections: [{ title: "Section A", points: [{ text: "New point", source: "new.pdf", items: [{ text: "New fact" }] }] }],
 			leftOut: [],
 		});
 
@@ -461,7 +461,7 @@ describe("POST /api/tests/[id]/additions", () => {
 	it("refuses a cross-origin review", async () => {
 		const test = testStore.create("Cross origin additions", FOLDER);
 		testStore.setPendingAdditions(test.id, {
-			sections: [{ title: "Section A", points: [{ text: "New point", source: "new.pdf" }] }],
+			sections: [{ title: "Section A", points: [{ text: "New point", source: "new.pdf", items: [{ text: "New fact" }] }] }],
 			leftOut: [],
 		});
 

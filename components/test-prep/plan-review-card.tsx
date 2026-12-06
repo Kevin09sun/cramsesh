@@ -12,6 +12,7 @@ import type {
 	LeftOutItem,
 	LhViewMessage,
 	PlanDraftSection,
+	TestSection,
 	TestRecord,
 } from "@/src/core";
 
@@ -65,6 +66,9 @@ export interface PlanReviewConfig {
 	pageBase: string;
 	sectionLabel: string;
 	pointLabel: string;
+	/** Points carry an editable checklist of items (Test prep). AP topics are
+	 *  their own single item, so the AP card turns this off. */
+	checklist: boolean;
 	submitLabel: string;
 	proposedTitle: string;
 	confirmedTitle: string;
@@ -98,6 +102,7 @@ export const TEST_PREP_PLAN_CONFIG: PlanReviewConfig = {
 	pageBase: "/tests",
 	sectionLabel: "section",
 	pointLabel: "point",
+	checklist: true,
 	submitLabel: "Confirm plan",
 	proposedTitle: "Proposed plan",
 	confirmedTitle: "Plan confirmed",
@@ -149,7 +154,12 @@ function toDraft(sections: PlanSections): PlanDraftSection[] {
 	return sections.map((section) => ({
 		id: section.id,
 		title: section.title,
-		points: section.points.map((point) => ({ id: point.id, text: point.text, source: point.source })),
+		points: section.points.map((point) => ({
+			id: point.id,
+			text: point.text,
+			source: point.source,
+			items: point.items.map((item) => ({ id: item.id, text: item.text })),
+		})),
 	}));
 }
 
@@ -167,10 +177,17 @@ function draftContains(sections: PlanDraftSection[], item: LeftOutItem): boolean
 	);
 }
 
-function countLine(config: PlanReviewConfig, sections: number, points: number): string {
-	return `${sections} ${sections === 1 ? config.sectionLabel : `${config.sectionLabel}s`} · ${points} ${
+function countLine(config: PlanReviewConfig, sections: PlanDraftSection[] | TestSection[]): string {
+	const points = sections.reduce((total, section) => total + section.points.length, 0);
+	const line = `${sections.length} ${sections.length === 1 ? config.sectionLabel : `${config.sectionLabel}s`} · ${points} ${
 		points === 1 ? config.pointLabel : `${config.pointLabel}s`
 	}`;
+	if (!config.checklist) return line;
+	const items = sections.reduce(
+		(total, section) => total + section.points.reduce((sum, point) => sum + point.items.length, 0),
+		0,
+	);
+	return `${line} · ${items} ${items === 1 ? "item" : "items"}`;
 }
 
 export function PlanReviewCard({
@@ -341,7 +358,6 @@ export function PlanReviewCard({
 	}
 
 	if (record.planConfirmed) {
-		const points = record.sections.reduce((total, section) => total + section.points.length, 0);
 		return (
 			<div data-testid="plan-confirmed" className="my-1 rounded-xl border bg-card p-4">
 				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -349,7 +365,7 @@ export function PlanReviewCard({
 				</div>
 				<div className="text-[15px] font-medium">{record.title}</div>
 				<div className="mt-0.5 text-sm text-muted-foreground">
-					{countLine(config, record.sections.length, points)}
+					{countLine(config, record.sections)}
 				</div>
 				<div className="mt-1 text-sm text-muted-foreground">{config.confirmedHint}</div>
 				<div className="mt-2 flex flex-wrap gap-4">
@@ -403,6 +419,7 @@ export function PlanReviewCard({
 							submitLabel={config.submitLabel}
 							sectionLabel={config.sectionLabel}
 							pointLabel={config.pointLabel}
+							checklist={config.checklist}
 						/>
 					)}
 					<LeftOutList items={visibleLeftOut} onPromote={promote} />

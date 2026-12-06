@@ -85,7 +85,12 @@ function toDraft(sections: ApCourseRecord["sections"]): PlanDraftSection[] {
 	return sections.map((section) => ({
 		id: section.id,
 		title: section.title,
-		points: section.points.map((point) => ({ id: point.id, text: point.text, source: point.source })),
+		points: section.points.map((point) => ({
+			id: point.id,
+			text: point.text,
+			source: point.source,
+			items: point.items.map((item) => ({ id: item.id, text: item.text })),
+		})),
 	}));
 }
 
@@ -330,6 +335,7 @@ export function CourseView({
 						submitLabel="Confirm units and topics"
 						sectionLabel="unit"
 						pointLabel="topic"
+						checklist={false}
 					/>
 				</div>
 			)}
@@ -346,6 +352,7 @@ export function CourseView({
 						submitLabel="Save units and topics"
 						sectionLabel="unit"
 						pointLabel="topic"
+						checklist={false}
 					/>
 				</div>
 			)}

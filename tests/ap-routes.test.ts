@@ -70,8 +70,8 @@ function draft(): PlanDraftSection[] {
 		{
 			title: "Unit 1",
 			points: [
-				{ text: "Topic 1.1", source: "ced.pdf" },
-				{ text: "Topic 1.2", source: "ced.pdf" },
+				{ text: "Topic 1.1", source: "ced.pdf", items: [{ text: "Topic 1.1" }] },
+				{ text: "Topic 1.2", source: "ced.pdf", items: [{ text: "Topic 1.2" }] },
 			],
 		},
 	];
@@ -288,7 +288,7 @@ describe("PUT /api/ap/[id]/plan", () => {
 		const before = apCourseStore.get(course.id);
 
 		const res = await putPlan(course.id, {
-			sections: [{ title: "", points: [{ text: "", source: "" }] }],
+			sections: [{ title: "", points: [{ text: "", source: "", items: [{ text: "" }] }] }],
 			confirm: true,
 		});
 		assert.equal(res.status, 400);
@@ -326,8 +326,8 @@ describe("PUT /api/ap/[id]/plan", () => {
 				{
 					title: "Unit 1",
 					points: [
-						{ text: "Topic 1.1", source: "ced.pdf" },
-						{ text: "A topic the learner added", source: "" },
+						{ text: "Topic 1.1", source: "ced.pdf", items: [{ text: "Topic 1.1" }] },
+						{ text: "A topic the learner added", source: "", items: [{ text: "A topic the learner added" }] },
 					],
 				},
 			],
@@ -363,8 +363,18 @@ describe("PUT /api/ap/[id]/plan", () => {
 					id: section.id,
 					title: "Unit 1",
 					points: [
-						{ id: topicOne!.id, text: topicOne!.text, source: topicOne!.source },
-						{ id: topicTwo!.id, text: topicTwo!.text, source: topicTwo!.source },
+						{
+							id: topicOne!.id,
+							text: topicOne!.text,
+							source: topicOne!.source,
+							items: topicOne!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
+						{
+							id: topicTwo!.id,
+							text: topicTwo!.text,
+							source: topicTwo!.source,
+							items: topicTwo!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
 					],
 				},
 			],
@@ -390,7 +400,14 @@ describe("PUT /api/ap/[id]/plan", () => {
 				{
 					id: section.id,
 					title: "Unit 1",
-					points: [{ id: topicOne!.id, text: topicOne!.text, source: topicOne!.source }],
+					points: [
+						{
+							id: topicOne!.id,
+							text: topicOne!.text,
+							source: topicOne!.source,
+							items: topicOne!.items.map((item) => ({ id: item.id, text: item.text })),
+						},
+					],
 				},
 			],
 			confirm: true,
@@ -410,8 +427,8 @@ describe("PUT /api/ap/[id]/plan", () => {
 					id: section.id,
 					title: "Unit 1",
 					points: [
-						{ id: topicOne!.id, text: topicOne!.text, source: topicOne!.source },
-						{ text: topicTwo!.text, source: topicTwo!.source },
+						{ id: topicOne!.id, text: topicOne!.text, source: topicOne!.source, items: topicOne!.items.map((item) => ({ id: item.id, text: item.text })) },
+						{ text: topicTwo!.text, source: topicTwo!.source, items: [{ text: topicTwo!.text }] },
 					],
 				},
 			],

@@ -3,11 +3,14 @@
  * answer→status machine, readiness math, question order and plan merging.
  *
  * The learner works through a test's outline as sections of points. A point
- * starts `unchecked`; a right first answer makes it `solid`, a wrong one (or
- * "don't know") makes it a `gap`. Fixing a gap in this sitting only earns
- * `fixed-recheck` — it becomes `solid` when answered right in a LATER chat.
- * Readiness counts solid points only, so it can never rise without a correct
- * answer. No fs, no framework imports: deterministic and unit-testable.
+ * is a kind of question; its `items` are the facts that question must cover,
+ * and each item runs its own status machine. An item starts `unchecked`; a
+ * right first answer makes it `solid`, a wrong one (or "don't know") makes it
+ * a `gap`. Fixing a gap in this sitting only earns `fixed-recheck` — it
+ * becomes `solid` when answered right in a LATER chat. A point's status is
+ * derived from its items (see rollUpPoint), and readiness counts solid items
+ * only, so it can never rise without a correct answer. No fs, no framework
+ * imports: deterministic and unit-testable.
  */
 
 import type { CheatSheet, CheatSheetBuild } from "./cheat-sheet.ts";
@@ -24,7 +27,28 @@ export interface PointAttempt {
 	result: AnswerResult;
 }
 
+export interface TestItem {
+	id: string;
+	text: string;
+	status: PointStatus;
+	fixedIn?: string;
+	history: PointAttempt[];
+}
+
 export interface TestPoint {
+	id: string;
+	text: string;
+	/** The question type, e.g. "Match camp episodes to what they show". */
+	source: string;
+	items: TestItem[];
+	/** Derived from items by rollUpPoint — never set anywhere else. */
+	status: PointStatus;
+	/** Derived: every item attempt, flattened and sorted by `at` (stable). */
+	history: PointAttempt[];
+}
+
+/** A stored point from before checklists: the status lived on the point. */
+export interface LegacyTestPoint {
 	id: string;
 	text: string;
 	source: string;
@@ -62,10 +86,21 @@ export interface TestRecord {
 }
 
 /** The plan-review draft: ids are optional because they are minted on merge. */
+export interface PlanDraftItem {
+	id?: string;
+	text: string;
+}
+
 export interface PlanDraftSection {
 	id?: string;
 	title: string;
-	points: Array<{ id?: string; text: string; source: string }>;
+	points: Array<{ id?: string; text: string; source: string; items: PlanDraftItem[] }>;
+}
+
+/** One item's graded outcome in a single question. */
+export interface ItemResult {
+	itemId: string;
+	result: AnswerResult;
 }
 
 // ─── material sweep records ─────────────────────────────────────────────────
@@ -118,7 +153,7 @@ export interface PendingAdditions {
 // ─── the status machine ─────────────────────────────────────────────────────
 
 /**
- * Apply one answer to a point, returning a NEW point (the input is never
+ * Apply one answer to an item, returning a NEW item (the input is never
  * mutated). Every call appends exactly one history entry.
  *
  *   unchecked      + correct  → solid
@@ -131,17 +166,17 @@ export interface PendingAdditions {
  *   solid          + correct  → solid
  */
 export function applyResult(
-	point: TestPoint,
+	item: TestItem,
 	result: AnswerResult,
 	chatId: string,
 	at: string,
-): TestPoint {
-	const history = [...point.history, { at, chatId, result }];
-	let status = point.status;
-	let fixedIn = point.fixedIn;
+): TestItem {
+	const history = [...item.history, { at, chatId, result }];
+	let status = item.status;
+	let fixedIn = item.fixedIn;
 
 	if (result === "correct") {
-		switch (point.status) {
+		switch (item.status) {
 			case "unchecked":
 			case "solid":
 				status = "solid";
@@ -153,7 +188,7 @@ export function applyResult(
 				break;
 			case "fixed-recheck":
 				// A fix only counts once it is verified in a later sitting.
-				if (point.fixedIn !== chatId) {
+				if (item.fixedIn !== chatId) {
 					status = "solid";
 					fixedIn = undefined;
 				}
@@ -165,46 +200,148 @@ export function applyResult(
 		fixedIn = undefined;
 	}
 
-	return { ...point, status, fixedIn, history };
+	return { ...item, status, fixedIn, history };
 }
 
 /**
- * Rebuild a point as if a chat never happened: drop that chat's attempts and
- * fold the rest through applyResult in their original order. Status is a
- * state-machine result, not derived from history, so replaying from a clean
- * slate is the only honest way to recompute it. Returns the same object when
- * the chat left no attempt.
+ * Derive a point's status and history from its items. Precedence: any gap →
+ * gap; else any unchecked → unchecked; else any fixed-recheck → fixed-recheck;
+ * else solid. History is every item attempt, flattened and sorted by `at`
+ * (stable, so same-time attempts keep item and answer order).
+ */
+export function rollUpPoint(point: TestPoint): TestPoint {
+	const status: PointStatus = point.items.some((item) => item.status === "gap")
+		? "gap"
+		: point.items.some((item) => item.status === "unchecked")
+			? "unchecked"
+			: point.items.some((item) => item.status === "fixed-recheck")
+				? "fixed-recheck"
+				: "solid";
+	const history = point.items
+		.flatMap((item) => item.history)
+		.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+	return { ...point, status, history };
+}
+
+/**
+ * Apply one result per item to a point, all stamped with the same sitting
+ * time, then roll the point up. Refuses an item id that is not in the point
+ * and a duplicated item id: either would make the recording ambiguous.
+ */
+export function applyItemResults(
+	point: TestPoint,
+	results: ItemResult[],
+	chatId: string,
+	at: string,
+): TestPoint {
+	const seen = new Set<string>();
+	for (const entry of results) {
+		if (seen.has(entry.itemId)) throw new Error(`duplicate item ${entry.itemId}`);
+		seen.add(entry.itemId);
+		if (!point.items.some((item) => item.id === entry.itemId)) {
+			throw new Error(`unknown item ${entry.itemId}`);
+		}
+	}
+
+	const items = point.items.map((item) => {
+		const entry = results.find((candidate) => candidate.itemId === item.id);
+		return entry === undefined ? item : applyResult(item, entry.result, chatId, at);
+	});
+	return rollUpPoint({ ...point, items });
+}
+
+/**
+ * Apply one result to every item of a point (AP topics carry exactly one item,
+ * so this is the shared point-level recording for AP).
+ */
+export function applyPointResult(
+	point: TestPoint,
+	result: AnswerResult,
+	chatId: string,
+	at: string,
+): TestPoint {
+	return rollUpPoint({
+		...point,
+		items: point.items.map((item) => applyResult(item, result, chatId, at)),
+	});
+}
+
+// ─── migrations ─────────────────────────────────────────────────────────────
+
+/**
+ * Read a stored point in either shape: a checklist point is only rolled up; a
+ * legacy point without `items` (or with an empty checklist) becomes one item
+ * that carries its status,
+ * fixedIn and history, after which the derived point no longer has fixedIn.
+ * Idempotent.
+ */
+export function migratePoint(point: TestPoint | LegacyTestPoint): TestPoint {
+	const modern = point as TestPoint;
+	const legacyFixedIn = (point as LegacyTestPoint).fixedIn;
+	const items: TestItem[] = Array.isArray(modern.items) && modern.items.length > 0
+		? modern.items
+		: [
+				{
+					id: `${point.id}-1`,
+					text: point.text,
+					status: point.status,
+					...(legacyFixedIn === undefined ? {} : { fixedIn: legacyFixedIn }),
+					history: [...point.history],
+				},
+			];
+	const { fixedIn: _legacyFixedIn, ...rest } = point as LegacyTestPoint & { items?: TestItem[] };
+	return rollUpPoint({ ...rest, items });
+}
+
+/**
+ * Rebuild a point as if a chat never happened: per item, drop that chat's
+ * attempts and fold the rest through applyResult in their original order;
+ * then roll up. Status is a state-machine result, not derived from history,
+ * so replaying from a clean slate is the only honest way to recompute it.
+ * Returns the same object when the chat left no attempt on any item.
  */
 export function forgetChatInPoint(point: TestPoint, chatId: string): TestPoint {
-	if (!point.history.some((attempt) => attempt.chatId === chatId)) return point;
-
-	const remaining = point.history.filter((attempt) => attempt.chatId !== chatId);
-	let rebuilt: TestPoint = { ...point, status: "unchecked", fixedIn: undefined, history: [] };
-	for (const attempt of remaining) {
-		rebuilt = applyResult(rebuilt, attempt.result, attempt.chatId, attempt.at);
+	if (!point.items.some((item) => item.history.some((attempt) => attempt.chatId === chatId))) {
+		return point;
 	}
-	return rebuilt;
+
+	const items = point.items.map((item) => {
+		if (!item.history.some((attempt) => attempt.chatId === chatId)) return item;
+		const remaining = item.history.filter((attempt) => attempt.chatId !== chatId);
+		let rebuilt: TestItem = { ...item, status: "unchecked", fixedIn: undefined, history: [] };
+		for (const attempt of remaining) {
+			rebuilt = applyResult(rebuilt, attempt.result, attempt.chatId, attempt.at);
+		}
+		return rebuilt;
+	});
+	return rollUpPoint({ ...point, items });
 }
 
 // ─── readiness ──────────────────────────────────────────────────────────────
 
-/** Readiness = solid points ÷ all points, overall and per section. */
+/** Readiness = solid items ÷ all items, overall and per section. */
 export function readiness(test: Pick<TestRecord, "sections">): {
 	overall: number;
 	sections: Array<{ id: string; title: string; solid: number; total: number; ratio: number }>;
 } {
 	let solidTotal = 0;
-	let pointsTotal = 0;
+	let itemsTotal = 0;
 
 	const sections = test.sections.map((section) => {
-		const solid = section.points.filter((point) => point.status === "solid").length;
-		const total = section.points.length;
+		let solid = 0;
+		let total = 0;
+		for (const point of section.points) {
+			for (const item of point.items) {
+				total++;
+				if (item.status === "solid") solid++;
+			}
+		}
 		solidTotal += solid;
-		pointsTotal += total;
+		itemsTotal += total;
 		return { id: section.id, title: section.title, solid, total, ratio: total === 0 ? 0 : solid / total };
 	});
 
-	return { overall: pointsTotal === 0 ? 0 : solidTotal / pointsTotal, sections };
+	return { overall: itemsTotal === 0 ? 0 : solidTotal / itemsTotal, sections };
 }
 
 /** The ONE count-based percent rule for every displayed readiness figure
@@ -221,10 +358,13 @@ export function readinessPercent(solid: number, total: number): number {
 // ─── question order ─────────────────────────────────────────────────────────
 
 /**
- * The order to work through a test: re-checks first (points fixed in an
- * earlier sitting), then unchecked points interleaved across sections (point
- * 1 of each section, then point 2, …), then gaps. Solid points never appear,
- * and neither do points already fixed in this chat.
+ * The order to work through a test: re-checks first (points with an item
+ * fixed in an earlier sitting), then unchecked points interleaved across
+ * sections (point 1 of each section, then point 2, …), then gaps. The reason
+ * is decided from the point's items: recheck if any item is fixed-recheck
+ * fixed in another chat; else unchecked if any item is unchecked; else gap if
+ * any item is gap. A point whose only non-solid items are fixed-recheck fixed
+ * in THIS chat never appears, and neither does a point with every item solid.
  */
 export function nextQueue(
 	test: Pick<TestRecord, "sections">,
@@ -237,12 +377,12 @@ export function nextQueue(
 	for (const section of test.sections) {
 		const unchecked = [];
 		for (const point of section.points) {
-			if (point.status === "fixed-recheck") {
-				if (point.fixedIn !== chatId) rechecks.push({ pointId: point.id, reason: "recheck" });
-			} else if (point.status === "gap") {
-				gaps.push({ pointId: point.id, reason: "gap" });
-			} else if (point.status === "unchecked") {
+			if (point.items.some((item) => item.status === "fixed-recheck" && item.fixedIn !== chatId)) {
+				rechecks.push({ pointId: point.id, reason: "recheck" });
+			} else if (point.items.some((item) => item.status === "unchecked")) {
 				unchecked.push({ pointId: point.id, reason: "unchecked" as const });
+			} else if (point.items.some((item) => item.status === "gap")) {
+				gaps.push({ pointId: point.id, reason: "gap" });
 			}
 		}
 		uncheckedBySection.push(unchecked);
@@ -261,6 +401,14 @@ export function nextQueue(
 	return [...rechecks, ...unchecked, ...gaps];
 }
 
+/** The items still to ask this sitting: not solid, and not fixed-recheck
+ *  fixed in this chat. */
+export function openItems(point: TestPoint, chatId: string): TestItem[] {
+	return point.items.filter(
+		(item) => item.status !== "solid" && !(item.status === "fixed-recheck" && item.fixedIn === chatId),
+	);
+}
+
 /**
  * This sitting's progress (one chat = one sitting): `remaining` is the
  * chat's queue; `done` is every point answered in this chat that has left
@@ -276,7 +424,10 @@ export function sittingProgress(
 	let done = 0;
 	for (const section of test.sections) {
 		for (const point of section.points) {
-			if (!queued.has(point.id) && point.history.some((attempt) => attempt.chatId === chatId)) done++;
+			const answered = point.items.some((item) =>
+				item.history.some((attempt) => attempt.chatId === chatId),
+			);
+			if (!queued.has(point.id) && answered) done++;
 		}
 	}
 	return { done, total: done + queued.size };
@@ -293,8 +444,12 @@ export function sittingProgress(
  * - A draft point without an id is matched to an existing, not-yet-claimed
  *   point by exact (trimmed) text — first in its matched section, then
  *   anywhere in the test — so a revision without ids keeps its progress.
- * - A matched point keeps its id/status/fixedIn/history and takes the
- *   draft's text/source; any other draft point is new (`newId()`, unchecked).
+ * - A matched point keeps its id and takes the draft's text/source. Its items
+ *   match within that prior point by id, else by exact (trimmed) text; a
+ *   matched item keeps id/status/fixedIn/history and takes the draft text.
+ *   Unmatched draft items are new (`newId()`, unchecked); prior items absent
+ *   from the draft are dropped. A new point's items are all new.
+ * - Every point is rolled up from its items.
  * - Existing points absent from the draft are dropped (and stop counting
  *   toward readiness); matched sections keep their id, new ones get `newId()`.
  */
@@ -315,6 +470,38 @@ export function mergePlan(
 	}
 	const claimedPoints = new Set<string>();
 	const claimedSections = new Set<string>();
+
+	const mergeItems = (
+		prior: TestPoint | undefined,
+		draftPoint: PlanDraftSection["points"][number],
+	): TestItem[] => {
+		if (!prior) {
+			return draftPoint.items.map((item) => ({
+				id: newId(),
+				text: item.text,
+				status: "unchecked",
+				history: [],
+			}));
+		}
+		const claimedItems = new Set<string>();
+		return draftPoint.items.map((draftItem) => {
+			let matched: TestItem | undefined;
+			if (draftItem.id !== undefined) {
+				const candidate = prior.items.find((item) => item.id === draftItem.id);
+				if (candidate && !claimedItems.has(candidate.id)) matched = candidate;
+			} else {
+				const text = draftItem.text.trim();
+				matched = prior.items.find(
+					(item) => !claimedItems.has(item.id) && item.text.trim() === text,
+				);
+			}
+			if (matched) {
+				claimedItems.add(matched.id);
+				return { ...matched, text: draftItem.text, history: [...matched.history] };
+			}
+			return { id: newId(), text: draftItem.text, status: "unchecked", history: [] };
+		});
+	};
 
 	return draft.map((section) => {
 		let matchedSection: TestSection | undefined;
@@ -345,17 +532,24 @@ export function mergePlan(
 					}
 				}
 			}
+			const items = mergeItems(prior, draftPoint);
 			if (prior) {
 				claimedPoints.add(prior.id);
-				return { ...prior, text: draftPoint.text, source: draftPoint.source, history: [...prior.history] };
+				return rollUpPoint({
+					...prior,
+					text: draftPoint.text,
+					source: draftPoint.source,
+					items,
+				});
 			}
-			return {
+			return rollUpPoint({
 				id: newId(),
 				text: draftPoint.text,
 				source: draftPoint.source,
+				items,
 				status: "unchecked",
 				history: [],
-			};
+			});
 		});
 		return { id, title: section.title, points };
 	});
@@ -401,6 +595,14 @@ export function planProblems(draft: PlanDraftSection[]): string[] {
 			if (point.source.trim() === "") {
 				problems.push(`Section "${label}", point ${pointIndex + 1} needs a source.`);
 			}
+			if (point.items.length === 0) {
+				problems.push(`Section "${label}", point ${pointIndex + 1} needs at least one checklist item.`);
+			}
+			point.items.forEach((item, itemIndex) => {
+				if (item.text.trim() === "") {
+					problems.push(`Section "${label}", point ${pointIndex + 1}, item ${itemIndex + 1} needs text.`);
+				}
+			});
 		});
 	});
 
@@ -557,7 +759,13 @@ export function promoteIntoDraft(draft: PlanDraftSection[], item: LeftOutItem): 
 
 	return draft.map((section, index) =>
 		index === target
-			? { ...section, points: [...section.points, { text: item.text, source: item.source }] }
+			? {
+					...section,
+					points: [
+						...section.points,
+						{ text: item.text, source: item.source, items: [{ text: item.text }] },
+					],
+				}
 			: { ...section, points: [...section.points] },
 	);
 }
@@ -576,13 +784,21 @@ export function applyAdditions(
 	const next: TestSection[] = sections.map((section) => ({ ...section, points: [...section.points] }));
 
 	for (const addition of accepted) {
-		const added: TestPoint[] = addition.points.map((point) => ({
-			id: newId(),
-			text: point.text,
-			source: point.source,
-			status: "unchecked",
-			history: [],
-		}));
+		const added: TestPoint[] = addition.points.map((point) =>
+			rollUpPoint({
+				id: newId(),
+				text: point.text,
+				source: point.source,
+				items: point.items.map((item) => ({
+					id: newId(),
+					text: item.text,
+					status: "unchecked" as const,
+					history: [],
+				})),
+				status: "unchecked",
+				history: [],
+			}),
+		);
 		if (added.length === 0) continue;
 
 		const title = addition.title.trim();

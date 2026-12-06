@@ -18,7 +18,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { applyResult } from "../src/core/test-prep.ts";
+import { applyPointResult } from "../src/core/test-prep.ts";
 import type { AnswerResult, TestPoint } from "../src/core/test-prep.ts";
 import type { ApCourseRecord, ApSitting } from "../src/core/ap.ts";
 import type { ApQuestionIndex, ApRealAttempt, ApRealQuestion } from "../src/core/ap-frq.ts";
@@ -39,7 +39,14 @@ import {
 // ── fixtures ────────────────────────────────────────────────────────────────
 
 function topic(id: string, text: string): TestPoint {
-	return { id, text, source: "p. 1", status: "unchecked", history: [] };
+	return {
+		id,
+		text,
+		source: "p. 1",
+		items: [{ id: `${id}-1`, text, status: "unchecked", history: [] }],
+		status: "unchecked",
+		history: [],
+	};
 }
 
 function courseOf(overrides: Partial<ApCourseRecord> = {}): ApCourseRecord {
@@ -173,7 +180,7 @@ function fakeCourseStores(initial: ApCourseRecord) {
 					...section,
 					points: section.points.map((point) => {
 						const scored = topics.find((candidate) => candidate.topicId === point.id);
-						return scored ? applyResult(point, scored.result, attempt.chatId, attempt.at) : point;
+						return scored ? applyPointResult(point, scored.result, attempt.chatId, attempt.at) : point;
 					}),
 				})),
 				realAttempts: [...(current.realAttempts ?? []), attempt],

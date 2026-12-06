@@ -41,8 +41,20 @@ function readDraft(value: unknown): PlanDraftSection[] | null {
 			const point = rawPoint as Record<string, unknown>;
 			if (typeof point.text !== "string" || typeof point.source !== "string") return null;
 			if (point.id !== undefined && typeof point.id !== "string") return null;
+			if (!Array.isArray(point.items)) return null;
+			const items: PlanDraftSection["points"][number]["items"] = [];
+			for (const rawItem of point.items) {
+				if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) return null;
+				const item = rawItem as Record<string, unknown>;
+				if (typeof item.text !== "string") return null;
+				if (item.id !== undefined && typeof item.id !== "string") return null;
+				items.push({
+					...(typeof item.id === "string" ? { id: item.id } : {}),
+					text: item.text,
+				});
+			}
 			const id = typeof point.id === "string" ? point.id : undefined;
-			points.push({ ...(id === undefined ? {} : { id }), text: point.text, source: point.source });
+			points.push({ ...(id === undefined ? {} : { id }), text: point.text, source: point.source, items });
 		}
 
 		const id = typeof section.id === "string" ? section.id : undefined;
@@ -79,7 +91,7 @@ export async function PUT(
 	const sections = readDraft(body.sections);
 	if (!sections) {
 		return Response.json(
-			{ error: "sections must be an array of { id?, title, points: [{ id?, text, source }] }" },
+			{ error: "sections must be an array of { id?, title, points: [{ id?, text, source, items: [{ id?, text }] }] }" },
 			{ status: 400 },
 		);
 	}

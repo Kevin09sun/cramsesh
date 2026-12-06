@@ -665,9 +665,17 @@ function proposeUnitsTool(ctx: ApToolContext): AgentTool<typeof proposeUnitsInpu
 			if (!ced || !ctx.papers.present(ctx.courseId, ced.file)) {
 				return invalidInputResult("propose_units", [CED_FIRST]);
 			}
-			const problems = planProblems(input.sections);
+			// AP topics carry exactly one checklist item mirroring the topic text.
+			const sections: PlanDraftSection[] = input.sections.map((section) => ({
+				...section,
+				points: section.points.map((point) => ({
+					...point,
+					items: [{ text: point.text }],
+				})),
+			}));
+			const problems = planProblems(sections);
 			if (problems.length > 0) return invalidInputResult("propose_units", problems);
-			const saved = ctx.courses.savePlan(ctx.courseId, input.sections, false);
+			const saved = ctx.courses.savePlan(ctx.courseId, sections, false);
 			const topics = saved.sections.reduce((total, unit) => total + unit.points.length, 0);
 			return textResult(
 				`Units proposed with ${saved.sections.length} unit(s) and ${topics} topic(s). ` +

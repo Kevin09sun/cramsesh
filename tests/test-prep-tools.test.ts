@@ -19,8 +19,9 @@ import { createFauxCore } from "@earendil-works/pi-ai";
 
 import { resolveSourcePath } from "../src/agent/tools/fs-shared.ts";
 import { resolvePolicy } from "../src/agent/tools/file-access.ts";
-import { applyResult } from "../src/core/test-prep.ts";
-import type { AnswerResult, PlanDraftSection, PointStatus, TestRecord } from "../src/core/test-prep.ts";
+import { PATHS } from "../config.ts";
+import { rollUpPoint } from "../src/core/test-prep.ts";
+import type { AnswerResult, ItemResult, PlanDraftSection, PointStatus, TestRecord } from "../src/core/test-prep.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "../src/core/pending.ts";
 import { createTestPrepAgent } from "../src/agent/teacher-agent.ts";
 import {
@@ -47,18 +48,34 @@ const RECORD: TestRecord = {
 					id: "p_recheck",
 					text: "Membrane transport",
 					source: "slides 4",
+					items: [
+						{
+							id: "r-1",
+							text: "Diffusion",
+							status: "fixed-recheck",
+							fixedIn: "chat_old",
+							history: [],
+						},
+					],
 					status: "fixed-recheck",
-					fixedIn: "chat_old",
 					history: [],
 				},
 				{
 					id: "p_unchecked",
 					text: "Mitosis stages",
 					source: "outline 2",
+					items: [{ id: "u-1", text: "Prophase to telophase", status: "unchecked", history: [] }],
 					status: "unchecked",
 					history: [],
 				},
-				{ id: "p_solid", text: "ATP", source: "outline 1", status: "solid", history: [] },
+				{
+					id: "p_solid",
+					text: "ATP",
+					source: "outline 1",
+					items: [{ id: "s-1", text: "ATP", status: "solid", history: [] }],
+					status: "solid",
+					history: [],
+				},
 			],
 		},
 		{
@@ -69,6 +86,7 @@ const RECORD: TestRecord = {
 					id: "p_gap",
 					text: "Punnett squares",
 					source: "slides 9",
+					items: [{ id: "g-1", text: "Punnett squares", status: "gap", history: [] }],
 					status: "gap",
 					history: [],
 				},
@@ -85,7 +103,7 @@ function recordOf(overrides: Partial<TestRecord> = {}): TestRecord {
 interface FakeCalls {
 	get: string[];
 	savePlan: Array<{ id: string; draft: PlanDraftSection[]; confirm: boolean }>;
-	recordResult: Array<{ id: string; pointId: string; result: string; chatId: string }>;
+	recordResult: Array<{ id: string; pointId: string; results: ItemResult[]; chatId: string }>;
 	setFolder: Array<{ id: string; folder: string }>;
 }
 
@@ -112,17 +130,30 @@ function fakeTests(initial: TestRecord): {
 			calls.savePlan.push({ id, draft, confirm });
 			return current;
 		},
-		recordResult: (id, pointId, result, chatId) => {
-			calls.recordResult.push({ id, pointId, result, chatId });
+		recordResult: (id, pointId, results, chatId) => {
+			calls.recordResult.push({ id, pointId, results, chatId });
 			current = {
 				...current,
 				sections: current.sections.map((section) => ({
 					...section,
-					points: section.points.map((point) =>
-						point.id === pointId
-							? applyResult(point, result, chatId, "2026-11-10T01:00:00.000Z")
-							: point,
-					),
+					points: section.points.map((point) => {
+						if (point.id !== pointId) return point;
+						const byId = new Map(results.map((entry) => [entry.itemId, entry.result]));
+						return rollUpPoint({
+							...point,
+							items: point.items.map((item) => {
+								const result = byId.get(item.id);
+								if (result === undefined) return item;
+								return item.status === "unchecked"
+									? {
+											...item,
+											status: result === "correct" ? "solid" : "gap",
+											history: [...item.history, { at: "2026-11-10T01:00:00.000Z", chatId, result }],
+										}
+									: { ...item, status: result === "correct" ? "solid" : "gap" };
+							}),
+						});
+					}),
 				})),
 			};
 			return current;
@@ -146,18 +177,26 @@ const JOBS = { chatId: "chat_now", jobStore: null as never, spawn: (() => {}) as
 
 const CHECK_INPUT = {
 	pointId: "p_unchecked",
+	itemIds: ["u-1"],
 	question: "What are the stages of mitosis, in order?",
 	correctAnswer: "Prophase, metaphase, anaphase, telophase.",
 };
 
-/** The fixture record with p_unchecked carrying exactly one prior attempt. */
+/** The fixture record with p_unchecked's item carrying exactly one prior attempt. */
 function withLastAttempt(result: AnswerResult, chatId: string, status: PointStatus): TestRecord {
 	return recordOf({
 		sections: RECORD.sections.map((section) => ({
 			...section,
 			points: section.points.map((point) =>
 				point.id === "p_unchecked"
-					? { ...point, status, history: [{ at: "2026-11-10T01:00:00.000Z", chatId, result }] }
+					? rollUpPoint({
+							...point,
+							items: point.items.map((item) => ({
+								...item,
+								status,
+								history: [{ at: "2026-11-10T01:00:00.000Z", chatId, result }],
+							})),
+						})
 					: point,
 			),
 		})),
@@ -167,7 +206,7 @@ function withLastAttempt(result: AnswerResult, chatId: string, status: PointStat
 const DRAFT: PlanDraftSection[] = [
 	{
 		title: "Cells",
-		points: [{ text: "Membrane transport", source: "slides 4" }],
+		points: [{ text: "Membrane transport", source: "slides 4", items: [{ text: "Diffusion" }] }],
 	},
 ];
 
@@ -334,6 +373,70 @@ describe("check_point", () => {
 		assert.equal(tool.executionMode, "sequential");
 	});
 
+	it("REFUSES an item id that is not in the point", async () => {
+		const { tests, calls } = fakeTests(recordOf());
+		const tool = testPrepTools(ctxOf(tests)).check_point!;
+		const result = await tool.execute("call_q", { ...CHECK_INPUT, itemIds: ["r-1"] } as never);
+		assert.equal(result.isError, true);
+		assert.match((result.details as { problems: string[] }).problems[0]!, /r-1/);
+		assert.equal(calls.recordResult.length, 0);
+	});
+
+	it("REFUSES a duplicate item id", async () => {
+		const { tests } = fakeTests(recordOf());
+		const tool = testPrepTools(ctxOf(tests)).check_point!;
+		const result = await tool.execute("call_q", { ...CHECK_INPUT, itemIds: ["u-1", "u-1"] } as never);
+		assert.equal(result.isError, true);
+		assert.match((result.details as { problems: string[] }).problems[0]!, /listed twice/);
+	});
+
+	it("REFUSES an item that is already solid", async () => {
+		const { tests } = fakeTests(recordOf());
+		const tool = testPrepTools(ctxOf(tests)).check_point!;
+		const result = await tool.execute("call_q", { ...CHECK_INPUT, pointId: "p_solid", itemIds: ["s-1"] } as never);
+		assert.equal(result.isError, true);
+		assert.match((result.details as { problems: string[] }).problems[0]!, /already solid/);
+	});
+
+	it("REFUSES an item fixed in this sitting, with the later-sitting message", async () => {
+		const fixedHere = recordOf({
+			sections: RECORD.sections.map((section) => ({
+				...section,
+				points: section.points.map((point) =>
+					point.id === "p_unchecked"
+						? {
+								...point,
+								items: point.items.map((item) => ({
+									...item,
+									status: "fixed-recheck" as const,
+									fixedIn: "chat_now",
+								})),
+							}
+						: point,
+				),
+			})),
+		});
+		const { tests } = fakeTests(fixedHere);
+		const tool = testPrepTools(ctxOf(tests)).check_point!;
+		const result = await tool.execute("call_q", CHECK_INPUT as never);
+		assert.equal(result.isError, true);
+		assert.equal(
+			(result.details as { problems: string[] }).problems[0]!,
+			"item u-1 was fixed this sitting — it is re-checked in a later sitting",
+		);
+	});
+
+	it("accepts a fixed-recheck item fixed in an earlier sitting (the recheck)", async () => {
+		const { tests } = fakeTests(recordOf());
+		const tool = testPrepTools(ctxOf(tests)).check_point!;
+		const result = await tool.execute(
+			"call_q",
+			{ ...CHECK_INPUT, pointId: "p_recheck", itemIds: ["r-1"] } as never,
+		);
+		assert.equal(result.isError, undefined);
+		assert.equal(result.terminate, true);
+	});
+
 	it("states that the committed answer is never shown to the learner", () => {
 		const tool = testPrepTools(ctxOf(fakeTests(recordOf()).tests)).check_point!;
 		assert.match(tool.description, /never shown to the learner/i);
@@ -390,8 +493,59 @@ describe("check_point", () => {
 		assert.equal(result.terminate, true);
 	});
 
-	it("does NOT gate after a correct answer", async () => {
-		const { tests } = fakeTests(withLastAttempt("correct", "chat_now", "solid"));
+	it("requires details when ANY asked item missed this sitting", async () => {
+		const twoItems = recordOf({
+			sections: RECORD.sections.map((section) => ({
+				...section,
+				points: section.points.map((point) =>
+					point.id === "p_unchecked"
+						? {
+								...point,
+								items: [
+									{
+										id: "u-1",
+										text: "Prophase",
+										status: "gap" as const,
+										history: [{ at: "2026-11-10T01:00:00.000Z", chatId: "chat_now", result: "wrong" as const }],
+									},
+									{ id: "u-2", text: "Telophase", status: "unchecked" as const, history: [] },
+								],
+							}
+						: point,
+				),
+			})),
+		});
+		const { tests } = fakeTests(twoItems);
+		const tool = testPrepTools(ctxOf(tests)).check_point!;
+		const refused = await tool.execute("call_q", { ...CHECK_INPUT, itemIds: ["u-1", "u-2"] } as never);
+		assert.equal(refused.isError, true);
+		assert.match((refused.details as { problems: string[] }).problems[0]!, /after a miss, put the short explanation/);
+
+		const accepted = await tool.execute(
+			"call_q",
+			{ ...CHECK_INPUT, itemIds: ["u-1", "u-2"], details: "Mitosis runs prophase → … → telophase." } as never,
+		);
+		assert.equal(accepted.isError, undefined);
+	});
+
+	it("does NOT gate when the last attempt was correct (only misses require details)", async () => {
+		const correct = recordOf({
+			sections: RECORD.sections.map((section) => ({
+				...section,
+				points: section.points.map((point) =>
+					point.id === "p_unchecked"
+						? {
+								...point,
+								items: point.items.map((item) => ({
+									...item,
+									history: [{ at: "2026-11-10T01:00:00.000Z", chatId: "chat_now", result: "correct" as const }],
+								})),
+							}
+						: point,
+				),
+			})),
+		});
+		const { tests } = fakeTests(correct);
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
 		const result = await tool.execute("call_q", CHECK_INPUT as never);
 		assert.equal(result.isError, undefined);
@@ -405,7 +559,10 @@ describe("record_result", () => {
 	it("REFUSES before the plan is confirmed, without calling the store mutation", async () => {
 		const { tests, calls } = fakeTests(recordOf({ planConfirmed: false }));
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
-		const result = await tool.execute("call_r", { pointId: "p_unchecked", result: "correct" } as never);
+		const result = await tool.execute(
+			"call_r",
+			{ pointId: "p_unchecked", results: [{ itemId: "u-1", result: "correct" }] } as never,
+		);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /not confirmed/i);
 		assert.equal(calls.recordResult.length, 0, "the refusal must not call the mutating method");
@@ -414,27 +571,94 @@ describe("record_result", () => {
 	it("REFUSES an unknown point id, without calling the store mutation", async () => {
 		const { tests, calls } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
-		const result = await tool.execute("call_r", { pointId: "p_ghost", result: "correct" } as never);
+		const result = await tool.execute(
+			"call_r",
+			{ pointId: "p_ghost", results: [{ itemId: "u-1", result: "correct" }] } as never,
+		);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /p_ghost/);
 		assert.equal(calls.recordResult.length, 0);
 	});
 
-	it("records a correct unseen point as solid and reports overall readiness", async () => {
+	it("REFUSES an item id that is not in the point, or a duplicate, without writing", async () => {
 		const { tests, calls } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
-		const result = await tool.execute("call_r", { pointId: "p_unchecked", result: "correct" } as never);
+		const foreign = await tool.execute(
+			"call_r",
+			{ pointId: "p_unchecked", results: [{ itemId: "r-1", result: "correct" }] } as never,
+		);
+		assert.equal(foreign.isError, true);
+		assert.match((foreign.details as { problems: string[] }).problems[0]!, /r-1/);
+		const duplicate = await tool.execute(
+			"call_r",
+			{
+				pointId: "p_unchecked",
+				results: [
+					{ itemId: "u-1", result: "correct" },
+					{ itemId: "u-1", result: "wrong" },
+				],
+			} as never,
+		);
+		assert.equal(duplicate.isError, true);
+		assert.match((duplicate.details as { problems: string[] }).problems[0]!, /listed twice/);
+		assert.equal(calls.recordResult.length, 0);
+	});
+
+	it("records a correct unseen item as solid and reports overall readiness in items", async () => {
+		const { tests, calls } = fakeTests(recordOf());
+		const tool = testPrepTools(ctxOf(tests)).record_result!;
+		const result = await tool.execute(
+			"call_r",
+			{ pointId: "p_unchecked", results: [{ itemId: "u-1", result: "correct" }] } as never,
+		);
 		assert.equal(result.isError, undefined);
 		assert.equal(calls.recordResult.length, 1);
 		assert.deepEqual(calls.recordResult[0], {
 			id: "test_1",
 			pointId: "p_unchecked",
-			result: "correct",
+			results: [{ itemId: "u-1", result: "correct" }],
 			chatId: "chat_now",
 		});
 		const text = (result.content[0] as { text: string }).text;
-		assert.match(text, /solid/);
+		assert.match(text, /Item u-1 is now solid/);
+		assert.match(text, /Point p_unchecked is now solid/);
 		assert.match(text, /readiness/i);
+		assert.match(text, /items solid/);
+	});
+
+	it("records a mixed outcome per item and reports both statuses and the point's status", async () => {
+		const mixed = recordOf({
+			sections: RECORD.sections.map((section) => ({
+				...section,
+				points: section.points.map((point) =>
+					point.id === "p_unchecked"
+						? {
+								...point,
+								items: [
+									{ id: "u-1", text: "Prophase", status: "unchecked" as const, history: [] },
+									{ id: "u-2", text: "Telophase", status: "unchecked" as const, history: [] },
+								],
+							}
+						: point,
+				),
+			})),
+		});
+		const { tests } = fakeTests(mixed);
+		const tool = testPrepTools(ctxOf(tests)).record_result!;
+		const result = await tool.execute(
+			"call_r",
+			{
+				pointId: "p_unchecked",
+				results: [
+					{ itemId: "u-1", result: "correct" },
+					{ itemId: "u-2", result: "wrong" },
+				],
+			} as never,
+		);
+		const text = (result.content[0] as { text: string }).text;
+		assert.match(text, /Item u-1 is now solid/);
+		assert.match(text, /Item u-2 is now gap/);
+		assert.match(text, /Point p_unchecked is now gap/);
 	});
 });
 
@@ -447,7 +671,7 @@ describe("test_progress", () => {
 		const result = await tool.execute("call_p", {} as never);
 		assert.equal(result.isError, undefined);
 		const text = (result.content[0] as { text: string }).text;
-		assert.match(text, /Ready: 25%/);
+		assert.match(text, /Ready: 25% \(1\/4 items solid\)/);
 		assert.match(text, /Cells: 33%/);
 		assert.match(text, /Genetics: 0%/);
 		const recheck = text.indexOf("p_recheck · recheck · Cells › Membrane transport");
@@ -456,6 +680,9 @@ describe("test_progress", () => {
 		assert.ok(unchecked >= 0, "the unchecked line is present in the documented format");
 		assert.ok(recheck < unchecked, "re-checks come before unchecked points");
 		assert.ok(text.indexOf("p_gap · gap · Genetics › Punnett squares") > unchecked, "gaps come last");
+		// Each queued point is followed by its open items, indented.
+		assert.match(text, /p_recheck · recheck · Cells › Membrane transport\n {4}r-1 · fixed-recheck · Diffusion/);
+		assert.match(text, /p_unchecked · unchecked · Cells › Mitosis stages\n {4}u-1 · unchecked · Prophase to telophase/);
 	});
 
 	it("lists every section and point with its id, text and source when full is true", async () => {
@@ -467,8 +694,10 @@ describe("test_progress", () => {
 		assert.match(text, /^Plan:$/m);
 		assert.match(text, /^sec_cells · Cells$/m);
 		assert.match(text, /^  p_solid · ATP · outline 1$/m);
+		assert.match(text, /^ {4}s-1 · solid · ATP$/m);
 		assert.match(text, /^sec_genetics · Genetics$/m);
 		assert.match(text, /^  p_gap · Punnett squares · slides 9$/m);
+		assert.match(text, /^ {4}g-1 · gap · Punnett squares$/m);
 	});
 
 	it("omits the full plan by default", async () => {
@@ -489,6 +718,14 @@ describe("test_progress", () => {
 						id: `p_${i}`,
 						text: `Point ${i}`,
 						source: "outline",
+						items: [
+							{
+								id: `i_${i}`,
+								text: `Fact ${i}`,
+								status: i === 199 ? ("unchecked" as const) : ("solid" as const),
+								history: [],
+							},
+						],
 						status: i === 199 ? ("unchecked" as const) : ("solid" as const),
 						history: [],
 					})),
@@ -513,6 +750,14 @@ describe("test_progress", () => {
 				id: `p_${i}`,
 				text: `Point ${i}`,
 				source: "outline",
+				items: [
+					{
+						id: `i_${i}`,
+						text: `Fact ${i}`,
+						status: i < solidCount ? ("solid" as const) : ("unchecked" as const),
+						history: [],
+					},
+				],
 				status: i < solidCount ? ("solid" as const) : ("unchecked" as const),
 				history: [],
 			}));
@@ -527,7 +772,7 @@ describe("test_progress", () => {
 		}
 	});
 
-	it("caps the queue at 30 lines", async () => {
+	it("caps the queue at 30 points (items do not count toward the cap)", async () => {
 		const many: TestRecord = recordOf({
 			sections: [
 				{
@@ -537,6 +782,7 @@ describe("test_progress", () => {
 						id: `p_${i}`,
 						text: `Point ${i}`,
 						source: "outline",
+						items: [{ id: `i_${i}`, text: `Fact ${i}`, status: "unchecked" as const, history: [] }],
 						status: "unchecked" as const,
 						history: [],
 					})),
@@ -547,8 +793,63 @@ describe("test_progress", () => {
 		const tool = testPrepTools(ctxOf(tests)).test_progress!;
 		const result = await tool.execute("call_p", {} as never);
 		const text = (result.content[0] as { text: string }).text;
-		const queueLines = text.split("\n").filter((line) => line.includes(" · "));
-		assert.equal(queueLines.length, 30);
+		const queuePoints = text.split("\n").filter((line) => /^p_\d+ · unchecked · /.test(line));
+		assert.equal(queuePoints.length, 30);
+		const itemLines = text.split("\n").filter((line) => /^ {4}i_\d+ · unchecked · /.test(line));
+		assert.equal(itemLines.length, 30, "each queued point still lists its item");
+	});
+});
+
+// ── read (the sweep's extracted text) ───────────────────────────────────────
+
+describe("read — a swept PDF returns its extracted text", () => {
+	it("returns the cached transcript for a PDF in the test folder and delegates otherwise", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-test-prep-read-"));
+		const cacheDir = path.join(PATHS.tests, "test_read_wrapper", "sweep");
+		try {
+			fs.writeFileSync(path.join(dir, "slides.pdf"), "raw-pdf-bytes");
+			fs.writeFileSync(path.join(dir, "notes.txt"), "plain notes");
+			fs.mkdirSync(cacheDir, { recursive: true });
+			fs.writeFileSync(
+				path.join(cacheDir, "hash1.md"),
+				'<!-- sweep-cache: {"rel":"slides.pdf","pages":1,"visionPages":0,"unreadable":[]} -->\nSlide one: diffusion.\nSlide two: osmosis.',
+			);
+
+			const record = recordOf({
+				folder: dir,
+				sweep: {
+					status: "done",
+					startedAt: "2026-11-10T00:00:00.000Z",
+					fileHashes: { "slides.pdf": "hash1" },
+				},
+			});
+			const tools = testPrepTools({
+				chatId: "chat_now",
+				testId: "test_read_wrapper",
+				tests: fakeTests(record).tests,
+			});
+
+			const swept = await tools.read!.execute(
+				"call_read",
+				{ path: path.join(dir, "slides.pdf") } as never,
+				undefined as never,
+				undefined as never,
+			);
+			const sweptText = (swept.content[0] as { text: string }).text;
+			assert.equal(sweptText, "Slide one: diffusion.\nSlide two: osmosis.");
+			assert.doesNotMatch(sweptText, /sweep-cache/);
+
+			const plain = await tools.read!.execute(
+				"call_read",
+				{ path: path.join(dir, "notes.txt") } as never,
+				undefined as never,
+				undefined as never,
+			);
+			assert.equal((plain.content[0] as { text: string }).text, "plain notes");
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+			fs.rmSync(path.join(PATHS.tests, "test_read_wrapper"), { recursive: true, force: true });
+		}
 	});
 });
 

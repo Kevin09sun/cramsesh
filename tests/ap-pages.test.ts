@@ -355,7 +355,7 @@ describe("GET /api/ap/[id]/questions/[qid]", () => {
 		});
 		const saved = apCourseStore.savePlan(
 			course.id,
-			[{ title: "Unit 1", points: [{ text: "Limits", source: "ced.pdf" }] }],
+			[{ title: "Unit 1", points: [{ text: "Limits", source: "ced.pdf", items: [{ text: "Limits" }] }] }],
 			true,
 		);
 		const topicId = saved.sections[0]!.points[0]!.id;

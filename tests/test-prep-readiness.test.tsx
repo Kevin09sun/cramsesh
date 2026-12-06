@@ -21,7 +21,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ReadinessView } from "../components/test-prep/readiness-view.tsx";
 import { SweepStatusCard } from "../components/test-prep/sweep-status.tsx";
-import type { ChatSummary, PendingAdditions, TestRecord } from "../src/core/index.ts";
+import { PlanEditor } from "../components/test-prep/plan-editor.tsx";
+import type { ChatSummary, PendingAdditions, PlanDraftSection, TestRecord } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -96,17 +97,46 @@ function record(overrides: Partial<TestRecord> = {}): TestRecord {
 				id: "section_1",
 				title: "Membranes & transport",
 				points: [
-					{ id: "point_1", text: "Cell membrane structure", source: "outline 1", status: "solid", history: [] },
-					{ id: "point_2", text: "Passive vs active transport", source: "outline 2", status: "solid", history: [] },
+					{
+						id: "point_1",
+						text: "Cell membrane structure",
+						source: "outline 1",
+						items: [{ id: "point_1-1", text: "Cell membrane structure", status: "solid", history: [] }],
+						status: "solid",
+						history: [],
+					},
+					{
+						id: "point_2",
+						text: "Passive vs active transport",
+						source: "outline 2",
+						items: [{ id: "point_2-1", text: "Passive vs active transport", status: "solid", history: [] }],
+						status: "solid",
+						history: [],
+					},
 					{
 						id: "point_3",
 						text: "Osmosis in hypertonic solutions",
 						source: "outline 3",
+						items: [
+							{
+								id: "point_3-1",
+								text: "Osmosis in hypertonic solutions",
+								status: "fixed-recheck",
+								fixedIn: "chat_0",
+								history: [],
+							},
+						],
 						status: "fixed-recheck",
-						fixedIn: "chat_0",
 						history: [],
 					},
-					{ id: "point_4", text: "Enzymes and activation energy", source: "outline 4", status: "gap", history: [] },
+					{
+						id: "point_4",
+						text: "Enzymes and activation energy",
+						source: "outline 4",
+						items: [{ id: "point_4-1", text: "Enzymes and activation energy", status: "gap", history: [] }],
+						status: "gap",
+						history: [],
+					},
 				],
 			},
 		],
@@ -353,13 +383,13 @@ const ADDITIONS: PendingAdditions = {
 		{
 			title: "Membranes & transport",
 			points: [
-				{ text: "Signal transduction", source: "ch4.pdf p. 2" },
-				{ text: "Cotransport", source: "ch4.pdf p. 3" },
+				{ text: "Signal transduction", source: "ch4.pdf p. 2", items: [{ text: "Signal transduction" }] },
+				{ text: "Cotransport", source: "ch4.pdf p. 3", items: [{ text: "Cotransport" }] },
 			],
 		},
 		{
 			title: "Cell cycle",
-			points: [{ text: "Checkpoints", source: "ch5.pdf p. 9" }],
+			points: [{ text: "Checkpoints", source: "ch5.pdf p. 9", items: [{ text: "Checkpoints" }] }],
 		},
 	],
 	leftOut: [
@@ -657,4 +687,91 @@ test("the coverage line carries the last re-sweep's file count", async () => {
 	assert.ok(line, "the whole-folder coverage line renders");
 	assert.match(line!.textContent ?? "", /Read 3 files · 120 pages \(4 looked at by vision\)/);
 	assert.match(document.body.textContent ?? "", /Last re-sweep: \+4 files/);
+});
+
+// ─── checklist items ────────────────────────────────────────────────────────
+
+function inputByLabel(label: string): HTMLInputElement | null {
+	return document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+}
+
+test("a point with several items shows its solid count and each item's status", async () => {
+	const base = record();
+	const first = base.sections[0]!;
+	const multi = {
+		...first.points[3]!,
+		items: [
+			{ id: "point_4-1", text: "Activation energy", status: "solid" as const, history: [] },
+			{ id: "point_4-2", text: "Active site", status: "gap" as const, history: [] },
+			{ id: "point_4-3", text: "Denaturation", status: "unchecked" as const, history: [] },
+		],
+		status: "gap" as const,
+	};
+	await mount({ test: { ...base, sections: [{ ...first, points: [...first.points.slice(0, 3), multi] }] } });
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="readiness-section-section_1"]')!.click());
+
+	const counts = [...document.querySelectorAll('[data-testid="point-items-count"]')].map((node) => node.textContent);
+	assert.deepEqual(counts, ["1/3"], "only the multi-item point shows a count");
+	const lists = document.querySelectorAll('[data-testid="point-items"]');
+	assert.equal(lists.length, 1, "single-item points show no checklist");
+	assert.deepEqual(
+		[...lists[0]!.querySelectorAll("li")].map((node) => node.textContent),
+		["Activation energy", "Active site", "Denaturation"],
+	);
+	assert.deepEqual(
+		[...lists[0]!.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label")),
+		["Solid", "Gap", "Not checked yet"],
+	);
+	assert.match(document.body.textContent ?? "", /items solid/);
+});
+
+test("Edit plan edits a point's checklist: existing item ids ride through and Add item appends a new one", async () => {
+	const { seen } = await mount();
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="edit-plan"]')!.click());
+
+	const addButtons = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
+		(button) => button.textContent === "Add item",
+	);
+	assert.equal(addButtons.length, 4, "every point offers Add item");
+	await act(async () => addButtons[0]!.click());
+	const added = inputByLabel("Section 1, point 1, item 2");
+	assert.ok(added, "the new item has its own field");
+	assert.equal(added!.value, "");
+	assert.equal(
+		document.querySelector<HTMLButtonElement>('button[aria-label="Remove section 1, point 2, item 1"]')?.disabled,
+		true,
+		"a point's last item cannot be removed",
+	);
+
+	await act(async () => buttonByText("Save plan")!.click());
+	const put = seen.find((request) => request.method === "PUT");
+	const body = put!.body as { sections: Array<{ points: Array<{ items: Array<{ id?: string; text: string }> }> }> };
+	assert.deepEqual(body.sections[0]!.points[0]!.items, [
+		{ id: "point_1-1", text: "Cell membrane structure" },
+		{ text: "" },
+	]);
+});
+
+test("without a checklist (AP topics) a point is its own single item and its text follows the topic on save", async () => {
+	let saved: PlanDraftSection[] | null = null;
+	await mountNode(
+		<PlanEditor
+			initial={[
+				{
+					id: "unit_1",
+					title: "Unit 1",
+					points: [{ id: "topic_1", text: "New topic", source: "CED", items: [{ id: "topic_1-1", text: "Old topic" }] }],
+				},
+			]}
+			onSave={(sections) => {
+				saved = sections;
+			}}
+			sectionLabel="unit"
+			pointLabel="topic"
+			checklist={false}
+		/>,
+	);
+	assert.equal(document.querySelector('[data-testid="plan-items"]'), null, "no checklist fields for AP");
+	await act(async () => buttonByText("Confirm plan")!.click());
+	assert.deepEqual(saved![0]!.points[0]!.items, [{ id: "topic_1-1", text: "New topic" }]);
 });
