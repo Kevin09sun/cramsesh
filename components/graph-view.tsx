@@ -1423,6 +1423,7 @@ export function GraphView({
 				edge: tokenHex("--ring"),
 				label: tokenHex("--muted-foreground"),
 				hoverText: tokenHex("--foreground"),
+				background: tokenHex("--background"),
 				mode: themeMode,
 			},
 			// Match the app typography (Geist via the body's stack).
