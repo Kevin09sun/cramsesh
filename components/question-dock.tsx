@@ -157,7 +157,7 @@ export function QuestionDock({
 					: toolName;
 	// The chip's display name carries the tool's OWN name (owner
 	// 2026-10-09): probe-phase questions label Probe/Recall in the
-	// composer; check_point labels Check; AP questions label AP · generated;
+	// composer; check_point labels Check; AP questions label AP, generated;
 	// teach tools keep the standing labels.
 	const toolLabel =
 		toolName === "probe"
@@ -167,11 +167,11 @@ export function QuestionDock({
 				: toolName === "check_point"
 					? "Check"
 					: toolName === "ap_mcq"
-						? "AP · generated"
+						? "AP, generated"
 						: toolName === "ap_frq"
-							? "AP · released"
+							? "AP, released"
 							: toolName === "ap_frq_gen"
-								? "AP · generated"
+								? "AP, generated"
 								: undefined;
 	// Parse, don't cast (src/core/tool-parts.ts): the model authored this
 	// input, and only the schema the tool declared vouches for its shape.
@@ -697,7 +697,7 @@ function QuestionDockForm({
 							: toolName === "check_point"
 								? "Check"
 								: toolName === "ap_mcq"
-									? "AP · generated"
+									? "AP, generated"
 									: kind === "quiz"
 										? qd.questionType === "predict"
 											? "Prediction"
@@ -705,7 +705,7 @@ function QuestionDockForm({
 										: kind === "explain"
 											? "Explain"
 											: "Question"}
-					{qd.mode === "multi-select" && " · select all that apply"}
+					{qd.mode === "multi-select" && ". Select all that apply."}
 				</div>
 				{apFigure !== undefined && chatId !== undefined && (
 					<QuestionFigure chatId={chatId} figure={apFigure} className="mb-3" />
@@ -1055,7 +1055,7 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="min-w-0 truncate pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning ? "compacting session…" : "↵ submits, ⇧↵ newline"}
 						</span>
 						<div className="flex shrink-0 items-center gap-1.5">
 							{canSkip && (

@@ -180,7 +180,7 @@ export function FrqQuestionBody({
 					className="max-h-[var(--dock-max-h,55dvh)] overflow-y-auto px-4 pt-3"
 				>
 					<div className="mb-1 text-xs font-medium text-muted-foreground">
-						AP · released
+						AP, released
 					</div>
 					<div className="mb-3 text-sm text-muted-foreground">Loading the question…</div>
 				</div>
@@ -679,7 +679,7 @@ function FrqSheet({
 export function FrqQuestionForm({ apCourseId, question, details, ...form }: FrqQuestionFormProps) {
 	return (
 		<FrqSheet
-			header="AP · released"
+			header="AP, released"
 			title={question.title}
 			details={details}
 			parts={question.parts.map((part) => ({ label: part.label, tag: part.topicText }))}
@@ -729,7 +729,7 @@ export interface FrqGenQuestionFormProps extends FrqSheetFormProps {
 export function FrqGenQuestionForm({ chatId, question, toolCallId, ...form }: FrqGenQuestionFormProps) {
 	return (
 		<FrqSheet
-			header="AP · generated"
+			header="AP, generated"
 			title={question.title}
 			details={question.details}
 			parts={question.parts.map((part) => ({ label: part.label, prompt: part.prompt }))}

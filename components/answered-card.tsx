@@ -124,7 +124,7 @@ export function AnsweredCard({
 						: answer.tool === "check_point"
 							? "Check"
 							: isAp
-								? "AP · generated"
+								? "AP, generated"
 								: isQuiz
 									? answer.questionType === "predict"
 										? "Prediction"
@@ -323,7 +323,7 @@ function FrqAnsweredCard({
 			data-testid="answered-card"
 		>
 			<div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
-				AP · released
+				AP, released
 			</div>
 			<div className="mb-3 font-medium">
 				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
@@ -415,7 +415,7 @@ function FrqGenAnsweredCard({
 			data-testid="answered-card"
 		>
 			<div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
-				AP · generated
+				AP, generated
 			</div>
 			<div className="mb-3 font-medium">
 				<ToolContentResponse>{question?.title ?? answer.questionText}</ToolContentResponse>
