@@ -123,7 +123,7 @@ it("folder selection, counts and confirmed source deletion exclude hidden practi
 	};
 	await mount(<ChainTableOverlay open nodes={[sourceNode("historical", "practice")]} chains={[]} sessions={{ practice: "Hidden practice" }} fileSources={{}} onClose={() => {}} />);
 	await click("folder-checkbox-f");
-	assert.equal(document.querySelector('[data-testid="chain-selected-summary"]')!.textContent, "2 sources · 1 folder");
+	assert.equal(document.querySelector('[data-testid="chain-selected-summary"]')!.textContent, "2 sources, 1 folder");
 	await click("folder-icon-f");
 	assert.equal(document.querySelector('[data-testid="cluster-checkbox-practice"]'), null);
 	for (const id of ["a", "b"]) assert.equal(document.querySelector<HTMLInputElement>(`[data-testid="cluster-checkbox-${id}"]`)!.checked, true);
