@@ -66,10 +66,12 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import Link from "next/link";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftIcon, FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
-import { GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
+import { GraphCanvasRenderer, isImpNodeId, type GraphRenderSettings } from "./graph-canvas.ts";
+import { IslandOverview } from "@/components/island-overview.tsx";
+import { buildIslands, islandMeta } from "@/components/islands.ts";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useActivity } from "@/components/activity-dock";
 import { useServerEvent, useServerResync } from "@/components/server-events";
@@ -870,7 +872,7 @@ export function GraphChromeRow({
 	isEmpty: boolean;
 	query: string;
 	onQuery: (v: string) => void;
-	/** The search panel's "No matching nodes." note (computed by the
+	/** The search panel's "No ideas found." note (computed by the
 	 *  wrapper — it owns visibleIds + the snapshot). */
 	noMatch: boolean;
 	importing: boolean;
@@ -888,7 +890,7 @@ export function GraphChromeRow({
 				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
-						label="Search nodes"
+						label="Search ideas"
 						action="find"
 						side="bottom"
 					>
@@ -898,15 +900,15 @@ export function GraphChromeRow({
 							ref={searchInputRef}
 							value={query}
 							onChange={(e) => onQuery(e.target.value)}
-							placeholder="Search nodes…"
-							aria-label="Search nodes"
+							placeholder="Search ideas…"
+							aria-label="Search ideas"
 							spellCheck={false}
 							className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 						/>
 					</div>
 					</Hint>
 					{noMatch && (
-						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No matching nodes.</div>
+						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No ideas found.</div>
 					)}
 				</div>
 			)}
@@ -1048,6 +1050,41 @@ export function GraphView({
 			}
 		return set;
 	}, [snapshot, query]);
+
+	// ISLANDS (owner, 2026-12-06): the home opens on the island overview;
+	// one island at a time is shown on the map. The open island lives in
+	// the address (?island=<id>) so the browser's Back returns to the
+	// overview. Read after mount — the server render has no address bar.
+	const [islandId, setIslandId] = useState<string | null>(null);
+	useEffect(() => {
+		const read = () => setIslandId(new URLSearchParams(window.location.search).get("island"));
+		read();
+		window.addEventListener("popstate", read);
+		return () => window.removeEventListener("popstate", read);
+	}, []);
+	const showIsland = useCallback((id: string | null) => {
+		const url = new URL(window.location.href);
+		if (id === null) url.searchParams.delete("island");
+		else url.searchParams.set("island", id);
+		// Re-opening the island already shown adds no extra Back step.
+		if (url.href !== window.location.href) window.history.pushState(null, "", url);
+		setIslandId(id);
+	}, []);
+	const islands = useMemo(() => (snapshot ? buildIslands(snapshot) : []), [snapshot]);
+	// An island that no longer exists (its session was deleted) falls back
+	// to the overview.
+	const island = islandId === null ? null : (islands.find((candidate) => candidate.id === islandId) ?? null);
+	// Search on the overview: how many matching ideas each island holds.
+	const islandMatches = useMemo(() => {
+		if (query.trim() === "") return null;
+		const counts = new Map<string, number>();
+		for (const candidate of islands) {
+			let count = 0;
+			for (const id of candidate.members) if (visibleIds.has(id) && !isImpNodeId(id)) count++;
+			counts.set(candidate.id, count);
+		}
+		return counts;
+	}, [islands, visibleIds, query]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1440,11 +1477,31 @@ export function GraphView({
 
 	// Feed #3 — visibility: hidden nodes drop out of rendering, picking,
 	// hover, AND labels; edges drop when either endpoint is hidden.
+	// Inside an island only its members draw (and, while searching, only
+	// its matches); the overview hides the canvas, so nothing draws there.
+	const shownIds = useMemo(() => {
+		if (!island) return null;
+		if (query.trim() === "") return island.members;
+		const set = new Set<string>();
+		for (const id of island.members) if (visibleIds.has(id)) set.add(id);
+		return set;
+	}, [island, visibleIds, query]);
 	useEffect(() => {
-		rendererRef.current?.setVisible(query.trim() ? visibleIds : null);
+		rendererRef.current?.setVisible(shownIds);
 		// The open detail card cannot outlive its node's visibility.
-		setSelected((sel) => (sel && visibleIds.has(sel.node.id) ? sel : null));
-	}, [visibleIds, query]);
+		setSelected((sel) => (sel && shownIds?.has(sel.node.id) ? sel : null));
+	}, [shownIds, isEmpty]);
+
+	// Entering an island frames it. Keyed on the island (and the renderer's
+	// arrival), never on refetches: a merge landing mid-visit keeps the camera.
+	const islandKey = island?.id ?? null;
+	useEffect(() => {
+		if (islandKey === null || isEmpty) return;
+		const members = islands.find((candidate) => candidate.id === islandKey)?.members;
+		if (!members) return;
+		const frame = requestAnimationFrame(() => rendererRef.current?.fitNodes(members));
+		return () => cancelAnimationFrame(frame);
+	}, [islandKey, isEmpty]);
 
 	// Feed #4 — region tuning. `isEmpty` in the deps (same as Feed #2):
 	// the settings fetch resolves BEFORE the snapshot creates the renderer,
@@ -1500,7 +1557,7 @@ export function GraphView({
 					</div>
 				</div>
 			) : (
-				<div ref={containerRef} className="relative h-full w-full">
+				<div ref={containerRef} className={`relative h-full w-full ${island ? "" : "invisible"}`}>
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
 					    label systems, hover) draws into it, once per frame. */}
 					<canvas ref={canvasRef} className="block h-full w-full touch-none" />
@@ -1513,6 +1570,33 @@ export function GraphView({
 							style={{ position: "absolute", left: ctxNode.x, top: ctxNode.y, width: 0, height: 0 }}
 						/>
 					)}
+				</div>
+			)}
+
+			{!isEmpty && !island && (
+				<IslandOverview islands={islands} matches={islandMatches} mode={themeMode} onOpen={(id) => showIsland(id)} />
+			)}
+			{!isEmpty && island && (
+				<div className="lh-no-drag absolute left-14 top-2 z-10 flex max-w-[calc(100%-36rem)] min-w-0 items-center gap-3">
+					<button
+						type="button"
+						data-testid="island-back"
+						onClick={() => showIsland(null)}
+						className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-card/85 px-3 text-sm text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+					>
+						<ArrowLeftIcon className="size-4" />
+						All islands
+					</button>
+					<div className="min-w-0">
+						<div data-testid="island-name" className="truncate text-sm font-medium">
+							{island.name}
+						</div>
+						<div className="truncate text-xs text-muted-foreground">
+							{islandMatches
+								? `${islandMatches.get(island.id) ?? 0} of ${island.ideas} ideas match`
+								: islandMeta(island)}
+						</div>
+					</div>
 				</div>
 			)}
 
