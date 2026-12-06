@@ -52,9 +52,9 @@ export function SweepStatusCard({
 				data-testid="sweep-status"
 				role="status"
 				aria-live="polite"
-				className="rounded-xl border border-primary/25 bg-primary/5 p-4"
+				className="rounded-lg border border-primary/25 bg-primary/5 p-4"
 			>
-				<div className="text-[11px] font-semibold uppercase tracking-widest text-primary">
+				<div className="text-[11px] font-semibold text-primary">
 					Re-sweep in progress
 				</div>
 				<div className="mt-1 flex items-center gap-2">
@@ -67,7 +67,7 @@ export function SweepStatusCard({
 					</p>
 				)}
 				<p className="mt-2 text-xs text-muted-foreground">
-					This runs in the background — this page updates as it goes.
+					This runs in the background. This page updates as it goes.
 				</p>
 			</div>
 		);
@@ -98,9 +98,9 @@ export function SweepStatusCard({
 			data-testid="sweep-status"
 			role="status"
 			aria-live="polite"
-			className="rounded-xl border border-green-500/30 bg-green-500/5 p-4"
+			className="rounded-lg border border-green-500/30 bg-green-500/5 p-4"
 		>
-			<div className="text-[11px] font-semibold uppercase tracking-widest text-green-500">
+			<div className="text-[11px] font-semibold text-green-500">
 				Re-sweep finished
 			</div>
 			<div className="mt-1 flex items-center gap-2">

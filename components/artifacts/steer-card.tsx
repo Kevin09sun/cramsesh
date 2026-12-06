@@ -39,7 +39,7 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			| undefined;
 		if (aborted?.data) return <AbortedBadge kind={aborted.data.kind ?? "job"} />;
 		return (
-				<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+				<div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
 				A sub-agent finished, but its result could not be displayed.
 			</div>
 		);
@@ -82,7 +82,7 @@ function AbortedBadge({ kind }: { kind: string }) {
 	return (
 		<div data-testid="job-aborted-badge" className="flex items-center gap-2 text-xs text-muted-foreground">
 			<CircleX className="size-3.5" />
-			<span className="font-medium uppercase tracking-wide">{kind}</span>
+			<span className="font-medium ">{kind}</span>
 			<span>aborted by the learner</span>
 		</div>
 	);
@@ -100,7 +100,7 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
 		<details data-testid="pdf-complete-badge" className="group w-full text-xs text-muted-foreground">
 			<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
 				<CheckIcon className="size-3.5" />
-				<span className="font-medium uppercase tracking-wide">PDF</span>
+				<span className="font-medium ">PDF</span>
 				<span>reading complete</span>
 				{readPages.length > 0 && (
 					<span>
@@ -125,15 +125,15 @@ function ApIndexBriefCard({ output }: { output: unknown }) {
 	const result = output as ApIndexResult | undefined;
 	if (!result || typeof result.brief !== "string") {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+			<div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
 				Indexing completed, but the result could not be displayed.
 			</div>
 		);
 	}
 	const failed = /^Indexing failed:/i.test(result.brief);
 	return (
-		<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="ap-index-brief-card">
-			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+		<div className="rounded-lg border bg-card p-4 text-card-foreground" data-testid="ap-index-brief-card">
+			<div className="mb-1 text-xs font-medium text-muted-foreground">
 				{failed ? "Indexing failed" : "Released papers indexed"}
 			</div>
 			<div className="text-sm [&_p:first-child]:mt-0 [&_p:last-child]:mb-0">
@@ -174,8 +174,8 @@ function readingFailed(brief: string): boolean {
 export function BrowseSteerCard({ result }: { result: BrowseResult }) {
 	if (isSubagentFailure("browse", result)) {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="browse-steer-card">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Browsing stopped</div>
+			<div className="rounded-lg border bg-card p-4 text-card-foreground" data-testid="browse-steer-card">
+				<div className="mb-1 text-xs font-medium text-muted-foreground">Browsing stopped</div>
 				<div className="text-sm">{result.error ?? "unknown error"}</div>
 			</div>
 		);
@@ -192,12 +192,12 @@ export function BrowseSteerCard({ result }: { result: BrowseResult }) {
 		<details data-testid="browse-complete-badge" className="group w-full text-xs text-muted-foreground">
 			<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
 				<CheckIcon className="size-3.5" />
-				<span className="font-medium uppercase tracking-wide">Browsing</span>
+				<span className="font-medium ">Browsing</span>
 				<span>finished · {result.steps} step{result.steps === 1 ? "" : "s"}{saved.length > 0 ? ` · saved ${saved.length}` : ""}</span>
 				<span className="ml-1 text-xs text-muted-foreground/70 group-open:hidden">view report</span>
 				<span className="ml-1 hidden text-xs text-muted-foreground/70 group-open:inline">hide report</span>
 			</summary>
-			<div className="mt-2 rounded-xl border bg-card p-4 text-sm text-card-foreground [&_p:first-child]:mt-0 [&_p:last-child]:mb-0">
+			<div className="mt-2 rounded-lg border bg-card p-4 text-sm text-card-foreground [&_p:first-child]:mt-0 [&_p:last-child]:mb-0">
 				<MessageResponse>{result.report}</MessageResponse>
 			</div>
 		</details>
@@ -206,7 +206,7 @@ export function BrowseSteerCard({ result }: { result: BrowseResult }) {
 				const items = groups.get(group)!;
 				return (
 					<section key={group} className="flex flex-col gap-0.5" data-testid={`browse-saved-${group.toLowerCase().replace(/\s+/g, "-")}`}>
-						<h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+						<h4 className="text-xs font-medium text-muted-foreground">
 							{group} · {items.length}
 						</h4>
 						<ul className="flex flex-col gap-0.5 pl-1">
@@ -245,8 +245,8 @@ export function BrowseSteerCard({ result }: { result: BrowseResult }) {
 function SweepSteerCard({ result }: { result: SweepResult }) {
 	if (isSubagentFailure("sweep", result)) {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="sweep-steer-card">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div className="rounded-lg border bg-card p-4 text-card-foreground" data-testid="sweep-steer-card">
+				<div className="mb-1 text-xs font-medium text-muted-foreground">
 					Sweep failed
 				</div>
 				<div className="text-sm">{result.error ?? "unknown error"}</div>
@@ -254,8 +254,8 @@ function SweepSteerCard({ result }: { result: SweepResult }) {
 		);
 	}
 	return (
-		<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="sweep-steer-card">
-			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+		<div className="rounded-lg border bg-card p-4 text-card-foreground" data-testid="sweep-steer-card">
+			<div className="mb-1 text-xs font-medium text-muted-foreground">
 				Materials swept
 			</div>
 			<div className="text-sm">
@@ -276,7 +276,7 @@ function ResearchCompleteBadge({ result }: { result: ResearchResult }) {
 		<details data-testid="research-complete-badge" className="group w-full text-xs text-muted-foreground">
 			<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
 				<CheckIcon className="size-3.5" />
-				<span className="font-medium uppercase tracking-wide">Research</span>
+				<span className="font-medium ">Research</span>
 				<span>complete</span>
 				{result.sources.length > 0 && <span>· {result.sources.length} sources</span>}
 				<span className="ml-1 text-xs text-muted-foreground/70 group-open:hidden">view brief</span>

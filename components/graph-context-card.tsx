@@ -36,7 +36,7 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 				<span className="font-medium">Graph context</span>
 				<span className="min-w-0 flex-1 truncate">
 					{noun(propositions.length, "proposition", "propositions")}
-					{chains.length > 0 ? ` · ${noun(chains.length, "chain", "chains")}` : ""}
+					{chains.length > 0 ? `, ${noun(chains.length, "chain", "chains")}` : ""}
 				</span>
 			</button>
 			{open && (
@@ -44,7 +44,7 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 					{propositions.map((p) => (
 						<div key={p.id} data-testid={`graph-context-prop-${p.id}`} className="leading-relaxed">
 							<span className="font-medium text-foreground/80">{p.name}</span>
-							<span className="text-muted-foreground"> — {p.statement}</span>
+							<span className="text-muted-foreground">: {p.statement}</span>
 						</div>
 					))}
 					{chains.length > 0 && (

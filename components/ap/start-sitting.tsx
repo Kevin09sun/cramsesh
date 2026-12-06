@@ -84,9 +84,9 @@ export function StartSitting({
 			{open && (
 				<div
 					data-testid="sitting-chooser"
-					className="absolute right-0 z-10 mt-1 w-64 rounded-xl border bg-card p-3 shadow-md"
+					className="absolute right-0 z-10 mt-1 w-64 rounded-lg border bg-card p-3 shadow-sm"
 				>
-					<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+					<div className="mb-2 text-xs font-medium text-muted-foreground">
 						Start a sitting
 					</div>
 					<Button

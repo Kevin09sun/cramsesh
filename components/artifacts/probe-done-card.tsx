@@ -40,16 +40,16 @@ export function ProbeDoneCard({ part }: { part: { input?: unknown; output?: unkn
 	const strands = assessment && Array.isArray(assessment.strands) ? assessment.strands : null;
 
 	return (
-		<div data-testid="probe-done-card" className="my-3 rounded-xl border bg-card/60 p-3">
-			<div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+		<div data-testid="probe-done-card" className="my-3 rounded-lg border bg-card/60 p-3">
+			<div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
 				<ClipboardCheckIcon className="size-3.5 text-primary" />
-				Probe concluded — your assessment
+				Probe concluded: your assessment
 			</div>
 			{output && !output.ok ? (
 				<p className="text-sm text-muted-foreground">The prober retried: {output.error}</p>
 			) : state === "output-error" ? (
 				<p className="text-sm text-muted-foreground">
-					The assessment was malformed — the prober retried with a corrected one.
+					The assessment was malformed. The prober retried with a corrected one.
 				</p>
 			) : strands ? (
 				<div className="space-y-2">

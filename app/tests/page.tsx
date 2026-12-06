@@ -33,7 +33,7 @@ export default function TestsPage() {
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-3xl px-6 py-8">
 					{tests.length === 0 ? (
-						<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+						<div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
 							<p>
 								No tests yet. Name a test in a new Test prep session and the agent
 								will build a plan from your outline.
@@ -59,7 +59,7 @@ export default function TestsPage() {
 											<Link
 												href={`/tests/${test.id}`}
 												data-testid={`test-row-${test.id}`}
-												className="block rounded-xl border bg-card p-4 transition-colors hover:bg-accent"
+												className="block rounded-lg border bg-card p-4 transition-colors hover:bg-accent"
 											>
 												<div className="flex items-start justify-between gap-3">
 													<div className="min-w-0">

@@ -157,7 +157,7 @@ export function QuestionDock({
 					: toolName;
 	// The chip's display name carries the tool's OWN name (owner
 	// 2026-10-09): probe-phase questions label Probe/Recall in the
-	// composer; check_point labels Check; AP questions label AP · generated;
+	// composer; check_point labels Check; AP questions label AP, generated;
 	// teach tools keep the standing labels.
 	const toolLabel =
 		toolName === "probe"
@@ -167,11 +167,11 @@ export function QuestionDock({
 				: toolName === "check_point"
 					? "Check"
 					: toolName === "ap_mcq"
-						? "AP · generated"
+						? "AP, generated"
 						: toolName === "ap_frq"
-							? "AP · released"
+							? "AP, released"
 							: toolName === "ap_frq_gen"
-								? "AP · generated"
+								? "AP, generated"
 								: undefined;
 	// Parse, don't cast (src/core/tool-parts.ts): the model authored this
 	// input, and only the schema the tool declared vouches for its shape.
@@ -336,7 +336,7 @@ export function QuestionDockBar({
 			onClick={onExpand}
 			className="dock-variant flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm transition-colors hover:bg-accent/40"
 		>
-			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<span className="shrink-0 text-xs font-medium text-muted-foreground">
 				{label ??
 							toolLabel ??
 							(toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
@@ -689,7 +689,7 @@ function QuestionDockForm({
 			    Capped by the measured column (--dock-max-h; the old fixed 55dvh cut
 			    long questions short — owner round, 2026-10-05). */}
 			<div data-dock-scroll-area="" data-session-find-root="" className="max-h-[var(--dock-max-h,55dvh)] overflow-y-auto px-4 pt-3">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<div className="mb-1 text-xs font-medium text-muted-foreground">
 					{toolName === "probe"
 						? "Probe"
 						: toolName === "recall"
@@ -697,7 +697,7 @@ function QuestionDockForm({
 							: toolName === "check_point"
 								? "Check"
 								: toolName === "ap_mcq"
-									? "AP · generated"
+									? "AP, generated"
 									: kind === "quiz"
 										? qd.questionType === "predict"
 											? "Prediction"
@@ -705,7 +705,7 @@ function QuestionDockForm({
 										: kind === "explain"
 											? "Explain"
 											: "Question"}
-					{qd.mode === "multi-select" && " · select all that apply"}
+					{qd.mode === "multi-select" && ". Select all that apply."}
 				</div>
 				{apFigure !== undefined && chatId !== undefined && (
 					<QuestionFigure chatId={chatId} figure={apFigure} className="mb-3" />
@@ -890,7 +890,7 @@ function QuestionDockForm({
 					<div className="flex items-center gap-3">
 						<span
 							className={cn(
-								"shrink-0 text-xs font-medium uppercase tracking-wide",
+								"shrink-0 text-xs font-medium ",
 								sel.dontKnow ? "text-muted-foreground/50" : "text-muted-foreground",
 							)}
 						>
@@ -977,14 +977,14 @@ function QuestionDockForm({
 			>
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
-					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+					className="rounded-md border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
-					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+					<div className="px-2.5 pt-2 text-xs font-medium text-muted-foreground">
 						{qd.mode === "text"
 							? "Your answer"
 							: toolName === "ap_mcq"
-								? "YOUR REASONING (optional)"
-								: "YOUR THINKING"}
+								? "Your reasoning (optional)"
+								: "Your thinking"}
 					</div>
 					{qd.mode === "text" ? (
 						<PathInput
@@ -1055,7 +1055,7 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="min-w-0 truncate pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning ? "compacting session…" : "↵ submits, ⇧↵ newline"}
 						</span>
 						<div className="flex shrink-0 items-center gap-1.5">
 							{canSkip && (
@@ -1075,7 +1075,7 @@ function QuestionDockForm({
 							<Button
 								type="submit"
 								disabled={!canSubmit || compactionRunning}
-								className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+								className="ml-auto h-9 rounded-md px-3.5 text-sm font-medium"
 							>
 								Submit answer
 							</Button>

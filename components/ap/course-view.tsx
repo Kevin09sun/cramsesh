@@ -280,17 +280,18 @@ export function CourseView({
 			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="min-w-0">
 					<h1 className="font-title text-3xl tracking-tight break-words">{course.title}</h1>
-					<p className="mt-1 text-sm text-muted-foreground">
-						Ready:{" "}
-						<span className="text-lg font-semibold tabular-nums text-foreground">{percent}%</span>
+					<p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-muted-foreground">
+						<span>
+							Ready:{" "}
+							<span className="text-lg font-semibold tabular-nums text-foreground">{percent}%</span>
+						</span>
 						{totals.total > 0 && (
 							<span>
-								{" "}
-								· {totals.solid}/{totals.total} topics solid
+								{totals.solid}/{totals.total} topics solid
 							</span>
 						)}
 						{studyMs > 0 && (
-							<span data-testid="course-study-time"> · {formatStudySpan(studyMs)} studied</span>
+							<span data-testid="course-study-time">{formatStudySpan(studyMs)} studied</span>
 						)}
 					</p>
 				</div>
@@ -320,12 +321,12 @@ export function CourseView({
 			)}
 
 			{!course.planConfirmed && (
-				<div className="rounded-xl border bg-card p-4">
-					<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<div className="rounded-lg border bg-card p-4">
+					<div className="mb-1 text-xs font-medium text-muted-foreground">
 						Proposed units and topics
 					</div>
 					<p className="mb-3 text-sm text-muted-foreground">
-						Check every topic against your course description — each one shows the page it came
+						Check every topic against your course description. Each one shows the page it came
 						from. Edit anything that is off, then confirm.
 					</p>
 					<PlanEditor
@@ -341,8 +342,8 @@ export function CourseView({
 			)}
 
 			{course.planConfirmed && editing && (
-				<div className="rounded-xl border bg-card p-4">
-					<div className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<div className="rounded-lg border bg-card p-4">
+					<div className="mb-3 text-xs font-medium text-muted-foreground">
 						Edit units and topics
 					</div>
 					<PlanEditor
@@ -363,12 +364,12 @@ export function CourseView({
 					const points = course.sections.find((entry) => entry.id === section.id)?.points ?? [];
 					const unitScope: ApSittingScope = { type: "unit", unitId: section.id };
 					return (
-						<div key={section.id} data-testid={`unit-${section.id}`} className="rounded-xl border bg-card p-4">
+						<div key={section.id} data-testid={`unit-${section.id}`} className="rounded-lg border bg-card p-4">
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<div className="min-w-0">
 									<div className="text-sm font-medium">{section.title}</div>
 									<div className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-										{section.solid}/{section.total} topics solid ·{" "}
+										{section.solid}/{section.total} topics solid,{" "}
 										{sectionPercent}%
 									</div>
 								</div>
@@ -488,8 +489,8 @@ export function CourseView({
 			/>
 
 			{documents.length > 0 && (
-				<div data-testid="course-documents" className="rounded-xl border bg-card p-4">
-					<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<div data-testid="course-documents" className="rounded-lg border bg-card p-4">
+					<div className="mb-2 text-xs font-medium text-muted-foreground">
 						Official documents
 					</div>
 					<ul className="space-y-2">
@@ -570,7 +571,7 @@ export function CoursePage({
 				<SidebarToggle />
 				<Link
 					href="/ap"
-					className="text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:text-foreground"
+					className="text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					AP
 				</Link>

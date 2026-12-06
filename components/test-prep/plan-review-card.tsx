@@ -335,7 +335,7 @@ export function PlanReviewCard({
 
 	if (loading) {
 		return (
-			<div data-testid="plan-review-card" className="my-1 rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+			<div data-testid="plan-review-card" className="my-1 rounded-lg border bg-card p-4 text-sm text-muted-foreground">
 				{config.loading}
 			</div>
 		);
@@ -343,7 +343,7 @@ export function PlanReviewCard({
 
 	if (!record) {
 		return (
-			<div data-testid="plan-review-card" className="my-1 rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+			<div data-testid="plan-review-card" className="my-1 rounded-lg border bg-card p-4 text-sm text-muted-foreground">
 				{error ?? config.unavailable}
 			</div>
 		);
@@ -359,8 +359,8 @@ export function PlanReviewCard({
 
 	if (record.planConfirmed) {
 		return (
-			<div data-testid="plan-confirmed" className="my-1 rounded-xl border bg-card p-4">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div data-testid="plan-confirmed" className="my-1 rounded-lg border bg-card p-4">
+				<div className="mb-1 text-xs font-medium text-muted-foreground">
 					{config.confirmedTitle}
 				</div>
 				<div className="text-[15px] font-medium">{record.title}</div>
@@ -394,8 +394,8 @@ export function PlanReviewCard({
 	const visibleLeftOut = (record.leftOut ?? []).filter((item) => !hiddenLeftOut.includes(item.id));
 
 	return (
-		<div data-testid="plan-review-card" className="my-1 rounded-xl border bg-card p-4">
-			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+		<div data-testid="plan-review-card" className="my-1 rounded-lg border bg-card p-4">
+			<div className="mb-1 text-xs font-medium text-muted-foreground">
 				{config.proposedTitle}
 			</div>
 			{sweeping ? (

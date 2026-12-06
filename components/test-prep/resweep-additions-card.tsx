@@ -56,8 +56,8 @@ export function ResweepAdditionsCard({
 	}
 
 	return (
-		<div data-testid="resweep-additions" className="rounded-xl border bg-card p-4">
-			<div className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+		<div data-testid="resweep-additions" className="rounded-lg border bg-card p-4">
+			<div className="mb-3 text-xs font-medium text-muted-foreground">
 				Re-sweep additions
 			</div>
 			<div className="space-y-3">

@@ -106,7 +106,7 @@ function answeredFrq(overrides: Partial<QuestionAnswerData> = {}): QuestionAnswe
 describe("AP: the live ap_frq dock", () => {
 	it("shows the title and one labelled box per part, the topic tag, photo attach and no confidence slider", () => {
 		const html = renderForm();
-		assert.match(html, /AP · released/);
+		assert.match(html, /AP, released/);
 		assert.ok(html.includes(question.title), "the question title renders");
 		assert.ok(html.includes(details), "the call's details render");
 		for (const label of ["(a)", "(b)", "(c-i)"]) assert.ok(html.includes(label), `part ${label} is labelled`);
@@ -274,7 +274,7 @@ describe("AP: the live ap_frq dock", () => {
 		}
 	});
 
-	it("is delegated to by the dock: loading state and AP · released", () => {
+	it("is delegated to by the dock: loading state and AP, released", () => {
 		const html = renderToStaticMarkup(
 			<QuestionDock
 				toolName="ap_frq"
@@ -286,12 +286,12 @@ describe("AP: the live ap_frq dock", () => {
 				onSubmit={() => {}}
 			/>,
 		);
-		assert.match(html, /AP · released/);
+		assert.match(html, /AP, released/);
 		assert.match(html, /Loading the question…/);
 		assert.ok(!html.includes("could not be displayed"), "the old fallback is gone");
 	});
 
-	it("labels the collapsed bar AP · released", () => {
+	it("labels the collapsed bar AP, released", () => {
 		const html = renderToStaticMarkup(
 			<QuestionDock
 				toolName="ap_frq"
@@ -304,13 +304,13 @@ describe("AP: the live ap_frq dock", () => {
 			/>,
 		);
 		assert.ok(html.includes('data-testid="question-dock-bar"'), "the collapsed bar renders");
-		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?AP · released/);
+		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?AP, released/);
 		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?Free-response question/);
 	});
 });
 
 describe("AP: the answered ap_frq card", () => {
-	it("replays the parts with blank parts as an em dash, the photos by name and I don't know", () => {
+	it("replays the parts with blank parts as 'No answer', the photos by name and I don't know", () => {
 		const html = renderToStaticMarkup(
 			<AnsweredCard
 				answer={answeredFrq({ dontKnow: true })}
@@ -318,13 +318,13 @@ describe("AP: the answered ap_frq card", () => {
 				apCourseId="ap_1"
 			/>,
 		);
-		assert.match(html, /AP · released/);
+		assert.match(html, /AP, released/);
 		assert.ok(html.includes(question.title));
 		assert.ok(html.includes(details), "the call's details render");
 		assert.ok(html.includes("(a)"));
 		assert.ok(html.includes("(b)"));
 		assert.ok(html.includes("The average rate is 12."));
-		assert.ok(html.includes("—"), "a blank part renders an em dash");
+		assert.ok(html.includes("No answer"), "a blank part says so, in words");
 		assert.ok(html.includes("Photo attached"));
 		assert.ok(html.includes("page.png"), "the photo's file name renders");
 		assert.ok(!html.includes("Users"), "the photo's full path never renders");

@@ -66,9 +66,9 @@ describe("buildIslands", () => {
 describe("islandMeta", () => {
 	it("shows ideas, and readiness only for tests and courses", () => {
 		assert.equal(islandMeta({ ideas: 1, readiness: null }), "1 idea");
-		assert.equal(islandMeta({ ideas: 12, readiness: { solid: 0, total: 140 } }), "12 ideas · 0% ready");
-		assert.equal(islandMeta({ ideas: 4, readiness: { solid: 199, total: 200 } }), "4 ideas · 99% ready", "never rounds up to a perfect score");
-		assert.equal(islandMeta({ ideas: 4, readiness: { solid: 9, total: 9 } }), "4 ideas · 100% ready");
+		assert.equal(islandMeta({ ideas: 12, readiness: { solid: 0, total: 140 } }), "12 ideas, 0% ready");
+		assert.equal(islandMeta({ ideas: 4, readiness: { solid: 199, total: 200 } }), "4 ideas, 99% ready", "never rounds up to a perfect score");
+		assert.equal(islandMeta({ ideas: 4, readiness: { solid: 9, total: 9 } }), "4 ideas, 100% ready");
 		assert.equal(islandMeta({ ideas: 4, readiness: { solid: 0, total: 0 } }), "4 ideas", "an empty plan shows no percentage");
 	});
 });

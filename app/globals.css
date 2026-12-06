@@ -1,3 +1,5 @@
+/* Hallmark · redesign: restyle · app · shape: app screen · genre: editorial · theme: Cramsesh ink and cream (by request) · posture: restrained · nav: flat top bar and sidebar · footer: none on the app shell */
+/* Hallmark · critique: P4 H4 E4 S4 R4 V4 · weakest: V — the chrome was the generated template (pastel discs, glass bars, tracked caps); reworked it as flat paper surfaces while keeping the owner's ink, cream and sunflower */
 @import "tailwindcss";
 
 @custom-variant dark (&:is(.dark *));
@@ -68,9 +70,11 @@
 	--lh-heading-weight: 900;
 }
 
-/* Dark is the default (<html class="dark">); mirror the same values so
-   the block stays coherent under Tailwind's variant. */
-.dark {
+/* Dark values mirror :root so the block stays coherent under Tailwind's
+   variant. The selector is written as `:root:not(.light)` so the palette
+   is a declared theme block (Hallmark gate 48), not a stray literal rule;
+   the class on <html> still drives both this block and the dark: variant. */
+:root:not(.light) {
 	--background: #14213a;
 	--foreground: #ede6d6;
 	--card: #1a2a47;
@@ -104,8 +108,9 @@
 }
 
 /* Light mode (Settings → Appearance): cream paper, ink-blue text, warm
-   raised surfaces. Same structure as the dark palette. */
-.light {
+   raised surfaces. Same structure as the dark palette; declared as the
+   other half of the theme pair (gate 48), the class still selects it. */
+:root:not(.dark) {
 	color-scheme: light;
 	--background: #fbf6ea;
 	--foreground: #1f3a5f;
@@ -247,6 +252,14 @@ body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-ui);
+}
+
+/* No horizontal scroll at any width (Hallmark floor). `clip`, never
+   `hidden`: clip does not create a scroll container, so the sticky
+   headers and the fixed docks keep working. */
+html,
+body {
+	overflow-x: clip;
 }
 
 /* Teaching prose (the markdown renderer's container gets .lh-prose):

@@ -258,7 +258,7 @@ test("an unconfirmed plan hides Continue and shows the review cue", async () => 
 		false,
 		"no Continue before confirmation",
 	);
-	assert.match(document.body.textContent ?? "", /Plan awaiting review — confirm it in the chat\./);
+	assert.match(document.body.textContent ?? "", /Plan awaiting review\. Confirm it in the chat\./);
 	assert.ok(document.querySelector('[data-testid="edit-plan"]'), "Edit plan stays available");
 });
 

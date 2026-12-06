@@ -179,8 +179,8 @@ export function FrqQuestionBody({
 					data-session-find-root=""
 					className="max-h-[var(--dock-max-h,55dvh)] overflow-y-auto px-4 pt-3"
 				>
-					<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						AP · released
+					<div className="mb-1 text-xs font-medium text-muted-foreground">
+						AP, released
 					</div>
 					<div className="mb-3 text-sm text-muted-foreground">Loading the question…</div>
 				</div>
@@ -467,7 +467,7 @@ function FrqSheet({
 					)}
 					<div
 						className={cn(
-							"rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50",
+							"rounded-md border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50",
 							dontKnow && "opacity-50",
 						)}
 					>
@@ -583,7 +583,7 @@ function FrqSheet({
 					<Button
 						type="submit"
 						disabled={!canSubmit}
-						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+						className="ml-auto h-9 rounded-md px-3.5 text-sm font-medium"
 					>
 						Submit answer
 					</Button>
@@ -606,7 +606,7 @@ function FrqSheet({
 			>
 				<div className="flex items-center gap-3 border-b border-border/60 px-5 py-2.5">
 					<div className="min-w-0 flex-1">
-						<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{header}</div>
+						<div className="text-xs font-medium text-muted-foreground">{header}</div>
 						<div className="truncate text-sm font-medium">{title}</div>
 					</div>
 					<Button type="button" variant="outline" size="sm" onClick={() => setStage(false)}>
@@ -639,7 +639,7 @@ function FrqSheet({
 				data-session-find-root=""
 				className="max-h-[var(--dock-max-h,55dvh)] overflow-y-auto px-4 pt-3"
 			>
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<div className="mb-1 text-xs font-medium text-muted-foreground">
 					{header}
 				</div>
 				<div className="mb-3 flex items-baseline justify-between gap-3">
@@ -679,7 +679,7 @@ function FrqSheet({
 export function FrqQuestionForm({ apCourseId, question, details, ...form }: FrqQuestionFormProps) {
 	return (
 		<FrqSheet
-			header="AP · released"
+			header="AP, released"
 			title={question.title}
 			details={details}
 			parts={question.parts.map((part) => ({ label: part.label, tag: part.topicText }))}
@@ -729,7 +729,7 @@ export interface FrqGenQuestionFormProps extends FrqSheetFormProps {
 export function FrqGenQuestionForm({ chatId, question, toolCallId, ...form }: FrqGenQuestionFormProps) {
 	return (
 		<FrqSheet
-			header="AP · generated"
+			header="AP, generated"
 			title={question.title}
 			details={question.details}
 			parts={question.parts.map((part) => ({ label: part.label, prompt: part.prompt }))}

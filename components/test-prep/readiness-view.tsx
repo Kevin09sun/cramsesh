@@ -361,17 +361,18 @@ export function ReadinessView({
 				<div className="flex flex-wrap items-start justify-between gap-3">
 					<div className="min-w-0">
 						<h1 className="font-title text-3xl tracking-tight break-words">{test.title}</h1>
-						<p className="mt-1 text-sm text-muted-foreground">
-							Ready:{" "}
-							<span className="text-lg font-semibold tabular-nums text-foreground">{percent}%</span>
+						<p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-muted-foreground">
+							<span>
+								Ready:{" "}
+								<span className="text-lg font-semibold tabular-nums text-foreground">{percent}%</span>
+							</span>
 							{totals.total > 0 && (
 								<span>
-									{" "}
-									· {totals.solid}/{totals.total} items solid
+									{totals.solid}/{totals.total} items solid
 								</span>
 							)}
 							{studyMs > 0 && (
-								<span data-testid="test-study-time"> · {formatStudySpan(studyMs)} studied</span>
+								<span data-testid="test-study-time">{formatStudySpan(studyMs)} studied</span>
 							)}
 						</p>
 					</div>
@@ -450,7 +451,7 @@ export function ReadinessView({
 							</Button>
 						) : (
 							<p className="self-center text-sm text-muted-foreground">
-								Plan awaiting review — confirm it in the chat.
+								Plan awaiting review. Confirm it in the chat.
 							</p>
 						)}
 					</div>
@@ -498,8 +499,8 @@ export function ReadinessView({
 			)}
 
 			{editing && (
-				<div className="rounded-xl border bg-card p-4">
-					<div className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<div className="rounded-lg border bg-card p-4">
+					<div className="mb-3 text-xs font-medium text-muted-foreground">
 						Edit plan
 					</div>
 					<PlanEditor
@@ -519,7 +520,7 @@ export function ReadinessView({
 					// statuses) live on the record, matched by the shared id.
 					const points = test.sections.find((entry) => entry.id === section.id)?.points ?? [];
 					return (
-						<div key={section.id} className="rounded-xl border bg-card p-4">
+						<div key={section.id} className="rounded-lg border bg-card p-4">
 							<button
 								type="button"
 								data-testid={`readiness-section-${section.id}`}
@@ -588,7 +589,7 @@ export function ReadinessView({
 
 			{test.sections.length === 0 && (
 				<p className="text-sm text-muted-foreground">
-					No plan yet — the agent proposes one in your first sitting.
+					No plan yet. The agent proposes one in your first sitting.
 				</p>
 			)}
 
@@ -618,7 +619,7 @@ export function ReadinessPage({ test, sessions }: { test: TestRecord; sessions: 
 				<SidebarToggle />
 				<Link
 					href="/tests"
-					className="text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:text-foreground"
+					className="text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					Tests
 				</Link>

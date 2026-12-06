@@ -34,7 +34,7 @@ export default function ApCoursesPage() {
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-3xl px-6 py-8">
 					{courses.length === 0 ? (
-						<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+						<div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
 							<p>
 								No courses yet. Name a course in a new AP session and the agent
 								will build its units and topics from the official course
@@ -62,7 +62,7 @@ export default function ApCoursesPage() {
 											<Link
 												href={`/ap/${course.id}`}
 												data-testid={`course-row-${course.id}`}
-												className="block rounded-xl border bg-card p-4 transition-colors hover:bg-accent"
+												className="block rounded-lg border bg-card p-4 transition-colors hover:bg-accent"
 											>
 												<div className="flex items-start justify-between gap-3">
 													<div className="min-w-0">

@@ -101,7 +101,7 @@ it("both trees hide empty and graph-backed practice sources without suppressing 
 		for (const query of ["", "Hidden", "historical", "Course"]) {
 			const html = render({ selectMode, query, directory: withPractice, nodes: [...nodes, practiceNode, hiddenOnly], chains, expandedClusters: new Set(["f1", "f2", "notes", "practice"]), expandedChains: new Set(["arg_visible"]) });
 			assert.doesNotMatch(html, /cluster-group-practice|cluster-checkbox-practice|source-icon-practice|Hidden practice|Hidden empty practice/);
-			assert.match(html, /3 chains · 4 nodes/, "graph-wide counts still describe stored knowledge, not only visible sources");
+			assert.match(html, /3 chains, 4 nodes/, "graph-wide counts still describe stored knowledge, not only visible sources");
 			if (!query) { assert.match(html, /chain-row-arg_visible/); assert.match(html, /prop-row-historical/); assert.match(html, /data-testid="folder-checkbox-f1"/); }
 			assert.doesNotMatch(html, /prop-row-practice-only|chain-row-practice-only/);
 		}

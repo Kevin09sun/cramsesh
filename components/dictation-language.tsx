@@ -75,7 +75,7 @@ function DictationLanguagePicker({ preference, disabled }: {
 			anchorRef={triggerRef}
 			testid="dictation-language-menu"
 			preferredSide="down"
-			menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+			menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-card p-2 text-xs shadow-sm"
 		>
 			<div onKeyDown={(event) => {
 				closeOnEscape(event);

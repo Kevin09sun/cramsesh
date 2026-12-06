@@ -1,7 +1,7 @@
 /**
  * AP's generated free-response question and drawn figures in the question UI
  * (AP prep stage 3, task 6). A generated question is posed by the same
- * multi-part form as a released one: the header `AP · generated`, the title,
+ * multi-part form as a released one: the header `AP, generated`, the title,
  * details, the figure, the stem and one answer box per part — everything
  * shown comes from `apFrqGenDisplay` of the call input, so no committed
  * answer or rubric point reaches a screen. The answered card replays the same
@@ -143,7 +143,7 @@ function answeredApMcq(overrides: Partial<QuestionAnswerData> = {}): QuestionAns
 describe("AP: the live ap_frq_gen form", () => {
 	it("shows the header, title, details, figure, stem and one labelled box per part", () => {
 		const html = renderGenerated();
-		assert.match(html, /AP · generated/);
+		assert.match(html, /AP, generated/);
 		assert.ok(html.includes(generatedInput.title), "the title renders");
 		assert.ok(html.includes(generatedInput.details!), "the call's details render");
 		assert.match(html, /src="\/api\/chats\/chat1\/figures\/fig_1"/);
@@ -175,7 +175,7 @@ describe("AP: the live ap_frq_gen form", () => {
 				onSubmit={() => {}}
 			/>,
 		);
-		assert.match(html, /AP · generated/);
+		assert.match(html, /AP, generated/);
 		assert.ok(html.includes(generatedInput.title));
 		assert.ok(html.includes(generatedInput.stem));
 		for (const part of generatedInput.parts) assert.ok(html.includes(part.prompt), part.prompt);
@@ -184,7 +184,7 @@ describe("AP: the live ap_frq_gen form", () => {
 		assert.ok(!html.includes("Loading the question…"), "a generated question never fetches");
 	});
 
-	it("labels the collapsed bar AP · generated with the free-response teaser", () => {
+	it("labels the collapsed bar AP, generated with the free-response teaser", () => {
 		const html = renderToStaticMarkup(
 			<QuestionDock
 				toolName="ap_frq_gen"
@@ -197,7 +197,7 @@ describe("AP: the live ap_frq_gen form", () => {
 			/>,
 		);
 		assert.ok(html.includes('data-testid="question-dock-bar"'), "the collapsed bar renders");
-		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?AP · generated/);
+		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?AP, generated/);
 		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?Free-response question/);
 	});
 
@@ -225,7 +225,7 @@ describe("AP: the answered ap_frq_gen card", () => {
 		const html = renderToStaticMarkup(
 			<AnsweredCard answer={answeredGenerated()} input={generatedInput} chatId="chat1" />,
 		);
-		assert.match(html, /AP · generated/);
+		assert.match(html, /AP, generated/);
 		assert.ok(html.includes(generatedInput.title));
 		assert.match(html, /src="\/api\/chats\/chat1\/figures\/fig_1"/);
 		assert.ok(html.includes(generatedInput.stem));
@@ -234,7 +234,7 @@ describe("AP: the answered ap_frq_gen card", () => {
 			assert.ok(html.includes(part.prompt), part.prompt);
 		}
 		assert.ok(html.includes("The coffee loses twelve degrees every minute."));
-		assert.ok(html.includes("—"), "a blank part renders an em dash");
+		assert.ok(html.includes("No answer"), "a blank part says so, in words");
 		assert.ok(html.includes("Photo attached"));
 		assert.ok(html.includes("page.png"), "the photo's file name renders");
 		assert.ok(!html.includes("Users"), "the photo's full path never renders");
