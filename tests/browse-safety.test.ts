@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { classifyClick, offLimitsReason, type ClickTarget } from "../src/core/browse-safety.ts";
+import { agentNavigationReason, classifyClick, offLimitsReason, type ClickTarget } from "../src/core/browse-safety.ts";
 
 describe("off-limits places", () => {
 	it("blocks mail, account, password and payment pages", () => {
@@ -97,6 +97,66 @@ describe("click rules", () => {
 			if (!verdict.allow) assert.ok(verdict.reason.length > 0);
 		});
 	}
+});
+
+describe("Google sign-in (owner decision 2026-12-08)", () => {
+	const chooser = "https://accounts.google.com/v3/signin/accountchooser?continue=x";
+	it("allows only the account chooser and authorization steps, never identifier, challenge, token or settings", () => {
+		for (const url of [
+			"https://accounts.google.com/v3/signin/accountchooser?continue=https%3A%2F%2Faccounts.google.com%2Fo%2Foauth2%2Fv2%2Fauth%3Fclient_id%3Dx",
+			"https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=https%3A%2F%2Fcanvas.example%2Fcallback",
+			"https://accounts.google.com/o/oauth2/v2/auth/oauthchooseaccount?client_id=x",
+			"https://accounts.google.com/o/oauth2/consent?client_id=x",
+			"https://accounts.google.com/AccountChooser?continue=x",
+			"https://accounts.google.com/gsi/button?client_id=x",
+		]) {
+			assert.equal(offLimitsReason(url), null, url);
+			assert.equal(agentNavigationReason(url), null, url);
+		}
+		for (const url of [
+			"https://accounts.google.com/v3/signin/identifier?continue=x",
+			"https://accounts.google.com/v3/signin/challenge/pwd?continue=x",
+			"https://accounts.google.com/signin/v2/challenge/pwd",
+			"https://accounts.google.com/o/oauth2/revoke?token=x",
+			"https://accounts.google.com/o/oauth2/token",
+			"https://accounts.google.com/signin",
+			"https://myaccount.google.com/security",
+			"https://mail.google.com/",
+		]) {
+			assert.notEqual(offLimitsReason(url), null, url);
+			assert.notEqual(agentNavigationReason(url), null, url);
+		}
+	});
+
+	it("allows picking the signed-in account or Continue on that page only", () => {
+		assert.deepEqual(classifyClick(link("Kevin Sun kevinsun@school.example", chooser), chooser), { allow: true });
+		assert.deepEqual(classifyClick(button("Continue as Kevin"), chooser), { allow: true });
+		assert.deepEqual(classifyClick(button("Continue", { type: "submit" }), chooser), { allow: true });
+		assert.deepEqual(classifyClick(link("Sign in with Google", "https://accounts.google.com/o/oauth2/v2/auth?client_id=x")), { allow: true });
+	});
+	it("refuses account management, page chrome, and the same names off the sign-in page", () => {
+		for (const target of [
+			button("Use another account"),
+			button("Add another account"),
+			button("Remove an account"),
+			button("Sign out"),
+			link("Privacy", "https://policies.google.com/privacy"),
+			link("Terms", "https://policies.google.com/terms"),
+			button("Next"),
+		]) {
+			const verdict = classifyClick(target, chooser);
+			assert.equal(verdict.allow, false, target.name);
+			if (!verdict.allow) assert.match(verdict.reason, /isn't picking the signed-in account/);
+		}
+		assert.equal(classifyClick(button("Continue as Kevin")).allow, false, "not on a sign-in page");
+	});
+
+	it("lets a class site's Sign in with Google button start the flow", () => {
+		assert.deepEqual(classifyClick(button("Sign in with Google")), { allow: true });
+		assert.deepEqual(classifyClick(button("Sign in with your Google Account")), { allow: true });
+		assert.deepEqual(classifyClick(button("Continue with Google")), { allow: true });
+		assert.equal(classifyClick(button("Sign out")).allow, false);
+	});
 });
 
 describe("every agent navigation (open, back, tab switch, redirect)", () => {

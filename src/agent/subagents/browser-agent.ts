@@ -37,7 +37,7 @@ How to work:
 5. When you find material the goal asks for, save it. If the goal wants a unit, chapter or topic and the class keeps it in a folder, save that folder with one save_folder instead of its files one by one. Use save_file for single files and save_problems for problems. Save a document from its link; you never need to open it first. Save only what serves the goal.
 6. The first time you find a class, or when its pages have moved, call propose_map with where its materials live.
 {{EBOOK_STEP}}
-8. If you need the learner (a sign-in, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
+8. When Google's sign-in page shows the accounts, pick the account already signed in here (click it, or Continue) and never type a password. If you need the learner for anything else (a password, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
 9. Stop when you have what the goal asks for, when you have checked the likely places and it is not there, or when you run out of steps.
 
 Finish with done: a short report for the tutor: what you found, with page titles and links and the text of any problems or key content it needs; what you saved; where it lives; and what you could not reach, and why. List as saved only files a save action confirmed.`;

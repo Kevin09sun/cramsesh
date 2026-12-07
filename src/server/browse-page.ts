@@ -19,7 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { BrowserTab } from "../core/browser.ts";
-import { agentNavigationReason, classifyClick, type ClickTarget } from "../core/browse-safety.ts";
+import { agentNavigationReason, classifyClick, isGoogleSignInPage, type ClickTarget } from "../core/browse-safety.ts";
 import {
 	BrowseRefusal,
 	BrowseStopped,
@@ -92,6 +92,8 @@ const BLOCKER_FLAG = "__cramseshAgentBlocker";
 /** Set before pressing Enter in a checked GET form; the blocker consumes it once. */
 const ALLOWANCE_FLAG = "__cramseshAgentAllowSubmitOnce";
 const ANSWER_BOX_REFUSAL = "That box looks like it takes an answer or a message; typing there isn't allowed.";
+/** What the agent sees instead of a Google sign-in page's text and picture. */
+const SIGN_IN_PAGE_TEXT = "(Google sign-in page — its text and picture are hidden. Pick the account already signed in here, or Continue.)";
 /** Words that mark a box as taking an answer or a message, in its own names. */
 const ANSWER_WORDS = /\b(answers?|responses?|solutions?|your work|reply|replies|comments?|explain|messages?|chat|feedback|essay)\b/i;
 /** Its surroundings may also mark it: a box inside a question or quiz. */
@@ -1161,8 +1163,12 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	/** ref → backendNodeId, valid until the next snapshot. */
 	const refs = new Map<number, number>();
 	const byRef = new Map<number, PageElement>();
+	/** The page the latest snapshot read (for rules that depend on the page). */
+	let snapshotUrl = "";
 	/** sessionId → identifier of the installed blocker script. */
 	const blockerScripts = new Map<string, string>();
+	/** Stops watching the wheel for the submit blocker (set while a run is active). */
+	let stopBlockWatch: (() => void) | null = null;
 	/** Where this run saves (null = saving refused), set by begin. */
 	let saveTarget: SaveTarget | null = null;
 	/** The run's private download staging folder, created on first save. */
@@ -1211,6 +1217,11 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return tab;
 	}
 
+	/** Arm or clear the one-shot submit allowance (a checked GET form, or an approved sign-in click). */
+	async function setSubmitAllowance(conn: CdpConnection, sessionId: string, allowed: boolean): Promise<void> {
+		await conn.send("Runtime.evaluate", { expression: `window.${ALLOWANCE_FLAG} = ${allowed};` }, sessionId).catch(() => {});
+	}
+
 	async function ensureBlocker(conn: CdpConnection, sessionId: string): Promise<void> {
 		if (!blockerScripts.has(sessionId)) {
 			try {
@@ -1224,22 +1235,43 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		await conn.send("Runtime.evaluate", { expression: `window.${BLOCKER_FLAG} = true;` }, sessionId).catch(() => {});
 	}
 
-	async function installBlockers(): Promise<void> {
+	/**
+	 * Install (or disarm) the submit blocker on every attached tab. Disarming
+	 * removes the new-document script too: the learner may navigate to a sign-in
+	 * page while driving, and its form submit must not be blocked.
+	 */
+	async function setBlockers(enabled: boolean): Promise<void> {
 		const conn = agentConnection();
-		if (!conn) return;
-		const sessions = agentAttachedSessions();
-		await Promise.all(sessions.map(({ sessionId }) => ensureBlocker(conn, sessionId).catch(() => {})));
+		if (!conn) {
+			if (!enabled) blockerScripts.clear();
+			return;
+		}
+		await Promise.all(agentAttachedSessions().map(async ({ sessionId }) => {
+			if (enabled) {
+				await ensureBlocker(conn, sessionId).catch(() => {});
+				return;
+			}
+			const identifier = blockerScripts.get(sessionId);
+			if (identifier) {
+				await conn.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, sessionId).catch(() => {});
+				blockerScripts.delete(sessionId);
+			}
+			await conn.send("Runtime.evaluate", { expression: `window.${BLOCKER_FLAG} = false;` }, sessionId).catch(() => {});
+		}));
+		// Tabs closed since the script was installed can no longer be reached.
+		if (!enabled) blockerScripts.clear();
 	}
 
-	async function removeBlockers(): Promise<void> {
-		const conn = agentConnection();
-		for (const [sessionId, identifier] of [...blockerScripts]) {
-			if (conn) {
-				await conn.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, sessionId).catch(() => {});
-				await conn.send("Runtime.evaluate", { expression: `window.${BLOCKER_FLAG} = false;` }, sessionId).catch(() => {});
-			}
-		}
-		blockerScripts.clear();
+	/** The blocker is on only while the agent holds the wheel; the learner never has one. */
+	function watchControllerForBlockers(): void {
+		stopBlockWatch?.();
+		let owner = agentController() === "owner";
+		stopBlockWatch = subscribeBrowserState(() => {
+			const nowOwner = agentController() === "owner";
+			if (nowOwner === owner) return;
+			owner = nowOwner;
+			void setBlockers(!nowOwner);
+		});
 	}
 
 	async function snapshot(): Promise<PageSnapshot> {
@@ -1258,19 +1290,23 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const afterReadLocation = readLocation(tab.conn, tab.sessionId).catch(() => location);
 		const tree = buildTree(readAxNodes(result));
 
-		const rawText = collectText(tree);
-		const truncated = rawText.length > TEXT_CAP;
-		const text = truncated ? rawText.slice(0, TEXT_CAP) : rawText;
+		// A Google sign-in page is read-only: the agent gets its clickable items
+		// (accounts, Continue) but never its text or picture (owner, 2026-12-08).
+		const signInPage = isGoogleSignInPage(location.url);
+		const rawText = signInPage ? "" : collectText(tree);
+		const truncated = !signInPage && rawText.length > TEXT_CAP;
+		const text = signInPage ? SIGN_IN_PAGE_TEXT : truncated ? rawText.slice(0, TEXT_CAP) : rawText;
 
 		refs.clear();
 		byRef.clear();
+		snapshotUrl = location.url;
 		const elementsRead = collectElements(tab.conn, tab.sessionId, tree, location.url, refs, byRef).catch(() => [] as PageElement[]);
 		await refuseOffLimits((await afterReadLocation).url);
 		const elements = await elementsRead;
 
 		const title = location.title.trim() || tree.roots[0]?.name.trim() || "";
 		const page: PageSnapshot = { title, url: location.url, text, truncated, elements };
-		const wantsPicture = text.length < SPARSE_TEXT || (await isPictureBased(tab.conn, tab.sessionId, tree));
+		const wantsPicture = !signInPage && (text.length < SPARSE_TEXT || (await isPictureBased(tab.conn, tab.sessionId, tree)));
 		if (wantsPicture) {
 			const shot = await tab.conn.send("Page.captureScreenshot", { format: "jpeg", quality: 60, optimizeForSpeed: true }, tab.sessionId).catch(() => null);
 			if (shot && typeof shot.data === "string" && shot.data) page.screenshot = shot.data;
@@ -1308,7 +1344,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		if (backendNodeId === undefined || !element) {
 			throw new BrowseRefusal("That number isn't on the latest snapshot; take a new snapshot.");
 		}
-		const verdict = classifyClick(element);
+		const signInPage = isGoogleSignInPage(snapshotUrl);
+		const verdict = classifyClick(element, snapshotUrl);
 		if (!verdict.allow) throw new BrowseRefusal(verdict.reason);
 		if (element.download) return DOWNLOAD_OUTCOME;
 
@@ -1323,11 +1360,18 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const knownTabs = new Set(before.tabs.map((tab) => tab.id));
 		const x = Math.round(center.x);
 		const y = Math.round(center.y);
-		await waitForNavigation(tab.conn, tab.sessionId, async () => {
-			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, clickCount: 0 }, tab.sessionId);
-			await tab.conn.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, tab.sessionId);
-			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, tab.sessionId);
-		}, tab.targetId);
+		try {
+			// Google's account rows and Continue may submit a form; allow exactly
+			// this click through the blocker, then close it again.
+			if (signInPage) await setSubmitAllowance(tab.conn, tab.sessionId, true);
+			await waitForNavigation(tab.conn, tab.sessionId, async () => {
+				await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, clickCount: 0 }, tab.sessionId);
+				await tab.conn.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, tab.sessionId);
+				await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, tab.sessionId);
+			}, tab.targetId);
+		} finally {
+			if (signInPage) await setSubmitAllowance(tab.conn, tab.sessionId, false);
+		}
 
 		await enforceOffLimits();
 		const location = await activeLocation();
@@ -1360,24 +1404,29 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		if (backendNodeId === null) throw new BrowseRefusal("That spot isn't on the page; take a new snapshot.");
 
 		const location = await readLocation(tab.conn, tab.sessionId);
+		const signInPage = isGoogleSignInPage(location.url);
 		const chain = await describeChain(tab.conn, tab.sessionId, backendNodeId);
 		if (chain.length === 0) throw new BrowseRefusal("That spot can't be checked right now; take a new snapshot.");
 		const inForm = chain.some((node) => node.tag === "form");
 		const interactive = interactiveAncestor(chain);
 		if (interactive) {
 			const target = clickTargetFrom(interactive.node, interactive.ax, location.url, inForm);
-			const verdict = classifyClick(target);
+			const verdict = classifyClick(target, location.url);
 			if (!verdict.allow) throw new BrowseRefusal(verdict.reason);
 			if (target.download) return DOWNLOAD_OUTCOME;
-		} else if (inForm) {
-			throw new BrowseRefusal("That spot is inside a form.");
+		} else if (inForm || signInPage) {
+			throw new BrowseRefusal(signInPage ? "That spot isn't the account or Continue." : "That spot is inside a form.");
 		}
-
-		await waitForNavigation(tab.conn, tab.sessionId, async () => {
-			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, clickCount: 0 }, tab.sessionId);
-			await tab.conn.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, tab.sessionId);
-			await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, tab.sessionId);
-		}, tab.targetId);
+		try {
+			if (signInPage) await setSubmitAllowance(tab.conn, tab.sessionId, true);
+			await waitForNavigation(tab.conn, tab.sessionId, async () => {
+				await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, clickCount: 0 }, tab.sessionId);
+				await tab.conn.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, tab.sessionId);
+				await tab.conn.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, tab.sessionId);
+			}, tab.targetId);
+		} finally {
+			if (signInPage) await setSubmitAllowance(tab.conn, tab.sessionId, false);
+		}
 		await enforceOffLimits();
 		const now = await activeLocation();
 		return `Clicked at ${fractionX.toFixed(2)}, ${fractionY.toFixed(2)} on ${named(now.title)} — ${now.url}`;
@@ -1397,6 +1446,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const tab = await requireSession();
 		await ensureBlocker(tab.conn, tab.sessionId);
 		const location = await readLocation(tab.conn, tab.sessionId);
+		if (isGoogleSignInPage(location.url)) throw new BrowseRefusal("This is a Google sign-in page; pick the account instead of typing.");
 		const chain = await describeChain(tab.conn, tab.sessionId, backendNodeId);
 		const problem = typeableBoxProblem(element, chain);
 		if (problem) throw new BrowseRefusal(problem);
@@ -1541,7 +1591,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			setAgentState({ chatId, goal, activity: "Starting", waitingFor: null });
 			const conn = agentConnection();
 			if (conn) await conn.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
-			await installBlockers();
+			await setBlockers(true);
+			watchControllerForBlockers();
 		} catch (error) {
 			// A run that never started must not keep the next one waiting.
 			await end().catch(() => {});
@@ -1550,10 +1601,12 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	}
 
 	async function end(): Promise<void> {
+		stopBlockWatch?.();
+		stopBlockWatch = null;
 		const conn = agentConnection();
 		try {
 			if (conn) await conn.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
-			await removeBlockers();
+			await setBlockers(false);
 		} finally {
 			// Whatever cleanup threw, the wheel always goes back to the owner
 			// and this run's staging folder is gone.
@@ -1681,6 +1734,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					if (!/^https?:/i.test(state)) return;
 					const reason = agentNavigationReason(state);
 					if (reason) finish({ kind: "refused", reason });
+					else if (isGoogleSignInPage(state)) finish({ kind: "refused", reason: "The file needs a sign-in." });
 				}),
 			);
 
@@ -1766,6 +1820,11 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					if (navigationReason) {
 						await abort(requestId);
 						settle({ kind: "refused", reason: navigationReason });
+						return;
+					}
+					if (isGoogleSignInPage(requestUrl)) {
+						await abort(requestId);
+						settle({ kind: "refused", reason: "That link needs a sign-in." });
 						return;
 					}
 					const headers = params.responseHeaders;
@@ -1936,6 +1995,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	 */
 	async function saveLink(href: string, nameHint: string, pageTitle: string, followPage: boolean): Promise<SavedItem[]> {
 		const target = requireSaveTarget();
+		if (isGoogleSignInPage(href)) throw new BrowseRefusal("That link opens a sign-in page, not a file.");
 		const hrefReason = agentNavigationReason(href);
 		if (hrefReason) throw new BrowseRefusal(hrefReason);
 		const downloadUrl = fileDownloadUrl(href);
@@ -2044,6 +2104,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	 * navigation; a page that heads off-limits is refused before it loads.
 	 */
 	async function readPageLinks(url: string): Promise<PageLinks> {
+		if (isGoogleSignInPage(url)) throw new BrowseRefusal("That page needs a sign-in; there are no files to read there.");
 		const reason = agentNavigationReason(url);
 		if (reason) throw new BrowseRefusal(reason);
 		const stopped = stoppedReason();
@@ -2084,6 +2145,17 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 						const frameId = typeof params.frameId === "string" ? params.frameId : "";
 						if (!frameId || frameId === targetId) {
 							refused = why;
+							finishLoad();
+						}
+						return;
+					}
+					// A hidden read that lands on a sign-in page has nothing to give
+					// (the account chooser is for the agent's own sign-in step only).
+					if (requestUrl && isGoogleSignInPage(requestUrl)) {
+						void conn.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, sessionId).catch(() => {});
+						const frame = typeof params.frameId === "string" ? params.frameId : "";
+						if (!frame || frame === targetId) {
+							refused = "That page needs a sign-in.";
 							finishLoad();
 						}
 						return;
@@ -2275,6 +2347,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		requireSaveTarget();
 		const tab = await requireSession();
 		const location = await readLocation(tab.conn, tab.sessionId);
+		if (isGoogleSignInPage(location.url)) throw new BrowseRefusal("This is a sign-in page; there are no book pages to capture.");
 		await refuseOffLimits(location.url);
 		await enableAccessibility(tab.conn, tab.sessionId);
 		const tree = buildTree(readAxNodes(await tab.conn.send("Accessibility.getFullAXTree", {}, tab.sessionId)));
