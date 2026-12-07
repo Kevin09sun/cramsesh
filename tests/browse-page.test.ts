@@ -520,7 +520,7 @@ test("snapshot attaches a viewport screenshot only when the text is sparse, and 
 	assert.equal(sparse.text, "Hi");
 	assert.equal(sparse.screenshot, "ZmFrZS1qcGVn");
 	const shot = connection.sentOf("Page.captureScreenshot").at(-1);
-	assert.deepEqual(shot?.params, { format: "jpeg", quality: 60 });
+	assert.deepEqual(shot?.params, { format: "jpeg", quality: 60, optimizeForSpeed: true });
 
 	connection.axNodes = [
 		ax("RootWebArea", "Big", { id: "root2", children: ["huge"] }),
@@ -1178,7 +1178,7 @@ test("aborting the run rejects a waiting action with BrowseStopped", async () =>
 	assertNoRuntimeEnable(connection);
 });
 
-test("askLearner sets waitingFor and only shows the window for passkey reasons", async () => {
+test("askLearner sets waitingFor, shows the real window for every reason, and parks it again on hand-back", async () => {
 	const connection = makeConnection();
 	const browser = await start(connection);
 
@@ -1188,20 +1188,22 @@ test("askLearner sets waitingFor and only shows the window for passkey reasons",
 	let status = await browserDriver().status();
 	assert.equal(status.controller, "owner");
 	assert.equal(status.agent?.waitingFor, "Please approve the passkey prompt on your screen.");
-	assert.ok(connection.sentOf("Browser.setWindowBounds").length > parked, "a passkey reason shows the real window");
+	const shownForPasskey = connection.sentOf("Browser.setWindowBounds").length;
+	assert.ok(shownForPasskey > parked, "a passkey reason shows the real window");
 
 	browserDriver().setController("agent");
 	await passkey;
 	status = await browserDriver().status();
 	assert.equal(status.controller, "agent");
 	assert.equal(status.agent?.waitingFor, null);
+	assert.ok(connection.sentOf("Browser.setWindowBounds").length > shownForPasskey, "hand-back parks the window again");
 
-	const shown = connection.sentOf("Browser.setWindowBounds").length;
+	const beforePlain = connection.sentOf("Browser.setWindowBounds").length;
 	const plain = browser.askLearner("Sign in on this page, then hand back.");
 	await settle(10);
 	status = await browserDriver().status();
 	assert.equal(status.agent?.waitingFor, "Sign in on this page, then hand back.");
-	assert.equal(connection.sentOf("Browser.setWindowBounds").length, shown, "a non-passkey reason leaves the window as it is");
+	assert.ok(connection.sentOf("Browser.setWindowBounds").length > beforePlain, "a sign-in reason shows the window too");
 
 	browserDriver().setController("agent");
 	await plain;

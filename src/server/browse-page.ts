@@ -101,6 +101,8 @@ const TYPEABLE_INPUT_TYPES = new Set(["", "text", "search", "number"]);
 /** A page is picture-based when one picture covers this much of the viewport. */
 const PICTURE_COVERAGE = 0.35;
 const PICTURE_CANDIDATE_CAP = 30;
+/** Picture boxes measured side by side (a serial pass cost a round trip per picture). */
+const BOX_CHECK_CONCURRENCY = 8;
 /** A picture counts as part of the e-book pages when it covers this much of the viewport. */
 const PAGE_PART_COVERAGE = 0.1;
 /** Pages are captured at twice the screen's detail, so small print stays readable. */
@@ -591,11 +593,13 @@ async function isPictureBased(conn: CdpConnection, sessionId: string, tree: AxTr
 		seen.add(node.backendNodeId);
 		candidates.push(node.backendNodeId);
 	});
-	for (const backendNodeId of candidates) {
+	let found = false;
+	await mapLimit(candidates, BOX_CHECK_CONCURRENCY, async (backendNodeId) => {
+		if (found) return;
 		const box = boxFromBoxModel(await conn.send("DOM.getBoxModel", { backendNodeId }, sessionId).catch(() => null));
-		if (box && box.width * box.height >= area * PICTURE_COVERAGE) return true;
-	}
-	return false;
+		if (box && box.width * box.height >= area * PICTURE_COVERAGE) found = true;
+	});
+	return found;
 }
 
 /** Why this snapshot element may not be typed into, or null when it is a page/search box. */
@@ -789,6 +793,24 @@ async function enableNetwork(conn: CdpConnection, sessionId: string): Promise<vo
 		sessions.add(sessionId);
 	} catch {
 		/* no network view: settle on the DOM alone */
+	}
+}
+
+/** Sessions where Accessibility.enable was already sent (one per connection). */
+const accessibilityEnabled = new WeakMap<CdpConnection, Set<string>>();
+
+async function enableAccessibility(conn: CdpConnection, sessionId: string): Promise<void> {
+	let sessions = accessibilityEnabled.get(conn);
+	if (!sessions) {
+		sessions = new Set<string>();
+		accessibilityEnabled.set(conn, sessions);
+	}
+	if (sessions.has(sessionId)) return;
+	try {
+		await conn.send("Accessibility.enable", {}, sessionId);
+		sessions.add(sessionId);
+	} catch {
+		/* the full tree read still works without it */
 	}
 }
 
@@ -1227,12 +1249,13 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const location = await readLocation(tab.conn, tab.sessionId);
 		await refuseOffLimits(location.url);
 
-		await tab.conn.send("Accessibility.enable", {}, tab.sessionId).catch(() => {});
+		await enableAccessibility(tab.conn, tab.sessionId);
 		const result = await tab.conn.send("Accessibility.getFullAXTree", {}, tab.sessionId);
 		// A page can send itself somewhere at any moment (a delayed redirect after
 		// the action settled — review finding): the address is checked again after
-		// reading, and an off-limits page is never handed to the agent.
-		await refuseOffLimits((await readLocation(tab.conn, tab.sessionId)).url);
+		// reading, and an off-limits page is never handed to the agent. The check
+		// runs beside the element reads, so the snapshot costs one round trip, not two.
+		const afterReadLocation = readLocation(tab.conn, tab.sessionId).catch(() => location);
 		const tree = buildTree(readAxNodes(result));
 
 		const rawText = collectText(tree);
@@ -1241,13 +1264,15 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 
 		refs.clear();
 		byRef.clear();
-		const elements = await collectElements(tab.conn, tab.sessionId, tree, location.url, refs, byRef);
+		const elementsRead = collectElements(tab.conn, tab.sessionId, tree, location.url, refs, byRef).catch(() => [] as PageElement[]);
+		await refuseOffLimits((await afterReadLocation).url);
+		const elements = await elementsRead;
 
 		const title = location.title.trim() || tree.roots[0]?.name.trim() || "";
 		const page: PageSnapshot = { title, url: location.url, text, truncated, elements };
 		const wantsPicture = text.length < SPARSE_TEXT || (await isPictureBased(tab.conn, tab.sessionId, tree));
 		if (wantsPicture) {
-			const shot = await tab.conn.send("Page.captureScreenshot", { format: "jpeg", quality: 60 }, tab.sessionId).catch(() => null);
+			const shot = await tab.conn.send("Page.captureScreenshot", { format: "jpeg", quality: 60, optimizeForSpeed: true }, tab.sessionId).catch(() => null);
 			if (shot && typeof shot.data === "string" && shot.data) page.screenshot = shot.data;
 		}
 		return page;
@@ -1561,10 +1586,13 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		if (!current) throw new BrowseStopped("The run was stopped.");
 		setAgentState({ ...current, waitingFor: reason });
 		browserDriver().setController("owner");
-		if (/passkey|security key|windows hello/i.test(reason)) {
-			await browserDriver().showWindow().catch(() => {});
-		}
+		// The learner is being asked to do something in the browser (sign in,
+		// a captcha, a passkey): show the real window so what to do is on
+		// screen, not only in a hidden tab behind the live view.
+		await browserDriver().showWindow().catch(() => {});
 		await waitForWheel();
+		// Handed back: park the window again; the live view is where the run runs.
+		await browserDriver().hideWindow().catch(() => {});
 		const resumed = agentState();
 		if (resumed) setAgentState({ ...resumed, waitingFor: null });
 	}
@@ -2227,6 +2255,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				format: "png",
 				clip: { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 },
 				captureBeyondViewport: true,
+				optimizeForSpeed: true,
 			},
 			sessionId,
 		);
@@ -2247,7 +2276,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const tab = await requireSession();
 		const location = await readLocation(tab.conn, tab.sessionId);
 		await refuseOffLimits(location.url);
-		await tab.conn.send("Accessibility.enable", {}, tab.sessionId).catch(() => {});
+		await enableAccessibility(tab.conn, tab.sessionId);
 		const tree = buildTree(readAxNodes(await tab.conn.send("Accessibility.getFullAXTree", {}, tab.sessionId)));
 		const { width, height } = await readViewport(tab.conn, tab.sessionId);
 		const candidates: number[] = [];
@@ -2260,10 +2289,13 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			seen.add(node.backendNodeId);
 			candidates.push(node.backendNodeId);
 		});
-		let union: CaptureBox | null = null;
-		for (const backendNodeId of candidates) {
+		const boxes = await mapLimit(candidates, BOX_CHECK_CONCURRENCY, async (backendNodeId) => {
 			const box = boxFromBoxModel(await tab.conn.send("DOM.getBoxModel", { backendNodeId }, tab.sessionId).catch(() => null));
-			if (!box || box.width * box.height < width * height * PAGE_PART_COVERAGE) continue;
+			return box && box.width * box.height >= width * height * PAGE_PART_COVERAGE ? box : null;
+		});
+		let union: CaptureBox | null = null;
+		for (const box of boxes) {
+			if (!box) continue;
 			if (!union) {
 				union = box;
 				continue;
@@ -2277,7 +2309,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		if (!union) throw new BrowseRefusal("There's no page picture on screen to capture.");
 		const shot = await tab.conn.send(
 			"Page.captureScreenshot",
-			{ format: "png", clip: { ...union, scale: PAGE_CAPTURE_SCALE }, captureBeyondViewport: true },
+			{ format: "png", clip: { ...union, scale: PAGE_CAPTURE_SCALE }, captureBeyondViewport: true, optimizeForSpeed: true },
 			tab.sessionId,
 		);
 		const png = typeof shot.data === "string" ? shot.data : "";

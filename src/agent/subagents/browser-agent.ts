@@ -142,20 +142,44 @@ function logOutcome(output: ToolOutput): string {
 	return shorten(text.split("\n\n")[0]!.trim(), LOG_OUTCOME_CHARS);
 }
 
-/** Page pictures kept in the agent's transcript; older ones are dropped to keep long e-book runs fast. */
-export const PICTURES_KEPT = 2;
-const DROPPED_PICTURE = "(An earlier page picture, removed to save room.)";
+/** Whole page views kept in the transcript; older ones are reduced to their outcome line. */
+export const PAGES_KEPT = 2;
+const DROPPED_PAGE = "(An earlier page view, removed to save room — take a snapshot if you need it again.)";
 
-/** The transcript with every page picture but the latest PICTURES_KEPT replaced by a short note. Never mutates its input. */
-export function dropOldPictures(messages: AgentMessage[]): AgentMessage[] {
+/** The outcome line before a page view ("Opened … — https://…"), or null when the text holds no page view. */
+function pageViewOutcome(text: string): string | null {
+	if (text.startsWith("Title: ")) return "";
+	const at = text.indexOf("\n\nTitle: ");
+	return at >= 0 ? text.slice(0, at).trim() : null;
+}
+
+function messageText(content: unknown[]): string {
+	return content
+		.filter((part): part is { type: "text"; text: string } => {
+			const value = part as { type?: string; text?: unknown };
+			return value.type === "text" && typeof value.text === "string";
+		})
+		.map((part) => part.text)
+		.join("");
+}
+
+/**
+ * The transcript with all but the latest PAGES_KEPT page views reduced to the
+ * action's outcome line: a run's context no longer grows with every page it
+ * opened (the slow part of a long grab). Pictures on dropped views go too.
+ * Never mutates its input.
+ */
+export function trimBrowseTranscript(messages: AgentMessage[]): AgentMessage[] {
 	let kept = 0;
 	const out = [...messages];
 	for (let i = out.length - 1; i >= 0; i--) {
 		const message = out[i] as { role?: string; content?: unknown };
 		if (message.role !== "toolResult" || !Array.isArray(message.content)) continue;
-		if (!message.content.some((part: { type?: string }) => part.type === "image")) continue;
-		if (kept < PICTURES_KEPT) { kept++; continue; }
-		out[i] = { ...message, content: message.content.map((part: { type?: string }) => part.type === "image" ? { type: "text", text: DROPPED_PICTURE } : part) } as AgentMessage;
+		const outcome = pageViewOutcome(messageText(message.content));
+		if (outcome === null) continue;
+		if (kept < PAGES_KEPT) { kept++; continue; }
+		const text = outcome ? `${outcome}\n\n${DROPPED_PAGE}` : DROPPED_PAGE;
+		out[i] = { ...message, content: [{ type: "text", text }] } as AgentMessage;
 	}
 	return out;
 }
@@ -449,7 +473,7 @@ export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunO
 			onUsage: opts.onUsage,
 			chatId: opts.chatId,
 			shouldStop: () => state.report !== null,
-			transformContext: async (messages) => dropOldPictures(messages),
+			transformContext: async (messages) => trimBrowseTranscript(messages),
 		});
 		const report = (state.report ?? text).trim();
 		if (!report) throw new Error("the browsing agent finished without a report");
