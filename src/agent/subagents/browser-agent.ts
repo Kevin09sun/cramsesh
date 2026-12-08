@@ -37,7 +37,7 @@ How to work:
 5. When you find material the goal asks for, save it. If the goal wants a unit, chapter or topic and the class keeps it in a folder, save that folder with one save_folder instead of its files one by one. Use save_file for single files and save_problems for problems. Save a document from its link; you never need to open it first. Save only what serves the goal.
 6. The first time you find a class, or when its pages have moved, call propose_map with where its materials live.
 {{EBOOK_STEP}}
-8. If you need the learner (a sign-in, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
+8. When Google's sign-in page shows the accounts, pick the account already signed in here (click it, or Continue) and never type a password. If you need the learner for anything else (a password, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
 9. Stop when you have what the goal asks for, when you have checked the likely places and it is not there, or when you run out of steps.
 
 Finish with done: a short report for the tutor: what you found, with page titles and links and the text of any problems or key content it needs; what you saved; where it lives; and what you could not reach, and why. List as saved only files a save action confirmed.`;
@@ -142,20 +142,44 @@ function logOutcome(output: ToolOutput): string {
 	return shorten(text.split("\n\n")[0]!.trim(), LOG_OUTCOME_CHARS);
 }
 
-/** Page pictures kept in the agent's transcript; older ones are dropped to keep long e-book runs fast. */
-export const PICTURES_KEPT = 2;
-const DROPPED_PICTURE = "(An earlier page picture, removed to save room.)";
+/** Whole page views kept in the transcript; older ones are reduced to their outcome line. */
+export const PAGES_KEPT = 2;
+const DROPPED_PAGE = "(An earlier page view, removed to save room — take a snapshot if you need it again.)";
 
-/** The transcript with every page picture but the latest PICTURES_KEPT replaced by a short note. Never mutates its input. */
-export function dropOldPictures(messages: AgentMessage[]): AgentMessage[] {
+/** The outcome line before a page view ("Opened … — https://…"), or null when the text holds no page view. */
+function pageViewOutcome(text: string): string | null {
+	if (text.startsWith("Title: ")) return "";
+	const at = text.indexOf("\n\nTitle: ");
+	return at >= 0 ? text.slice(0, at).trim() : null;
+}
+
+function messageText(content: unknown[]): string {
+	return content
+		.filter((part): part is { type: "text"; text: string } => {
+			const value = part as { type?: string; text?: unknown };
+			return value.type === "text" && typeof value.text === "string";
+		})
+		.map((part) => part.text)
+		.join("");
+}
+
+/**
+ * The transcript with all but the latest PAGES_KEPT page views reduced to the
+ * action's outcome line: a run's context no longer grows with every page it
+ * opened (the slow part of a long grab). Pictures on dropped views go too.
+ * Never mutates its input.
+ */
+export function trimBrowseTranscript(messages: AgentMessage[]): AgentMessage[] {
 	let kept = 0;
 	const out = [...messages];
 	for (let i = out.length - 1; i >= 0; i--) {
 		const message = out[i] as { role?: string; content?: unknown };
 		if (message.role !== "toolResult" || !Array.isArray(message.content)) continue;
-		if (!message.content.some((part: { type?: string }) => part.type === "image")) continue;
-		if (kept < PICTURES_KEPT) { kept++; continue; }
-		out[i] = { ...message, content: message.content.map((part: { type?: string }) => part.type === "image" ? { type: "text", text: DROPPED_PICTURE } : part) } as AgentMessage;
+		const outcome = pageViewOutcome(messageText(message.content));
+		if (outcome === null) continue;
+		if (kept < PAGES_KEPT) { kept++; continue; }
+		const text = outcome ? `${outcome}\n\n${DROPPED_PAGE}` : DROPPED_PAGE;
+		out[i] = { ...message, content: [{ type: "text", text }] } as AgentMessage;
 	}
 	return out;
 }
@@ -449,7 +473,7 @@ export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunO
 			onUsage: opts.onUsage,
 			chatId: opts.chatId,
 			shouldStop: () => state.report !== null,
-			transformContext: async (messages) => dropOldPictures(messages),
+			transformContext: async (messages) => trimBrowseTranscript(messages),
 		});
 		const report = (state.report ?? text).trim();
 		if (!report) throw new Error("the browsing agent finished without a report");

@@ -39,7 +39,7 @@ export interface SubagentRunOptions {
 	onToolStart?: (toolName: string, args: unknown) => void;
 	/** Per completed assistant message (extraction's step log). */
 	onAssistantMessage?: (message: AssistantMessage, step: number) => void;
-	/** Reshape the transcript before each model call (browsing: drop old page pictures). Must not throw. */
+	/** Reshape the transcript before each model call (browsing: drop old page views). Must not throw. */
 	transformContext?: (messages: AgentMessage[]) => Promise<AgentMessage[]>;
 	/** Extra stop rule (extractor: stop after a clean submit). */
 	shouldStop?: (message: AssistantMessage, toolResults: ToolResultMessage[]) => boolean;

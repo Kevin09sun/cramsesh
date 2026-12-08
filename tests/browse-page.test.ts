@@ -520,7 +520,7 @@ test("snapshot attaches a viewport screenshot only when the text is sparse, and 
 	assert.equal(sparse.text, "Hi");
 	assert.equal(sparse.screenshot, "ZmFrZS1qcGVn");
 	const shot = connection.sentOf("Page.captureScreenshot").at(-1);
-	assert.deepEqual(shot?.params, { format: "jpeg", quality: 60 });
+	assert.deepEqual(shot?.params, { format: "jpeg", quality: 60, optimizeForSpeed: true });
 
 	connection.axNodes = [
 		ax("RootWebArea", "Big", { id: "root2", children: ["huge"] }),
@@ -1178,7 +1178,7 @@ test("aborting the run rejects a waiting action with BrowseStopped", async () =>
 	assertNoRuntimeEnable(connection);
 });
 
-test("askLearner sets waitingFor and only shows the window for passkey reasons", async () => {
+test("askLearner sets waitingFor, shows the real window for every reason, and parks it again on hand-back", async () => {
 	const connection = makeConnection();
 	const browser = await start(connection);
 
@@ -1188,20 +1188,22 @@ test("askLearner sets waitingFor and only shows the window for passkey reasons",
 	let status = await browserDriver().status();
 	assert.equal(status.controller, "owner");
 	assert.equal(status.agent?.waitingFor, "Please approve the passkey prompt on your screen.");
-	assert.ok(connection.sentOf("Browser.setWindowBounds").length > parked, "a passkey reason shows the real window");
+	const shownForPasskey = connection.sentOf("Browser.setWindowBounds").length;
+	assert.ok(shownForPasskey > parked, "a passkey reason shows the real window");
 
 	browserDriver().setController("agent");
 	await passkey;
 	status = await browserDriver().status();
 	assert.equal(status.controller, "agent");
 	assert.equal(status.agent?.waitingFor, null);
+	assert.ok(connection.sentOf("Browser.setWindowBounds").length > shownForPasskey, "hand-back parks the window again");
 
-	const shown = connection.sentOf("Browser.setWindowBounds").length;
+	const beforePlain = connection.sentOf("Browser.setWindowBounds").length;
 	const plain = browser.askLearner("Sign in on this page, then hand back.");
 	await settle(10);
 	status = await browserDriver().status();
 	assert.equal(status.agent?.waitingFor, "Sign in on this page, then hand back.");
-	assert.equal(connection.sentOf("Browser.setWindowBounds").length, shown, "a non-passkey reason leaves the window as it is");
+	assert.ok(connection.sentOf("Browser.setWindowBounds").length > beforePlain, "a sign-in reason shows the window too");
 
 	browserDriver().setController("agent");
 	await plain;
@@ -1405,4 +1407,84 @@ test("snapshot refuses an off-limits page it lands on", async () => {
 	const browser = await start(connection);
 	await assert.rejects(browser.snapshot(), BrowseRefusal);
 	assert.equal(connection.sentOf("Accessibility.getFullAXTree").length, 0, "the page is never read");
+});
+
+// ─── Google sign-in (owner decision 2026-12-08) ─────────────────────────────
+
+const SIGN_IN_URL = "https://accounts.google.com/v3/signin/accountchooser?continue=x";
+
+function signInConnection(): FakeConnection {
+	const connection = makeConnection([pageTarget("t1", "Sign in - Google Accounts", SIGN_IN_URL)]);
+	connection.axNodes = [
+		ax("RootWebArea", "Sign in", { id: "root", children: ["heading", "acct", "other", "box"] }),
+		ax("StaticText", "Choose an account to continue to Canvas", { id: "heading", parent: "root" }),
+		ax("link", "Kevin Sun kevinsun@school.example", { id: "acct", parent: "root", backend: 401 }),
+		ax("button", "Use another account", { id: "other", parent: "root", backend: 402 }),
+		ax("textbox", "Email or phone", { id: "box", parent: "root", backend: 403 }),
+	];
+	connection.domNodes.set(401, { nodeName: "DIV", attributes: [] });
+	connection.domNodes.set(402, { nodeName: "BUTTON", attributes: [] });
+	connection.domNodes.set(403, { nodeName: "INPUT", attributes: ["type", "text"] });
+	connection.quads.set(401, [[10, 10, 90, 10, 90, 30, 10, 30]]);
+	return connection;
+}
+
+test("a Google sign-in page lists its accounts but never its text or picture", async () => {
+	const connection = signInConnection();
+	const browser = await start(connection);
+	const snap = await browser.snapshot();
+	assert.match(snap.text, /^\(Google sign-in page/);
+	assert.equal(snap.screenshot, undefined);
+	assert.equal(connection.sentOf("Page.captureScreenshot").length, 0, "the page picture is never captured");
+	assert.deepEqual(snap.elements.map((element) => element.name), ["Kevin Sun kevinsun@school.example", "Use another account", "Email or phone"]);
+	assertNoRuntimeEnable(connection);
+});
+
+test("on the account chooser the agent may pick the account, and only that", async () => {
+	const connection = signInConnection();
+	const browser = await start(connection);
+	const snap = await browser.snapshot();
+	const account = elementBy(snap, "Kevin Sun kevinsun@school.example");
+	const other = elementBy(snap, "Use another account");
+
+	const outcome = await browser.click(account.ref);
+	assert.match(outcome, /^Clicked "Kevin Sun kevinsun@school.example"/);
+	assert.ok(connection.sentOf("Runtime.evaluate").some((entry) => String(entry.params.expression).includes("__cramseshAgentAllowSubmitOnce = true")), "the sign-in click passes the submit blocker");
+	assert.equal(connection.allowSubmitOnce, false, "the allowance is one-shot");
+	await assert.rejects(browser.click(other.ref), (error: unknown) => error instanceof BrowseRefusal && /isn't picking the signed-in account/.test(error.message));
+});
+
+test("the agent may open the account chooser, never a Google password challenge", async () => {
+	const connection = makeConnection();
+	const browser = await start(connection);
+	assert.match(await browser.open("https://accounts.google.com/v3/signin/accountchooser?continue=x"), /^Opened /);
+	await assert.rejects(browser.open("https://accounts.google.com/v3/signin/challenge/pwd?continue=x"), BrowseRefusal);
+	const navigations = connection.sentOf("Page.navigate").filter((entry) => String(entry.params.url).includes("accounts.google.com"));
+	assert.equal(navigations.length, 1);
+});
+
+test("typing on a Google sign-in page is refused", async () => {
+	const connection = signInConnection();
+	const browser = await start(connection);
+	const snap = await browser.snapshot();
+	const box = elementBy(snap, "Email or phone");
+	await assert.rejects(browser.typeIn(box.ref, "kevin@school.example"), (error: unknown) => error instanceof BrowseRefusal && /pick the account instead/.test(error.message));
+	assert.equal(connection.sentOf("Input.insertText").length, 0);
+});
+
+test("the submit blocker is off while the learner drives and back on after hand-back", async () => {
+	const connection = makeConnection();
+	await start(connection);
+	assert.equal(connection.blockerFlag, true, "the agent's blocker starts on");
+
+	browserDriver().setController("owner");
+	await settle(10);
+	assert.equal(connection.blockerFlag, false, "the learner's sign-in form is not blocked");
+	assert.ok(connection.sentOf("Page.removeScriptToEvaluateOnNewDocument").length > 0, "new pages get no blocker while the learner drives");
+
+	browserDriver().setController("agent");
+	await settle(10);
+	assert.equal(connection.blockerFlag, true, "the blocker is back");
+	assert.ok(connection.sentOf("Page.addScriptToEvaluateOnNewDocument").length >= 2, "the script is installed again");
+	assertNoRuntimeEnable(connection);
 });
