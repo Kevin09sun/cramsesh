@@ -326,7 +326,8 @@ export function resetProgress(sections: TestSection[]): TestSection[] {
 		points: section.points.map((point) =>
 			rollUpPoint({
 				...point,
-				items: point.items.map(({ fixedIn: _fixedIn, ...item }) => ({ ...item, status: "unchecked", history: [] })),
+				// Rebuilt from the plan fields only, so no progress field survives.
+				items: point.items.map((item) => ({ id: item.id, text: item.text, status: "unchecked", history: [] })),
 			}),
 		),
 	}));
