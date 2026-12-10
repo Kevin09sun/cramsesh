@@ -175,6 +175,53 @@ describe("promoteIntoDraft — one-click promote of a left-out item", () => {
 });
 
 describe("applyAdditions — accepted re-sweep points", () => {
+	it("appends new facts to an existing question-type point instead of duplicating it", () => {
+		const history = [{ at: "2026-11-09T00:00:00.000Z", chatId: "c1", result: "correct" as const }];
+		const sections: TestSection[] = [
+			section("s1", "Question types", [
+				point({
+					id: "p1",
+					text: "Define the terms",
+					source: "a.pdf p. 1",
+					status: "solid",
+					history,
+					items: [{ id: "p1-1", text: "Osmosis", status: "solid", history }],
+				}),
+			]),
+		];
+
+		const accepted: PlanDraftSection[] = [
+			{
+				title: "Question types",
+				points: [
+					{
+						text: " Define the terms ",
+						source: "b.pdf p. 2",
+						items: [{ text: "Osmosis" }, { text: "Diffusion" }],
+					},
+				],
+			},
+		];
+		let n = 0;
+		const newId = () => `gen-${++n}`;
+
+		const next = applyAdditions(sections, accepted, newId);
+
+		assert.equal(next[0]!.points.length, 1, "the question type stays one point");
+		const merged = next[0]!.points[0]!;
+		assert.equal(merged.id, "p1");
+		assert.deepEqual(
+			merged.items.map((item) => item.text),
+			["Osmosis", "Diffusion"],
+			"the already-covered fact is not repeated",
+		);
+		assert.equal(merged.items[0]!.status, "solid", "existing progress is kept");
+		assert.equal(merged.items[1]!.status, "unchecked");
+		assert.equal(merged.status, "unchecked", "an unchecked new fact reopens the point");
+		assert.equal(merged.source, "a.pdf p. 1 · b.pdf p. 2", "the new page joins the point's source");
+		assert.deepEqual(merged.history, history, "existing history survives");
+	});
+
 	it("keeps existing points byte-identical and appends unchecked points", () => {
 		const history = [{ at: "2026-11-09T00:00:00.000Z", chatId: "c1", result: "correct" as const }];
 		const sections: TestSection[] = [

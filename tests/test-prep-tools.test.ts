@@ -304,6 +304,21 @@ describe("propose_plan", () => {
 		assert.match((result.content[0] as { text: string }).text, /review/i);
 	});
 
+	it("REFUSES a first proposal split into topic sections without saving", async () => {
+		const { tests, calls } = fakeTests(recordOf({ sections: [] }));
+		const tool = testPrepTools(ctxOf(tests)).propose_plan!;
+		const result = await tool.execute("call_plan", {
+			sections: [
+				{ title: "Cells", points: [{ text: "Define", source: "slides 4", items: [{ text: "Diffusion" }] }] },
+				{ title: "Genetics", points: [{ text: "Match", source: "slides 5", items: [{ text: "Allele" }] }] },
+			],
+		} as never);
+
+		assert.equal(result.isError, true);
+		assert.match((result.details as { problems: string[] }).problems[0]!, /ONE section/);
+		assert.equal(calls.savePlan.length, 0, "a topic-split first plan is never saved");
+	});
+
 	it("stays available after confirmation (the learner may ask for changes)", async () => {
 		const { tests, calls } = fakeTests(recordOf({ planConfirmed: true }));
 		const tool = testPrepTools(ctxOf(tests)).propose_plan!;

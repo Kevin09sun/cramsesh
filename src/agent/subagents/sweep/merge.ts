@@ -1,14 +1,15 @@
 /**
  * Test-material sweep, stage 3 (Task 5) — merge every extracted candidate
- * into one plan: sections of points (each with its checklist of items) plus
- * a Left out list.
+ * into one plan: ONE "Question types" section of points (each with its
+ * checklist of items) plus a Left out list.
  *
  * The product owner's rule: one point for every kind of question that can be
- * asked on the test — no noise — with every testable fact named as an item on
- * the point that asks about it. The strong merger model reads all candidates
- * at once; when that input is pathologically large (> 150k chars serialized)
- * it is first deduped by fact text, then merged per source file and the group
- * outputs are concatenated by section title.
+ * asked on the test — across the whole material, never per topic — with every
+ * testable fact named as an item on the point that asks about it. The strong
+ * merger model reads all candidates at once; when that input is
+ * pathologically large (> 150k chars serialized) it is first deduped by fact
+ * text, then merged per source file and the group outputs are concatenated
+ * by section title.
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
@@ -45,7 +46,7 @@ export const MERGE_MAX_CHARS = 150_000;
 const planSchema = Type.Object({
 	sections: Type.Array(
 		Type.Object({
-			title: Type.String({ description: "The section heading." }),
+			title: Type.String({ description: "The section heading: always \"Question types\"." }),
 			points: Type.Array(
 				Type.Object({
 					text: Type.String({
@@ -63,7 +64,7 @@ const planSchema = Type.Object({
 				}),
 			),
 		}),
-		{ description: "Plan sections. May be empty on a re-sweep that adds nothing." },
+		{ description: "The plan's one \"Question types\" section. May be empty on a re-sweep that adds nothing." },
 	),
 	leftOut: Type.Array(
 		Type.Object({
@@ -124,7 +125,7 @@ function mergePrompt(input: MergeInput): string {
 		"",
 		"=== TEST OUTLINE / REVIEW SHEET (full text) ===",
 		input.outline.trim() === ""
-			? "(none — choose coherent topic headings from the material)"
+			? "(none — derive the question types from the material itself)"
 			: input.outline,
 		"",
 		"=== EXISTING POINTS (never re-propose these) ===",
@@ -139,9 +140,18 @@ function mergePrompt(input: MergeInput): string {
 
 /** Load-bearing "at least one section" rule is skipped where an
  *  addition-free plan is legitimate: re-sweeps, and each source-file bucket
- *  of an overflow merge (a bucket may be entirely noise). */
-function submissionProblem(sections: PlanDraftSection[], allowEmpty: boolean): string | null {
+ *  of an overflow merge (a bucket may be entirely noise). A first sweep must
+ *  come back as exactly one "Question types" section: the plan's points are
+ *  question archetypes, never topics. */
+function submissionProblem(
+	sections: PlanDraftSection[],
+	allowEmpty: boolean,
+	singleSection: boolean,
+): string | null {
 	if (allowEmpty && sections.length === 0) return null;
+	if (singleSection && sections.length > 1) {
+		return "a first sweep must be ONE section titled \"Question types\", not one section per topic";
+	}
 	const problems = planProblems(sections);
 	return problems.length > 0 ? problems.join("; ") : null;
 }
@@ -155,9 +165,9 @@ async function mergeOnce(
 		role: "sweepMerger",
 		toolName: "submit_plan",
 		toolDescription:
-			"Submit the merged study plan: sections of points, each with a checklist of every fact it covers, and " +
-			"a Left out list of noise. One point per question type, each with a checklist of every fact it covers; " +
-			"noise goes to Left out with a reason.",
+			"Submit the merged study plan: ONE \"Question types\" section of points, each a kind of question with " +
+			"a checklist of every fact it covers, and a Left out list of noise. One point per question type across " +
+			"the whole material; noise goes to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_MERGER_SYSTEM,
@@ -166,7 +176,8 @@ async function mergeOnce(
 		signal: opts.signal,
 		onStep: (usage) => opts.onUsage(usage),
 		neverSubmitted: "the merger never submitted a plan",
-		validate: (submission) => submissionProblem(submission.sections, allowEmptySections),
+		validate: (submission) =>
+			submissionProblem(submission.sections, allowEmptySections, input.existingPoints.length === 0),
 	});
 
 	return { sections: value.sections, leftOut: value.leftOut };
@@ -329,9 +340,9 @@ async function reconcileOutputs(
 		toolName: "submit_plan",
 		toolDescription:
 			"Submit the reconciled plan: merge duplicate question types and their checklist items across the " +
-			"partial plans into one point (best source citation), keep section titles coherent, and never drop a " +
-			"point except into Left out with a reason. One point per question type, each with a checklist of every " +
-			"fact it covers; noise goes to Left out with a reason.",
+			"partial plans into one point (best source citation) inside ONE \"Question types\" section, and never " +
+			"drop a point except into Left out with a reason. One point per question type across the whole " +
+			"material, each with a checklist of every fact it covers; noise goes to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_RECONCILE_SYSTEM,
@@ -341,7 +352,11 @@ async function reconcileOutputs(
 		onStep: (usage) => opts.onUsage(usage),
 		neverSubmitted: "the merger never submitted a reconciled plan",
 		validate: (submission) =>
-			submissionProblem(submission.sections, input.existingPoints.length > 0),
+			submissionProblem(
+				submission.sections,
+				input.existingPoints.length > 0,
+				input.existingPoints.length === 0,
+			),
 	});
 	return { sections: value.sections, leftOut: value.leftOut };
 }
@@ -371,13 +386,21 @@ export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Pr
 
 	if (outputs.length <= 1) {
 		const combined = outputs[0] ?? { sections: [], leftOut: [] };
-		const problem = submissionProblem(combined.sections, input.existingPoints.length > 0);
+		const problem = submissionProblem(
+			combined.sections,
+			input.existingPoints.length > 0,
+			input.existingPoints.length === 0,
+		);
 		if (problem) throw new Error(`the merged plan is not usable: ${problem}`);
 		return combined;
 	}
 
 	const reconciled = await reconcileOutputs(outputs, input, opts);
-	const problem = submissionProblem(reconciled.sections, input.existingPoints.length > 0);
+	const problem = submissionProblem(
+		reconciled.sections,
+		input.existingPoints.length > 0,
+		input.existingPoints.length === 0,
+	);
 	if (problem) throw new Error(`the merged plan is not usable: ${problem}`);
 	return reconciled;
 }

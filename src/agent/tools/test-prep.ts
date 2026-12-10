@@ -150,15 +150,15 @@ const planSectionInputObject = Type.Object({
 				"Optional. An unchanged section is matched by title (trimmed) without an id; pass ids only when you know them.",
 		}),
 	),
-	title: Type.String({ description: "REQUIRED — the section heading." }),
+	title: Type.String({ description: "REQUIRED — the section heading: always \"Question types\"." }),
 	points: Type.Array(planPointInputObject, {
-		description: "REQUIRED — the individual items this section covers (at least one).",
+		description: "REQUIRED — the points of this section (at least one).",
 	}),
 });
 
 export const proposePlanInputObject = Type.Object({
 	sections: Type.Array(planSectionInputObject, {
-		description: "REQUIRED — sections, each with the individual points the test covers.",
+		description: "REQUIRED — the plan's single \"Question types\" section.",
 	}),
 });
 
@@ -169,10 +169,10 @@ function proposePlanTool(ctx: TestPrepToolContext): AgentTool<typeof proposePlan
 		name: "propose_plan",
 		label: "propose_plan",
 		description:
-			"Propose (or revise) the test plan for learner review: sections, each holding " +
-			"one point per kind of question the test asks, each with a checklist of every item it must cover — " +
-			"every testable fact is an item somewhere, so nothing is skipped — every point carrying the file and " +
-			"page or slide it came from. " +
+			"Propose (or revise) the test plan for learner review: ONE \"Question types\" section holding " +
+			"one point per kind of question the test asks across the whole material, each with a checklist of " +
+			"every item it must cover — every testable fact is an item somewhere, so nothing is skipped — every " +
+			"point carrying the file and page or slide it came from. " +
 			"Validates that every section has a title and at least one point, and that every point has text, a " +
 			"source and at least one checklist item. Saves the plan UNCONFIRMED and ends your move: say nothing " +
 			"further that assumes scope, wait for the learner to review and confirm. Call it again whenever the " +
@@ -186,7 +186,15 @@ function proposePlanTool(ctx: TestPrepToolContext): AgentTool<typeof proposePlan
 			if (problems.length > 0) return invalidInputResult("propose_plan", problems);
 			// A missing test is an input problem, not a crash: the store's
 			// loadOrThrow would throw out of the tool.
-			if (!ctx.tests.get(ctx.testId)) return invalidInputResult("propose_plan", ["test not found"]);
+			const record = ctx.tests.get(ctx.testId);
+			if (!record) return invalidInputResult("propose_plan", ["test not found"]);
+			// A plan starts as ONE section of question-type points. Revisions
+			// of a plan stored before that shape may still carry its sections.
+			if (record.sections.length === 0 && input.sections.length > 1) {
+				return invalidInputResult("propose_plan", [
+					"a new test plan is ONE section titled \"Question types\", not one section per topic",
+				]);
+			}
 			const saved = ctx.tests.savePlan(ctx.testId, input.sections, false);
 			const points = saved.sections.reduce((total, section) => total + section.points.length, 0);
 			const items = saved.sections.reduce(

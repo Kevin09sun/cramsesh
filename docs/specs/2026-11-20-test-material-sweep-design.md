@@ -2,6 +2,12 @@
 
 Date: 2026-11-20 · Status: draft for owner approval
 
+> **Amended 2026-12-10 (owner, issue #57):** the plan is now ONE "Question
+> types" section holding one point per kind of question across the whole
+> material, never one point per topic and never one point per fact. Must-know
+> facts stay as checklist items on their kind's point. The granularity below
+> (one point per archetype *and* one point per must-know fact) is historical.
+
 ## Intent
 
 Test mode's plan must cover **everything the test could ask** from the learner's
