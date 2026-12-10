@@ -158,6 +158,51 @@ export function AnsweredCard({
 				</div>
 			)}
 
+			{/* Ask forms (issue #59): the learner's per-part answers, in form
+			    order — the question text above is the form's heading. */}
+			{answer.partAnswers && answer.partAnswers.length > 0 && (
+				<div className="mb-3 flex flex-col gap-2 text-sm" data-testid="answered-parts">
+					{answer.partAnswers.map((part, index) => (
+						<div key={index} className="rounded-lg border border-border/70 px-3 py-2">
+							<div className="text-xs font-medium text-muted-foreground">
+								<ToolContentResponse>{part.prompt}</ToolContentResponse>
+							</div>
+							<div className="mt-1 flex flex-wrap items-center gap-1.5">
+								{part.picks?.map((pick, pickIndex) => (
+									<span key={pickIndex} className="rounded bg-accent px-2 py-0.5">
+										<ToolContentResponse>{pick}</ToolContentResponse>
+									</span>
+								))}
+								{part.other && (
+									<span className="rounded bg-accent px-2 py-0.5">“<PathText text={part.other} />”</span>
+								)}
+								{part.text && (
+									<span className="whitespace-pre-wrap">“<PathText text={part.text} />”</span>
+								)}
+								{part.scale !== undefined && (
+									<span className="font-mono tabular-nums">{part.scale}/5</span>
+								)}
+								{part.cells && part.cells.length > 0 && (
+									<ul className="w-full list-disc pl-4">
+										{part.cells.map((cell, ci) => (
+											<li key={ci}>
+												<span className="text-muted-foreground">
+													{cell.row} / {cell.column}:{" "}
+												</span>
+												<PathText text={cell.value} />
+											</li>
+										))}
+									</ul>
+								)}
+								{!part.picks?.length && !part.other && !part.text && part.scale === undefined && !part.cells?.length && (
+									<span className="text-muted-foreground">—</span>
+								)}
+							</div>
+						</div>
+					))}
+				</div>
+			)}
+
 			{((answer.options?.length ?? 0) > 0 || answer.other) && (
 				<div className="flex flex-col gap-1.5 text-sm">
 					{answer.options?.map((opt) => {

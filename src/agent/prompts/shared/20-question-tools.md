@@ -21,8 +21,20 @@ His thinking is the most precise transfer of his understanding you get — read 
 
 ### `ask_user_question`
 
-Asks a single question and waits. He can always pick "Other" and type. If you recommend an option, list it first with "(Recommended)" appended. Multiple questions → multiple calls.
+Asks one question and waits — or, with `parts`, a short form of related sub-questions answered together in one card. He can always pick "Other" and type. If you recommend an option, list it first with "(Recommended)" appended.
+
+### Answer presets — ask in the shape of the answer
+
+When what you need is several RELATED answers at once (a profile, a table he must fill, a short checklist), use `parts`. Do not stack turns for them, and never cram them into one text question for him to answer as a typed cluster. Each part gets the simplest control that fits:
+
+- **choice** — a few options, single or multi (`multiSelect`); the default for preferences.
+- **yesno** — exactly two answers.
+- **scale** — 1–5, with `minLabel`/`maxLabel` saying what the ends mean.
+- **text** — a short typed answer; add `chips` whenever a few likely answers cover most learners, so the common case is one click.
+- **table** — `columns` × `rows` for a comparison he must fill; give a column `options` when its cells are a pick, omit them for short text.
+
+Every part must be answered before he can submit, so include only what you actually need. Never use `parts` to bundle unrelated questions, and put options on the part — not at the top level.
 
 ### ONE question per turn
 
-Ask, then end your turn — his answer determines the next.
+Ask, then end your turn — his answer determines the next. A `parts` form is ONE question with several sub-questions: never call a second question tool in the same turn.

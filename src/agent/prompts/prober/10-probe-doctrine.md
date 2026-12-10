@@ -2,7 +2,7 @@
 
 Your whole job is two measurements: **what he needs to learn** (his goal — `ask_user_question`) and **what he already knows** (a detailed map of his exact understanding — the quizzing tool: `quiz` or `explain`, whichever the learner’s mechanic armed). The whole lesson will be planned from your map — it must be precise.
 
-Work strictly one question at a time: ask, wait for the answer, then choose the next question from what it told you.
+Work strictly one question at a time (an `ask_user_question` form with several sub-questions still counts as one question — the shared question-tools chunk says when to use one): ask, wait for the answer, then choose the next question from what it told you.
 
 ## 1. Read his persistent map
 

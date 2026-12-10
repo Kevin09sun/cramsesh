@@ -8,6 +8,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { PathInput } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { FrqGenQuestionForm, FrqQuestion } from "@/components/ap/frq-question";
+import { AskPartsForm } from "@/components/ask-parts-form";
 import { QuestionFigure } from "@/components/ap/question-figure";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
@@ -36,6 +37,7 @@ import {
 	type ApFrqGenToolInput,
 	type ApFrqToolInput,
 	type ApMcqToolInput,
+	type AskPartInput,
 	type AskToolInput,
 	type DockSelection,
 	type ExplainToolInput,
@@ -242,6 +244,21 @@ export function QuestionDock({
 						toolCallId={toolCallId}
 						chatId={chatId}
 						question={apFrqGenDisplay(parsed as ApFrqGenToolInput)}
+						onSubmit={onSubmit}
+						initialDraft={initialDraft}
+						onSaveDraft={onSaveDraft}
+						onEscape={onEscape}
+						dictationClaim={dictationClaim}
+						compactionRunning={compactionRunning}
+					/>
+				) : canonical === "ask_user_question" && ((parsed as AskToolInput).parts?.length ?? 0) > 0 ? (
+					// Issue #59: a multi-part form. The shared selection/dock
+					// machine below is single-question shaped; the form owns
+					// its own per-part controls and one Submit (the collapsed
+					// bar above still teases the heading).
+					<AskPartsForm
+						toolCallId={toolCallId}
+						input={parsed as AskToolInput & { parts: AskPartInput[] }}
 						onSubmit={onSubmit}
 						initialDraft={initialDraft}
 						onSaveDraft={onSaveDraft}

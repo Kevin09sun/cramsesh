@@ -2,8 +2,9 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult, serverExecute } from "./tool-execute.ts";
 import {
+	askInputProblems,
 	askInputSchema,
-	askOptionProblems,
+	healAskPartOptions,
 	explainInputBase,
 	explainInputObject,
 	explainInputProblems,
@@ -71,11 +72,14 @@ export type { ProbeDoneContext } from "./tools/probe.ts";
 function prepareQuestionArguments<T extends object>(args: unknown): T {
 	if (args && typeof args === "object" && !Array.isArray(args)) {
 		const o = args as { options?: unknown };
+		let prepared: Record<string, unknown> = o as Record<string, unknown>;
 		if (typeof o.options === "string") {
 			const parsed = parseOptionsIfString(o.options);
-			if (parsed !== o.options) return { ...o, options: parsed } as T;
+			if (parsed !== o.options) prepared = { ...o, options: parsed };
 		}
-		return o as T;
+		// Ask forms carry their own options lists (issue #59) — same wobble,
+		// same pre-validation heal.
+		return healAskPartOptions(prepared) as T;
 	}
 	return args as T;
 }
@@ -84,15 +88,20 @@ export const askUserQuestionTool: AgentTool<typeof askInputSchema> = {
 	name: "ask_user_question",
 	label: "ask_user_question",
 	description:
-		"Ask the learner a single question and pause until they answer. NOT graded — there is no correct answer. " +
+		"Ask the learner a question — or a short form of 2+ related sub-questions answered together — and pause " +
+		"until they answer. NOT graded — there is no correct answer. " +
 		"Use when requirements are ambiguous, preferences are needed, a decision would materially affect the lesson, " +
-		"or you need an open-ended response. ONE question per turn: call a single ask_user_question, then end your " +
-		"turn — his answer determines the next.",
+		"or you need an open-ended response. A single question: give `options` for multiple choice, or omit them " +
+		"for free text. When the learner must give several related answers at once (a profile, a table to fill, a " +
+		"checklist), set `parts` instead — one entry per sub-question, each with its own preset control " +
+		"(choice, yesno, scale 1–5, text with optional quick-pick chips, or table); the learner answers all of them " +
+		"in one card and submits once. ONE question per turn: call a single ask_user_question (a parts form counts " +
+		"as one question), then end your turn — his answer determines the next.",
 	parameters: askInputSchema,
 	prepareArguments: prepareQuestionArguments,
 	executionMode: "sequential",
 	execute: async (_toolCallId, input) => {
-		const problems = askOptionProblems(input.options ?? []);
+		const problems = askInputProblems(input);
 		if (problems.length > 0) return invalidInputResult("ask_user_question", problems);
 		return questionResult();
 	},

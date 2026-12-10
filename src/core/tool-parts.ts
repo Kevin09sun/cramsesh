@@ -29,7 +29,7 @@
 
 import { Value } from "typebox/value";
 import type { TSchema } from "typebox";
-import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, apMcqInputObject, apMcqInputProblems, apFrqInputObject, apFrqGenInputObject, apFrqGenInputProblems, type AskToolInput, type QuizToolInput, type ExplainToolInput, type ApMcqToolInput, type ApFrqToolInput, type ApFrqGenToolInput } from "./question-core.ts";
+import { quizDisplayInputSchema, askInputSchema, askInputProblems, healAskPartOptions, quizInputProblems, explainInputProblems, explainDisplayInputSchema, apMcqInputObject, apMcqInputProblems, apFrqInputObject, apFrqGenInputObject, apFrqGenInputProblems, type AskToolInput, type QuizToolInput, type ExplainToolInput, type ApMcqToolInput, type ApFrqToolInput, type ApFrqGenToolInput } from "./question-core.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
 
@@ -89,14 +89,16 @@ export function parseQuizInput(input: unknown): QuizToolInput | undefined {
 
 /**
  * Ask parse for DISPLAY: the full ask schema (options optional — free-text
- * mode is the options-less shape), plus the option-sanity refinement the
- * boundary enforced (askOptionProblems — duplicate values break the dock's
- * keying, so they parse to undefined exactly like the zod seam did).
+ * mode is the options-less shape; `parts` is the multi-part form), plus the
+ * authoring refinement the boundary enforced (askInputProblems — top-level
+ * option sanity and each part's preset requirements, so an unrenderable form
+ * parses to undefined exactly like the zod seam did).
  */
 export function parseAskInput(input: unknown): AskToolInput | undefined {
-	const cleaned = boundaryParse<AskToolInput>(askInputSchema, healEncodedArguments(input, askInputSchema));
+	const healed = healAskPartOptions(healEncodedArguments(input, askInputSchema));
+	const cleaned = boundaryParse<AskToolInput>(askInputSchema, healed);
 	if (!cleaned) return undefined;
-	if (askOptionProblems(cleaned.options ?? []).length > 0) return undefined;
+	if (askInputProblems(cleaned).length > 0) return undefined;
 	return cleaned;
 }
 
