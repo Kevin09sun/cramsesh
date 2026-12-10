@@ -673,6 +673,12 @@ export async function runSweep(
 				engine: deps.engines.merger,
 				signal: deps.signal,
 				onUsage: (usage) => deps.onUsage?.("sweepMerger", usage),
+				onProgress: (step) =>
+					activity(
+						step === "joining"
+							? "Building the plan: joining the parts"
+							: `Building the plan: part ${step.part} of ${step.total}`,
+					),
 			});
 
 		activity("Building the plan");
