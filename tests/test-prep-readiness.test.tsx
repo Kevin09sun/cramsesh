@@ -180,7 +180,18 @@ async function mount(
 		if (url === "/api/chats" && method === "POST") return Response.json({ id: "chat_new", testId: "test_1" });
 		if (url === "/api/tests/test_1/plan" && method === "PUT") {
 			const draft = (body as { sections: TestRecord["sections"]; confirm: boolean });
-			current = { ...current, sections: draft.sections, planConfirmed: draft.confirm ? true : current.planConfirmed };
+			// The real route answers a full record: every item carries a status
+			// and an answer history, new ones starting empty.
+			const sections = draft.sections.map((section) => ({
+				...section,
+				points: section.points.map((point) => ({
+					...point,
+					status: point.status ?? "unchecked",
+					history: point.history ?? [],
+					items: point.items.map((item) => ({ ...item, status: item.status ?? "unchecked", history: item.history ?? [] })),
+				})),
+			}));
+			current = { ...current, sections, planConfirmed: draft.confirm ? true : current.planConfirmed };
 			return Response.json(current);
 		}
 		if (url === "/api/tests/test_1/sweep" && method === "GET") {
@@ -203,6 +214,21 @@ async function mount(
 				},
 			};
 			return Response.json(reply.body ?? { started: true }, { status: reply.status });
+		}
+		if (url === "/api/tests/test_1/reset" && method === "POST") {
+			current = {
+				...current,
+				sections: current.sections.map((section) => ({
+					...section,
+					points: section.points.map((point) => ({
+						...point,
+						status: "unchecked" as const,
+						history: [],
+						items: point.items.map((item) => ({ ...item, status: "unchecked" as const, history: [] })),
+					})),
+				})),
+			};
+			return Response.json(current);
 		}
 		if (url === "/api/tests/test_1/additions" && method === "POST") {
 			current = { ...current, pendingAdditions: undefined };
@@ -287,6 +313,48 @@ test("clicking a section expands its points with status badges", async () => {
 		document.querySelector<HTMLButtonElement>('[data-testid="readiness-section-section_1"]')?.getAttribute("aria-expanded"),
 		"true",
 	);
+});
+
+/** The base record with one answer on record, so Reset progress shows. */
+function answered(): TestRecord {
+	const base = record();
+	const [first, ...rest] = base.sections[0]!.points;
+	const attempt = { at: "2026-11-10T13:00:00.000Z", chatId: "chat_0", result: "correct" as const };
+	return {
+		...base,
+		sections: [
+			{
+				...base.sections[0]!,
+				points: [{ ...first!, history: [attempt], items: [{ ...first!.items[0]!, history: [attempt] }] }, ...rest],
+			},
+		],
+	};
+}
+
+test("Reset progress is hidden until an answer is recorded", async () => {
+	await mount();
+	assert.equal(document.querySelector('[data-testid="reset-progress"]'), null);
+});
+
+test("Reset progress asks inline; Cancel changes nothing", async () => {
+	const { seen } = await mount({ test: answered() });
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress"]')!.click());
+	assert.match(document.body.textContent ?? "", /Reset all 4 items\?/);
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress-cancel"]')!.click());
+	assert.ok(document.querySelector('[data-testid="reset-progress"]'), "back to the plain button");
+	assert.equal(seen.some((request) => request.url.endsWith("/reset")), false, "nothing was sent");
+});
+
+test("confirming Reset progress posts once and shows 0% with the button gone", async () => {
+	const { seen } = await mount({ test: answered() });
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress"]')!.click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress-confirm"]')!.click());
+	const posts = seen.filter((request) => request.url === "/api/tests/test_1/reset");
+	assert.equal(posts.length, 1);
+	assert.equal(posts[0]!.method, "POST");
+	assert.match(document.body.textContent ?? "", /0\/4 items solid/);
+	assert.equal(document.querySelector('[data-testid="reset-progress"]'), null, "nothing left to reset");
+	assert.equal(document.querySelector('[data-testid="reset-progress-confirm"]'), null);
 });
 
 test("Edit plan reuses the editor and saves with confirm:true", async () => {

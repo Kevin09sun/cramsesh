@@ -793,3 +793,60 @@ test("the three AP tools name their live activity", () => {
 	assert.equal(toolActivityLabel("propose_units"), "Proposing units and topics…");
 	assert.equal(toolActivityLabel("ap_progress"), "Checking progress…");
 });
+// ─── Reset progress ─────────────────────────────────────────────────────────
+
+test("Reset progress shows once a topic has an answer; confirming posts the course reset and keeps past-paper scores", async () => {
+	const attempt = { at: "2026-11-14T12:00:00.000Z", chatId: "chat_0", result: "correct" as const };
+	const base = apRecord();
+	const realAttempts = [{ questionId: "q1", chatId: "chat_0", at: attempt.at, parts: [] }];
+	const answered: ApCourseRecord = {
+		...base,
+		realAttempts,
+		sections: base.sections.map((section, index) =>
+			index === 0
+				? {
+						...section,
+						points: section.points.map((point, p) =>
+							p === 0 ? { ...point, history: [attempt], items: point.items.map((item) => ({ ...item, history: [attempt] })) } : point,
+						),
+					}
+				: section,
+		),
+	};
+	const seen: string[] = [];
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+		seen.push(`${init?.method ?? "GET"} ${url}`);
+		if (url === "/api/ap/ap_1/reset" && init?.method === "POST") {
+			return Response.json({
+				...answered,
+				sections: answered.sections.map((section) => ({
+					...section,
+					points: section.points.map((point) => ({
+						...point,
+						status: "unchecked",
+						history: [],
+						items: point.items.map((item) => ({ id: item.id, text: item.text, status: "unchecked", history: [] })),
+					})),
+				})),
+			});
+		}
+		throw new Error(`unexpected request ${url}`);
+	}) as typeof fetch;
+
+	await mountCourse({ course: answered });
+	const total = base.sections.reduce((sum, section) => sum + section.points.reduce((n, point) => n + point.items.length, 0), 0);
+
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress"]')!.click());
+	assert.match(document.body.textContent ?? "", new RegExp(`Reset all ${total} topics\\?`));
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress-confirm"]')!.click());
+
+	assert.deepEqual(seen, ["POST /api/ap/ap_1/reset"]);
+	assert.equal(document.querySelector('[data-testid="reset-progress"]'), null, "nothing left to reset");
+	assert.match(document.body.textContent ?? "", new RegExp(`0/${total} topics solid`));
+});
+
+test("Reset progress is absent on a course with no answers recorded", async () => {
+	await mountCourse();
+	assert.equal(document.querySelector('[data-testid="reset-progress"]'), null);
+});

@@ -12,10 +12,11 @@ import { StudySessionList } from "@/components/study-session-list";
 import { CoverageLine } from "@/components/test-prep/coverage-line";
 import { LeftOutList } from "@/components/test-prep/left-out-list";
 import { PlanEditor } from "@/components/test-prep/plan-editor";
+import { ResetProgressButton } from "@/components/test-prep/reset-progress-button";
 import { ResweepAdditionsCard } from "@/components/test-prep/resweep-additions-card";
 import { SweepStatusCard } from "@/components/test-prep/sweep-status";
 import { Button } from "@/components/ui/button";
-import { readiness, readinessPercent, formatStudySpan } from "@/src/core";
+import { hasProgress, readiness, readinessPercent, formatStudySpan } from "@/src/core";
 import type { ChatSummary, LeftOutItem, PlanDraftSection, PointStatus, TestRecord } from "@/src/core";
 
 /**
@@ -25,7 +26,10 @@ import type { ChatSummary, LeftOutItem, PlanDraftSection, PointStatus, TestRecor
  * solid/total counts. Opening a section reveals its points and each one's
  * status badge.
  *
- * Two actions live here. "Edit plan" reuses PlanEditor on the confirmed
+ * "Reset progress" (shown once any answer is recorded) puts every item back
+ * to unchecked through POST /api/tests/[id]/reset after an inline confirm.
+ *
+ * Two more actions live here. "Edit plan" reuses PlanEditor on the confirmed
  * plan: a save always confirms (confirm:true through PUT /api/tests/[id]/plan)
  * so the learner never loses the ability to answer. "Continue where I left
  * off" creates the next testprep sitting through the ordinary new-session
@@ -216,6 +220,19 @@ export function ReadinessView({
 		}
 	}
 
+	async function resetProgress(): Promise<boolean> {
+		setError(null);
+		try {
+			const response = await fetch(`/api/tests/${test.id}/reset`, { method: "POST" });
+			if (!response.ok) throw new Error("Progress could not be reset.");
+			setTest((await response.json()) as TestRecord);
+			return true;
+		} catch (reason) {
+			setError(errorText(reason, "Progress could not be reset."));
+			return false;
+		}
+	}
+
 	async function start(): Promise<void> {
 		if (starting) return;
 		setStarting(true);
@@ -390,6 +407,14 @@ export function ReadinessView({
 						>
 							{editing ? "Close editor" : "Edit plan"}
 						</Button>
+						{hasProgress(test.sections) && (
+							<ResetProgressButton
+								count={totals.total}
+								noun="item"
+								disabled={starting || editing}
+								onReset={resetProgress}
+							/>
+						)}
 						{test.planConfirmed && (
 							<Button
 								type="button"

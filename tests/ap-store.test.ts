@@ -455,3 +455,24 @@ describe("AP course store (AP prep stage 1, 2026-11-13)", () => {
 		off();
 	});
 });
+describe("AP course store — Reset progress", () => {
+	it("puts every topic back to unchecked and keeps past-paper scores", () => {
+		const course = apCourseStore.create("Physics C");
+		apCourseStore.savePlan(course.id, draft(), true);
+		const topics = apCourseStore.get(course.id)!.sections[0]!.points;
+		const attempt: ApRealAttempt = { questionId: "q1", chatId: "chat_1", at: "2026-12-01T00:00:00.000Z", parts: [] };
+		apCourseStore.recordRealAttempt(course.id, attempt, [{ topicId: topics[0]!.id, result: "correct" }]);
+		apCourseStore.recordResult(course.id, topics[1]!.id, "wrong", "chat_1");
+
+		const reset = apCourseStore.resetProgress(course.id);
+
+		assert.deepEqual(apCourseStore.get(course.id), reset, "written to disk");
+		assert.deepEqual(reset.realAttempts, [attempt], "past-paper scores stay");
+		for (const topic of reset.sections[0]!.points) {
+			assert.equal(topic.status, "unchecked");
+			assert.deepEqual(topic.history, []);
+			assert.ok(topic.items.every((item) => item.status === "unchecked" && item.history.length === 0));
+		}
+		assert.equal(readiness(reset).overall, 0);
+	});
+});

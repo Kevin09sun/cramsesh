@@ -22,6 +22,7 @@ import {
 	migratePoint,
 	readiness,
 	removePoint,
+	resetProgress as resetSections,
 } from "../core/test-prep.ts";
 import { normalizeCheatSheet } from "../core/cheat-sheet.ts";
 import type { CheatSheet, CheatSheetBuild } from "../core/cheat-sheet.ts";
@@ -316,6 +317,16 @@ function forgetChat(id: string, chatId: string): boolean {
 	return true;
 }
 
+/** The learner's Reset progress: every item back to unchecked with no
+ *  answers on record. Plan, folder, sweep and cheat sheet are kept. */
+function resetProgress(id: string): TestRecord {
+	const record = loadOrThrow(id);
+	const next: TestRecord = { ...record, sections: resetSections(record.sections), updatedAt: new Date().toISOString() };
+	writeTest(next);
+	emit("tests-changed", {});
+	return next;
+}
+
 function setFolder(id: string, folder: string): TestRecord {
 	const record = loadOrThrow(id);
 	const next: TestRecord = { ...record, folder, updatedAt: new Date().toISOString() };
@@ -573,6 +584,7 @@ export const testStore = {
 	recordResult,
 	skipPoint,
 	forgetChat,
+	resetProgress,
 	setFolder,
 	updateSweep,
 	saveSweepPlan,
