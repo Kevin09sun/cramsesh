@@ -453,9 +453,10 @@ function setPendingAdditions(id: string, additions: PendingAdditions): TestRecor
 
 /**
  * Apply the learner's review of a re-sweep: accepted points become unchecked
- * additions (existing points and their progress are untouched), every other
- * proposal point lands in leftOut as "dropped by you", the proposal's own
- * leftOut items carry over, and the review is cleared.
+ * additions (new facts join an existing question-type point when the text
+ * matches; existing items keep their progress), every other proposal point
+ * lands in leftOut as "dropped by you", the proposal's own leftOut items
+ * carry over, and the review is cleared.
  */
 function resolveAdditions(id: string, acceptedKeys: string[]): TestRecord {
 	const record = loadOrThrow(id);

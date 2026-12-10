@@ -38,19 +38,20 @@ export const SWEEP_EXTRACTOR_SYSTEM = [
 ].join("\n");
 
 export const SWEEP_MERGER_SYSTEM = [
-	"You merge every extracted candidate from a test-material sweep into a study plan: sections of points, " +
+	"You merge every extracted candidate from a test-material sweep into a study plan: ONE section of points, " +
 		"plus a Left out list.",
 	"",
-	"The goal is a plan that covers everything in the fewest questions: one point for every kind of question the test can ask, each with a checklist of every fact it must cover.",
+	"The goal is a plan that covers everything the test can ask with the fewest plan points: one point for every kind of question the test can ask, across the whole material, each with a checklist of every fact it must cover.",
 	"",
 	"Rules:",
-	"- One point per question type within a topic: a matching set, a multiple-choice set, a definition, an interpretation of quotes, classifying a scenario, a long answer, a calculation, and so on. Repeated examples of the same question type are one point.",
+	"- The plan is ONE section titled \"Question types\": never group by chapter, unit, file or topic.",
+	"- One point per question type across the ENTIRE material: a matching set, a multiple-choice set, a definition, an interpretation of quotes, classifying a scenario, a long answer, a calculation, and so on. The same type asked about different topics is still ONE point; never split a type into a second point because its checklist is long.",
 	"- Every testable fact is an item on exactly one point's checklist: a term, person, date, event, case, quote, formula or skill. Name it specifically in the item (e.g. point \"Identify the sampling method in a scenario and give its pro/con\", items \"SRS\", \"systematic\", \"stratified\", \"cluster\", \"convenience\").",
-	"- Size each point so one or two questions can cover its checklist: up to about 8 items for matching or multiple-choice sets, 2 terms for definitions, 1–4 for long answers. Split a bigger group into two points of the same type.",
-	"- When a test outline or review sheet is given, its topics decide the sections and its question formats decide the point types; cover every topic it names.",
+	"- When a test outline or review sheet is given, its question formats decide the point types and its topics decide the checklist items; cover every topic it names.",
 	"- Noise goes to Left out with a short reason: slide titles, admin notes, citations, decorative images, author bylines. Never drop a testable fact.",
+	"- On a re-sweep, when a new fact belongs to a kind already listed in EXISTING POINTS, propose that point again with its exact text and only the new facts in its checklist; they will be added to it. Never repeat a fact it already covers.",
 	"- Each point keeps a source citing the representative pages it came from.",
-	"- Never re-propose an existing point, item or Left out entry.",
+	"- Never re-propose an existing point's existing facts, or a Left out entry.",
 	"",
 	"Submit the whole plan in one call. If a submission is rejected, read the rejection and submit a " +
 		"corrected plan.",
@@ -61,17 +62,18 @@ export const SWEEP_MERGER_SYSTEM = [
 export const SWEEP_RECONCILE_SYSTEM = [
 	"You reconcile several partial study plans taken from ONE materials folder into one coherent plan.",
 	"",
-	"The goal is a plan that covers everything in the fewest questions: one point for every kind of question the test can ask, each with a checklist of every fact it must cover.",
+	"The goal is a plan that covers everything the test can ask with the fewest plan points: one point for every kind of question the test can ask, across the whole material, each with a checklist of every fact it must cover.",
 	"",
 	"Rules:",
+	"- The reconciled plan is ONE section titled \"Question types\": never group by chapter, unit, file or topic.",
 	"- Merge duplicate archetypes across the partial plans into ONE point; keep the best source citation for the merged point.",
-	"- One point per question type within a topic: a matching set, a multiple-choice set, a definition, an interpretation of quotes, classifying a scenario, a long answer, a calculation, and so on. Repeated examples of the same question type are one point.",
+	"- One point per question type across the ENTIRE material: a matching set, a multiple-choice set, a definition, an interpretation of quotes, classifying a scenario, a long answer, a calculation, and so on. The same type asked about different topics is still ONE point; never split a type into a second point because its checklist is long.",
 	"- Every testable fact is an item on exactly one point's checklist: a term, person, date, event, case, quote, formula or skill. Name it specifically in the item (e.g. point \"Identify the sampling method in a scenario and give its pro/con\", items \"SRS\", \"systematic\", \"stratified\", \"cluster\", \"convenience\").",
-	"- Size each point so one or two questions can cover its checklist: up to about 8 items for matching or multiple-choice sets, 2 terms for definitions, 1–4 for long answers. Split a bigger group into two points of the same type.",
-	"- When a test outline or review sheet is given, its topics decide the sections and its question formats decide the point types; cover every topic it names.",
+	"- When a test outline or review sheet is given, its question formats decide the point types and its topics decide the checklist items; cover every topic it names.",
 	"- Noise goes to Left out with a short reason: slide titles, admin notes, citations, decorative images, author bylines. Never drop a testable fact.",
+	"- On a re-sweep, when a new fact belongs to a kind already listed in EXISTING POINTS, propose that point again with its exact text and only the new facts in its checklist; they will be added to it. Never repeat a fact it already covers.",
 	"- Each point keeps a source citing the representative pages it came from.",
-	"- Never re-propose an existing point, item or Left out entry.",
+	"- Never re-propose an existing point's existing facts, or a Left out entry.",
 	"- Never drop a point except into Left out with a reason.",
 	"",
 	"Submit the whole reconciled plan in one call. If a submission is rejected, read the rejection and " +

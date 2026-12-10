@@ -551,11 +551,6 @@ export function ReadinessView({
 												<div className="flex items-start justify-between gap-3">
 													<span className="min-w-0 text-sm">{point.text}</span>
 													<span className="flex shrink-0 items-center gap-2">
-														{point.items.length > 1 && (
-															<span data-testid="point-items-count" className="text-xs tabular-nums text-muted-foreground">
-																{point.items.filter((item) => item.status === "solid").length}/{point.items.length}
-															</span>
-														)}
 														<span
 															data-testid="point-status"
 															className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${STATUS_CLASS[point.status]}`}
@@ -565,18 +560,26 @@ export function ReadinessView({
 													</span>
 												</div>
 												{point.items.length > 1 && (
-													<ul data-testid="point-items" className="mt-1 ml-2 space-y-0.5 border-l pl-3">
-														{point.items.map((item) => (
-															<li key={item.id} className="flex items-start gap-2 text-xs text-muted-foreground">
-																<span
-																	aria-label={STATUS_LABEL[item.status]}
-																	title={STATUS_LABEL[item.status]}
-																	className={`mt-1 size-2 shrink-0 rounded-full ${STATUS_DOT[item.status]}`}
-																/>
-																<span className="min-w-0">{item.text}</span>
-															</li>
-														))}
-													</ul>
+													<details className="mt-1">
+														<summary className="cursor-pointer select-none text-xs tabular-nums text-muted-foreground">
+															<span data-testid="point-items-count">
+																{point.items.filter((item) => item.status === "solid").length}/{point.items.length}
+															</span>{" "}
+															facts
+														</summary>
+														<ul data-testid="point-items" className="mt-1 ml-2 space-y-0.5 border-l pl-3">
+															{point.items.map((item) => (
+																<li key={item.id} className="flex items-start gap-2 text-xs text-muted-foreground">
+																	<span
+																		aria-label={STATUS_LABEL[item.status]}
+																		title={STATUS_LABEL[item.status]}
+																		className={`mt-1 size-2 shrink-0 rounded-full ${STATUS_DOT[item.status]}`}
+																	/>
+																	<span className="min-w-0">{item.text}</span>
+																</li>
+															))}
+														</ul>
+													</details>
 												)}
 											</li>
 										))}

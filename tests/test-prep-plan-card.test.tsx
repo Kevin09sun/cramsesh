@@ -190,6 +190,31 @@ test("renders each saved point with its source, not the call arguments", async (
 	assert.notEqual(pointOne?.value, "Call text");
 });
 
+test("a point's facts stay folded behind their count", async () => {
+	const base = record();
+	const [first, second] = base.sections[0]!.points;
+	const many = {
+		...first!,
+		items: Array.from({ length: 12 }, (_, index) => ({
+			id: `point_1-${index + 1}`,
+			text: `Fact ${index + 1}`,
+			status: "unchecked" as const,
+			history: [],
+		})),
+	};
+	await mount({ ...base, sections: [{ ...base.sections[0]!, points: [many, second!] }] });
+
+	const panels = document.querySelectorAll<HTMLDetailsElement>('details[data-testid="plan-items"]');
+	assert.equal(panels.length, 2, "every point folds its checklist");
+	assert.equal(panels[0]!.querySelector("summary")?.textContent?.trim(), "12 facts");
+	assert.equal(panels[0]!.hasAttribute("open"), false, "the facts are folded by default");
+	assert.equal(panels[1]!.querySelector("summary")?.textContent?.trim(), "1 fact");
+	assert.ok(
+		![...document.querySelectorAll("button")].some((button) => button.textContent === "Add section"),
+		"the plan is locked to its one section",
+	);
+});
+
 test("Confirm sends one PUT with confirm:true carrying the ids, then one learner message", async () => {
 	const { puts, sent } = await mount(record());
 

@@ -190,13 +190,47 @@ describe("sweep stages", () => {
 		assert.deepEqual(out.leftOut, plan.leftOut);
 	});
 
-	it("mergeCandidates prompt contains the question-type, checklist, size and noise rules", () => {
+	it("rejects a first-sweep plan split by topic, then accepts one Question types section", async () => {
+		const pointOf = (text: string) => ({
+			text,
+			source: "unit.pdf p. 1",
+			items: [{ text: `${text} fact` }],
+		});
+		const split = {
+			sections: [
+				{ title: "Unit one", points: [pointOf("Define")] },
+				{ title: "Unit two", points: [pointOf("Match")] },
+			],
+			leftOut: [],
+		};
+		const single = { sections: [{ title: "Question types", points: [pointOf("Define"), pointOf("Match")] }], leftOut: [] };
+		const engine = fauxEngine([
+			submit("submit_plan", split, "split-1"),
+			submit("submit_plan", single, "single-1"),
+		]);
+
+		const out = await mergeCandidates(
+			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ engine, onUsage: noUsage },
+		);
+
+		assert.deepEqual(
+			out.sections.map((section) => section.title),
+			["Question types"],
+			"the topic split is rejected and the retry lands in one section",
+		);
+	});
+
+	it("mergeCandidates prompt contains the one-section, question-type, checklist and noise rules", () => {
 		assert.match(SWEEP_MERGER_SYSTEM, /one point for every kind of question/);
+		assert.match(SWEEP_MERGER_SYSTEM, /ONE section titled "Question types"/);
+		assert.match(SWEEP_MERGER_SYSTEM, /never split a type into a second point/);
+		assert.match(SWEEP_MERGER_SYSTEM, /On a re-sweep, when a new fact belongs to a kind already listed/);
 		assert.match(SWEEP_MERGER_SYSTEM, /Every testable fact is an item on exactly one point's checklist/);
-		assert.match(SWEEP_MERGER_SYSTEM, /Size each point so one or two questions can cover its checklist/);
 		assert.match(SWEEP_MERGER_SYSTEM, /Noise/);
 		assert.match(SWEEP_MERGER_SYSTEM, /Left out/);
 		assert.match(SWEEP_EXTRACTOR_SYSTEM, /recall over precision/);
+		assert.match(SWEEP_RECONCILE_SYSTEM, /ONE section titled "Question types"/);
 		assert.match(SWEEP_RECONCILE_SYSTEM, /Merge duplicate archetypes/);
 		assert.match(SWEEP_RECONCILE_SYSTEM, /Every testable fact is an item/);
 		assert.match(SWEEP_RECONCILE_SYSTEM, /Never drop a point except into Left out/);

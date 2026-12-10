@@ -772,9 +772,11 @@ export function promoteIntoDraft(draft: PlanDraftSection[], item: LeftOutItem): 
 
 /**
  * Merge accepted re-sweep additions into the confirmed sections: matched by
- * trimmed section title, otherwise a new section is appended. Every added
- * point is new (`newId()`, unchecked, empty history); existing points and
- * their progress are never altered.
+ * trimmed section title, otherwise a new section is appended. An addition
+ * whose point text matches an existing point in that section appends only
+ * its new facts (and source) to that point, so a question type stays one
+ * point; otherwise a new point is minted. Existing items keep their status
+ * and history.
  */
 export function applyAdditions(
 	sections: TestSection[],
@@ -784,29 +786,52 @@ export function applyAdditions(
 	const next: TestSection[] = sections.map((section) => ({ ...section, points: [...section.points] }));
 
 	for (const addition of accepted) {
-		const added: TestPoint[] = addition.points.map((point) =>
-			rollUpPoint({
+		const title = addition.title.trim();
+		let matched = next.find((section) => section.title.trim() === title);
+
+		for (const point of addition.points) {
+			// A re-sweep proposes an existing question type again with only its
+			// new facts; those facts join that point instead of duplicating it.
+			const existing = matched?.points.find((candidate) => candidate.text.trim() === point.text.trim());
+			// Mint the point id before its items, the order tests and the
+			// store's id sequence have always used for a new point.
+			const id = existing === undefined ? newId() : undefined;
+			const items = point.items.map((item) => ({
 				id: newId(),
+				text: item.text,
+				status: "unchecked" as const,
+				history: [],
+			}));
+
+			if (existing) {
+				const known = new Set(existing.items.map((item) => item.text.trim()));
+				const fresh = items.filter((item) => !known.has(item.text.trim()));
+				if (fresh.length === 0) continue;
+				const source =
+					existing.source.includes(point.source.trim()) || point.source.trim() === ""
+						? existing.source
+						: `${existing.source} · ${point.source.trim()}`;
+				const merged = rollUpPoint({ ...existing, source, items: [...existing.items, ...fresh] });
+				matched!.points = matched!.points.map((candidate) =>
+					candidate.id === existing.id ? merged : candidate,
+				);
+				continue;
+			}
+
+			const added = rollUpPoint({
+				id: id!,
 				text: point.text,
 				source: point.source,
-				items: point.items.map((item) => ({
-					id: newId(),
-					text: item.text,
-					status: "unchecked" as const,
-					history: [],
-				})),
+				items,
 				status: "unchecked",
 				history: [],
-			}),
-		);
-		if (added.length === 0) continue;
-
-		const title = addition.title.trim();
-		const matched = next.find((section) => section.title.trim() === title);
-		if (matched) {
-			matched.points.push(...added);
-		} else {
-			next.push({ id: newId(), title: addition.title, points: added });
+			});
+			if (matched) {
+				matched.points.push(added);
+			} else {
+				next.push({ id: newId(), title: addition.title, points: [added] });
+				matched = next[next.length - 1];
+			}
 		}
 	}
 
