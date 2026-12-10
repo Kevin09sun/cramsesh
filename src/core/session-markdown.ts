@@ -228,6 +228,24 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	if (result.toolName === "ask_user_question") {
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body = [`**Q:** ${question}`];
+		// Ask forms (issue #59): each sub-question and the learner's answer.
+		const partAnswers = (result.details as Partial<QuestionAnswerData> | undefined)?.partAnswers;
+		if (Array.isArray(partAnswers) && partAnswers.length > 0) {
+			if (out?.dismissed === true) body.push("The learner skipped this question.");
+			for (const part of partAnswers) {
+				const answers: string[] = [];
+				if (part.picks) answers.push(...part.picks);
+				if (part.other) answers.push(part.other);
+				if (part.text) answers.push(part.text);
+				if (part.scale !== undefined) answers.push(`${part.scale}/5`);
+				if (part.cells) {
+					for (const cell of part.cells) answers.push(`${cell.row} / ${cell.column}: ${cell.value}`);
+				}
+				body.push(`**${part.prompt}** ${answers.length > 0 ? answers.join("; ") : "—"}`);
+			}
+			if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
+			return { heading: "Question", body };
+		}
 		const chosen = [
 			...(Array.isArray(out?.answers) ? out!.answers! : []),
 			...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),

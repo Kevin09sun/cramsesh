@@ -225,6 +225,38 @@ describe("render smoke tests", () => {
 		// 16px box) instead of pinned here.
 	});
 
+	it("ask form dock renders one control per preset (issue #59)", () => {
+		const html = renderDock({
+			toolName: "ask_user_question",
+			toolCallId: "form1",
+			input: {
+				question: "A few things before we start.",
+				parts: [
+					{ prompt: "Ready to begin?", preset: "yesno" },
+					{ prompt: "How sure are you?", preset: "scale", minLabel: "lost", maxLabel: "solid" },
+					{ prompt: "When do you study?", preset: "text", chips: ["Morning", "Evening"] },
+					{
+						prompt: "Rate each topic",
+						preset: "table",
+						columns: [{ label: "Confidence", options: ["Low", "High"] }, { label: "Note" }],
+						rows: ["Limits"],
+					},
+				],
+			} as never,
+		});
+		assert.equal((html.match(/data-testid="ask-part"/g) ?? []).length, 4, "one block per part");
+		assert.ok(html.includes('data-preset="yesno"'));
+		assert.ok(html.includes('data-preset="scale"'));
+		assert.ok(html.includes('data-preset="text"'));
+		assert.ok(html.includes('data-preset="table"'));
+		assert.match(html, />Yes</);
+		assert.match(html, />No</);
+		assert.match(html, /Morning/, "quick-pick chip");
+		assert.match(html, /<select/, "table choice cell is a picker");
+		assert.ok(html.includes("Submit answer"));
+		assert.match(html, /disabled/, "an unanswered form cannot submit");
+	});
+
 	it("a malformed question input renders the quiet fallback, never a crash", () => {
 		// The seam rule (tool-parts.ts): the dock PARSES the model-authored
 		// input instead of casting it — the live crash shape (options as a
@@ -358,6 +390,38 @@ describe("render smoke tests", () => {
 		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
 		assert.ok(!html.includes("incorrect") && !html.includes('data-mark="x"'), "ask answers never get quiz grading UI");
 		assert.match(html, /Somewhat/);
+	});
+
+	it("AnsweredCard replays a multi-part form answer in form order (issue #59)", () => {
+		const qd: QuestionData = {
+			id: "form1",
+			kind: "ask",
+			question: "A few things before we start.",
+			mode: "text",
+			options: [],
+			createdAt: new Date().toISOString(),
+		};
+		const answer = buildAnswer(qd, {
+			partAnswers: [
+				{ prompt: "Ready to begin?", preset: "yesno", picks: ["Yes"] },
+				{ prompt: "How sure are you?", preset: "scale", scale: 4 },
+				{ prompt: "When do you study?", preset: "text", text: "Evenings" },
+				{
+					prompt: "Rate each topic",
+					preset: "table",
+					cells: [{ row: "Limits", column: "Confidence", value: "Low" }],
+				},
+			],
+		});
+		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
+		assert.ok(html.includes('data-testid="answered-parts"'));
+		assert.match(html, /Ready to begin\?/, "each part's prompt");
+		assert.match(html, />Yes</, "the pick");
+		assert.match(html, /4\/5/, "the scale answer");
+		assert.match(html, /Evenings/, "the typed answer");
+		assert.match(html, /Limits \/ Confidence/, "the table cell's coordinates");
+		assert.match(html, /Low/, "the table cell's value");
+		assert.ok(!html.includes("incorrect") && !html.includes('data-mark="x"'), "ask forms are never graded");
 	});
 
 	it("AnsweredCard renders dismissal as skipped", () => {

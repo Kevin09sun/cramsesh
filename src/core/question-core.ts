@@ -72,6 +72,29 @@ export function parseOptionsIfString<T>(options: string | T[] | undefined): unkn
 	return options;
 }
 
+/** The same GLM wobble guard for ask-form parts: a part's `options` can be
+ *  a JSON-encoded string exactly like a top-level list. Parse each part's
+ *  options pre-validation; unparseable values pass through untouched so
+ *  validation reports honestly. Pure; returns the same reference when
+ *  nothing needed healing. */
+export function healAskPartOptions<T>(input: T): T {
+	if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+	const record = input as { parts?: unknown };
+	if (!Array.isArray(record.parts)) return input;
+	let changed = false;
+	const parts = record.parts.map((part) => {
+		if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+		const p = part as { options?: unknown };
+		if (typeof p.options !== "string") return part;
+		const parsed = parseOptionsIfString(p.options);
+		if (parsed === p.options) return part;
+		changed = true;
+		return { ...(part as object), options: parsed };
+	});
+	if (!changed) return input;
+	return { ...(input as object), parts } as T;
+}
+
 // ─── cross-field authoring validation (tool-schema refinements) ──────────
 // Enforced at the tool-call boundary (see the superRefines below): an invalid
 // question NEVER reaches the learner — the SDK returns the validation error
@@ -662,13 +685,103 @@ export const QUIZ_TOOL_NAMES = ["quiz", "explain"] as const;
 /** The TEACHER's quiz declaration (base + the position field). */
 export const quizInputSchema = quizInputObject;
 
+// ─── ask forms: the answer presets (issue #59) ──────────────────────────────
+//
+// `ask_user_question` collects preferences/decisions, not graded answers. A
+// learner asked several related things (a goal profile, a table to fill, a
+// short checklist) should not have to type a cluster into one box, and the
+// tutor should not burn a turn per sub-question: the call can carry a `parts`
+// form — 2+ sub-questions, each with a preset answer control, answered in one
+// card and submitted once. The preset vocabulary is FIXED so the model can
+// never invent a control the dock cannot render.
+
+export const ASK_PART_PRESETS = ["choice", "yesno", "scale", "text", "table"] as const;
+export type AskPartPreset = (typeof ASK_PART_PRESETS)[number];
+
+/** The yes/no preset's fixed options (the dock and the answer builder share
+ *  this list, so labels can never drift). */
+export const YES_NO_OPTIONS: ReadonlyArray<{ label: string; value: string }> = [
+	{ label: "Yes", value: "yes" },
+	{ label: "No", value: "no" },
+];
+
+export const askPartSchema = Type.Object({
+	prompt: Type.String({
+		description: "The sub-question this part asks — shown above its answer control.",
+	}),
+	// Explicit literals, not a mapped union: TypeBox's Static over a mapped
+	// TLiteral<union> collapses to never (the schema still runs; only the
+	// inferred type lied). Same spelling as predictCheckType.
+	preset: Type.Union(
+		[
+			Type.Literal("choice"),
+			Type.Literal("yesno"),
+			Type.Literal("scale"),
+			Type.Literal("text"),
+			Type.Literal("table"),
+		],
+		{
+			description:
+				"The answer control: choice = options (single or multi); yesno = Yes/No buttons; " +
+				"scale = 1–5 buttons; text = a short typed answer (optionally with quick-pick chips); " +
+				"table = rows × columns the learner fills in.",
+		},
+	),
+	options: Type.Optional(
+		Type.Array(Type.Object(askOptionProps), {
+			minItems: 2,
+			description:
+				"choice preset only: the answer options (2 or more), same shape as a single question's options.",
+		}),
+	),
+	multiSelect: Type.Optional(
+		Type.Boolean({ description: "choice preset only: true when more than one option may be picked." }),
+	),
+	chips: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				"text preset only: optional quick-pick answers rendered as buttons that fill the field " +
+				'(e.g. "Morning", "Afternoon") — use them whenever a few likely answers cover most learners.',
+		}),
+	),
+	columns: Type.Optional(
+		Type.Array(
+			Type.Object({
+				label: Type.String({ description: "Column heading." }),
+				options: Type.Optional(
+					Type.Array(Type.String(), {
+						description:
+							"Optional fixed choices for every cell in this column — the learner picks one; " +
+							"omit them to make the column a short-text cell.",
+					}),
+				),
+			}),
+			{ minItems: 1, description: "table preset only: the table's columns, left to right." },
+		),
+	),
+	rows: Type.Optional(
+		Type.Array(Type.String(), {
+			minItems: 1,
+			description: "table preset only: the table's row labels, top to bottom.",
+		}),
+	),
+	minLabel: Type.Optional(
+		Type.String({ description: "scale preset only: what 1 means, shown under the low end." }),
+	),
+	maxLabel: Type.Optional(
+		Type.String({ description: "scale preset only: what 5 means, shown under the high end." }),
+	),
+});
+export type AskPartInput = Static<typeof askPartSchema>;
+
 export const askInputSchema = Type.Object({
 	// No `mode` param — the pi original has none: the mode is inferred from
 	// whether options are present (the dock does exactly this). One less
 	// knob for the model to misuse.
 	question: Type.String({
 		description:
-			"The single question to ask the learner. ONE question per turn: ask, then end your turn — the answer determines the next question.",
+			"The question to ask the learner — with `parts`, the heading the sub-questions sit under. " +
+			"ONE question per turn: ask, then end your turn — the answer determines the next question.",
 	}),
 	details: Type.Optional(
 		Type.String({ description: "Optional extra context or instructions shown under the question." }),
@@ -684,10 +797,99 @@ export const askInputSchema = Type.Object({
 	multiSelect: Type.Optional(
 		Type.Boolean({ description: "Set to true to allow multiple answers to the same question." }),
 	),
+	parts: Type.Optional(
+		Type.Array(askPartSchema, {
+			minItems: 2,
+			description:
+				"Optional multi-part form: 2 or more sub-questions answered together in one card, each with its own " +
+				"preset control. Use it when the learner must give several related answers at once (a profile, a " +
+				"table to fill, a checklist) — never to bundle unrelated questions. Do not combine with top-level " +
+				"options or multiSelect; put options on the part.",
+		}),
+	),
 });
 // Ask's option sanity (labels non-empty, values distinct — ask is not
-// graded, but duplicate values break the dock's value keying) runs at the
-// call boundary in execute (askOptionProblems, above).
+// graded, but duplicate values break the dock's value keying) plus each
+// part's preset requirements run at the call boundary in execute
+// (askInputProblems, below).
+
+/** The full ask authoring contract: the single-question option sanity plus
+ *  every form part's preset requirements. Empty result = the dock can arm
+ *  the question (or form) and every answer is buildable. */
+export function askInputProblems(input: {
+	options?: Array<{ label: string; value?: string }>;
+	multiSelect?: boolean;
+	parts?: Array<{
+		prompt?: string;
+		preset?: string;
+		options?: Array<{ label: string; value?: string }>;
+		chips?: string[];
+		columns?: Array<{ label?: string; options?: string[] }>;
+		rows?: string[];
+	}>;
+}): string[] {
+	const problems = askOptionProblems(input.options ?? []);
+	const parts = Array.isArray(input.parts) ? input.parts : [];
+	if (parts.length === 0) return problems;
+
+	if ((input.options?.length ?? 0) > 0) {
+		problems.push("A parts form cannot also carry top-level options — give each part its own options.");
+	}
+	if (input.multiSelect !== undefined) {
+		problems.push("A parts form cannot also carry top-level multiSelect — set multiSelect on the part.");
+	}
+	if (parts.length < 2) {
+		problems.push("parts needs at least two sub-questions — ask a single question without parts.");
+	}
+	parts.forEach((part, i) => {
+		const where = `parts[${i}]`;
+		if ((part.prompt ?? "").trim().length === 0) {
+			problems.push(`${where}.prompt is empty — every part needs a prompt.`);
+		}
+		if (part.preset === "choice") {
+			const options = part.options ?? [];
+			if (options.length < 2) problems.push(`${where} (choice) needs at least two options.`);
+			for (const problem of askOptionProblems(options)) problems.push(`${where}: ${problem}`);
+		}
+		if (part.preset === "text") {
+			const seen = new Set<string>();
+			(part.chips ?? []).forEach((chip, ci) => {
+				const value = chip.trim();
+				if (value.length === 0) problems.push(`${where}.chips[${ci}] is empty.`);
+				if (seen.has(value)) problems.push(`${where}.chips repeats the answer "${value}".`);
+				seen.add(value);
+			});
+		}
+		if (part.preset === "table") {
+			const columns = part.columns ?? [];
+			const rows = part.rows ?? [];
+			if (columns.length === 0) problems.push(`${where} (table) needs at least one column.`);
+			if (rows.length === 0) problems.push(`${where} (table) needs at least one row.`);
+			columns.forEach((column, ci) => {
+				if ((column.label ?? "").trim().length === 0) {
+					problems.push(`${where}.columns[${ci}].label is empty.`);
+				}
+				if (column.options === undefined) return;
+				if (column.options.length < 2) {
+					problems.push(
+						`${where}.columns[${ci}] needs two or more choices, or omit options for a text cell.`,
+					);
+				}
+				const seen = new Set<string>();
+				column.options.forEach((choice, oi) => {
+					const value = choice.trim();
+					if (value.length === 0) problems.push(`${where}.columns[${ci}].options[${oi}] is empty.`);
+					if (seen.has(value)) problems.push(`${where}.columns[${ci}] repeats the choice "${value}".`);
+					seen.add(value);
+				});
+			});
+			rows.forEach((row, ri) => {
+				if (row.trim().length === 0) problems.push(`${where}.rows[${ri}] is empty.`);
+			});
+		}
+	});
+	return problems;
+}
 
 export type QuizToolInput = Static<typeof quizInputObject>;
 export type AskToolInput = Static<typeof askInputSchema>;
@@ -728,6 +930,37 @@ export interface QuestionData {
 	createdAt: string;
 }
 
+/** One sub-question's answer in an ask form (issue #59). The preset that
+ *  produced it is snapshotted so a later reader (the card, the export, the
+ *  model) can render the answer without re-parsing the call. */
+export interface AskPartAnswer {
+	prompt: string;
+	preset: AskPartPreset;
+	/** choice/yesno: the picked option labels, in display order. */
+	picks?: string[];
+	/** choice/yesno: the learner's own words through Other. */
+	other?: string;
+	/** text: the learner's typed/dictated answer. */
+	text?: string;
+	/** scale: the chosen number, 1–5. */
+	scale?: number;
+	/** table: one entry per filled cell, row-major. */
+	cells?: { row: string; column: string; value: string }[];
+}
+
+/** The dock's in-progress state for one ask-form part (pure shape shared by
+ *  the form and buildAskPartAnswer; never persisted as-is). */
+export interface AskPartFormState {
+	/** choice/yesno: selected option indices in display order. */
+	selected: number[];
+	otherSelected?: boolean;
+	other?: string;
+	text?: string;
+	scale?: number | null;
+	/** table: `${rowIndex}:${columnIndex}` → the cell's text or choice. */
+	cells?: Record<string, string>;
+}
+
 /** The learner's answer — full structured record, stored in `lh_question_answered`.
  *  NO questionId (owner, tool-result diet 2026-10-02): it was the
  *  toolCallId restated — the toolResult message already carries it. */
@@ -752,6 +985,9 @@ export interface QuestionAnswerData {
 	/** frq only: the learner's answer to each part, in the question's order.
 	 *  A blank part is kept as `text: ""` — the part WAS shown and left. */
 	parts?: { label: string; text: string }[];
+	/** ask only (issue #59): one answer per sub-question of a parts form,
+	 *  in the form's order. Absent on single-question asks. */
+	partAnswers?: AskPartAnswer[];
 	/** frq only: absolute paths of photos of the learner's written work.
 	 *  Kept exactly as given; the photo bytes never enter the record. */
 	photos?: string[];
@@ -801,6 +1037,8 @@ export interface AnswerRequest {
 	/** frq only: the learner's per-part answers and photo paths. */
 	parts?: { label: string; text: string }[];
 	photos?: string[];
+	/** ask only (issue #59): one answer per sub-question of a parts form. */
+	partAnswers?: AskPartAnswer[];
 	/** frq only: the released-question block the model never authored (it
 	 *  passes only `questionId`) — the caller supplies it from the index so
 	 *  the answer record can replay the paper page. A generated question has
@@ -867,6 +1105,63 @@ export function toggleOption(mode: SelectMode, sel: DockSelection, idx: number):
 export function toggleOther(mode: SelectMode, sel: DockSelection): DockSelection {
 	if (mode === "multi-select") return { ...sel, otherSelected: !sel.otherSelected, dontKnow: false };
 	return { selected: new Set(), otherSelected: true, dontKnow: false };
+}
+
+// ─── ask-form parts (issue #59) ─────────────────────────────────────────────
+
+/** A part's answer is complete when its preset's control holds a value —
+ *  every part of a form must be answered before Submit (the point of the
+ *  form is the structured record, not a half-filled one). */
+export function askPartComplete(part: AskPartInput, state: AskPartFormState | undefined): boolean {
+	const s = state ?? { selected: [] };
+	if (part.preset === "choice" || part.preset === "yesno") {
+		return (s.selected?.length ?? 0) > 0 || (s.otherSelected === true && (s.other?.trim().length ?? 0) > 0);
+	}
+	if (part.preset === "scale") return typeof s.scale === "number";
+	if (part.preset === "text") return (s.text?.trim().length ?? 0) > 0;
+	if (part.preset === "table") {
+		const rows = part.rows ?? [];
+		const columns = part.columns ?? [];
+		return (
+			rows.length > 0 &&
+			columns.length > 0 &&
+			rows.every((_, ri) =>
+				columns.every((_, ci) => (s.cells?.[`${ri}:${ci}`]?.trim().length ?? 0) > 0),
+			)
+		);
+	}
+	return false;
+}
+
+/** Turn the dock's per-part state into the persisted answer record. Pure so
+ *  the answer shape is unit-testable without the UI. */
+export function buildAskPartAnswer(part: AskPartInput, state: AskPartFormState): AskPartAnswer {
+	const answer: AskPartAnswer = { prompt: part.prompt, preset: part.preset };
+	if (part.preset === "choice" || part.preset === "yesno") {
+		const options = part.preset === "yesno" ? YES_NO_OPTIONS : (part.options ?? []);
+		const picks = (state.selected ?? [])
+			.map((index) => options[index]?.label)
+			.filter((label): label is string => typeof label === "string" && label.trim().length > 0);
+		if (picks.length > 0) answer.picks = picks;
+		const other = state.otherSelected ? state.other?.trim() : undefined;
+		if (other) answer.other = other;
+	}
+	if (part.preset === "scale" && typeof state.scale === "number") answer.scale = state.scale;
+	if (part.preset === "text") {
+		const text = state.text?.trim();
+		if (text) answer.text = text;
+	}
+	if (part.preset === "table") {
+		const cells: { row: string; column: string; value: string }[] = [];
+		(part.rows ?? []).forEach((row, ri) => {
+			(part.columns ?? []).forEach((column, ci) => {
+				const value = state.cells?.[`${ri}:${ci}`]?.trim();
+				if (value) cells.push({ row, column: column.label, value });
+			});
+		});
+		if (cells.length > 0) answer.cells = cells;
+	}
+	return answer;
 }
 
 // ─── options ────────────────────────────────────────────────────────────────
@@ -1046,6 +1341,19 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 	}
 	if (req.other?.trim()) base.other = req.other.trim();
 	if (req.text?.trim()) base.text = req.text.trim();
+	// Ask forms (issue #59): one record per sub-question, in form order.
+	// Trimmed and cloned so the persisted answer never aliases dock state.
+	if (qd.kind === "ask" && req.partAnswers && req.partAnswers.length > 0) {
+		base.partAnswers = req.partAnswers.map((part) => {
+			const copy: AskPartAnswer = { prompt: part.prompt, preset: part.preset };
+			if (part.picks && part.picks.length > 0) copy.picks = [...part.picks];
+			if (part.other?.trim()) copy.other = part.other.trim();
+			if (part.text?.trim()) copy.text = part.text.trim();
+			if (part.scale !== undefined) copy.scale = part.scale;
+			if (part.cells && part.cells.length > 0) copy.cells = part.cells.map((cell) => ({ ...cell }));
+			return copy;
+		});
+	}
 
 	if (qd.kind === "quiz") {
 		base.correctIndices = qd.correctIndices ?? [];
@@ -1123,6 +1431,20 @@ export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, un
 		out.parts = (ad.parts ?? []).map((part) => ({ label: part.label, text: part.text }));
 		if (ad.photos && ad.photos.length > 0) out.photos = ad.photos;
 		return out;
+	}
+	// Ask forms (issue #59): the learner's per-part answers are the payload.
+	// The call args already carry every prompt/option/row the model authored
+	// (the tool-result diet) — each entry names its part by the call's 1-based
+	// order, exactly like `answers[].index`. Empty channels are omitted.
+	if (ad.kind === "ask" && Array.isArray(ad.partAnswers) && ad.partAnswers.length > 0) {
+		out.parts = ad.partAnswers.map((part, index) => ({
+			index: index + 1,
+			...(part.picks && part.picks.length > 0 ? { picks: part.picks } : {}),
+			...(part.other ? { other: part.other } : {}),
+			...(part.text ? { text: part.text } : {}),
+			...(part.scale !== undefined ? { scale: part.scale } : {}),
+			...(part.cells && part.cells.length > 0 ? { cells: part.cells } : {}),
+		}));
 	}
 	// Array.isArray: the seam is called with `unknown` answers (test
 	// fixtures, foreign records) — degrade to omission, never crash.

@@ -8,6 +8,12 @@ import { Value } from "typebox/value";
 import type { TSchema } from "typebox";
 import {
 	askInputSchema,
+	ASK_PART_PRESETS,
+	askPartSchema,
+	askInputProblems,
+	askPartComplete,
+	buildAskPartAnswer,
+	healAskPartOptions,
 	quizInputBase,
 	askOptionProblems,
 	buildAnswer,
@@ -33,10 +39,12 @@ import {
 	emptyDockSelection,
 	shuffleOptions,
 	type QuestionData,
+	type AskPartInput,
+	type AskPartFormState,
 	toClientQuestion,
 } from "../src/core/question-core.ts";
 import { toolQuestionKind } from "../src/core/pending.ts";
-import { parseQuizInput } from "../src/core/tool-parts.ts";
+import { parseAskInput, parseQuizInput } from "../src/core/tool-parts.ts";
 
 // ─── the authoring contract (TypeBox schemas + execute-time refinements) ──
 // Schema-valid ⇔ gradeable: a quiz whose correctAnswer can't be resolved
@@ -174,6 +182,228 @@ describe("askInputSchema / askOptionProblems", () => {
 		const emptyLabel = { question: "?", options: [{ label: "" }, { label: "B" }] };
 		assert.equal(boundaryOk(askInputSchema, emptyLabel, askOptionProblems(emptyLabel.options ?? [])), false);
 		assert.match(askOptionProblems(emptyLabel.options).join(" "), /label is empty/);
+	});
+});
+
+// ─── ask forms: the answer presets (issue #59) ─────────────────────────────
+
+describe("ask forms (parts / answer presets)", () => {
+	const validForm = {
+		question: "A few things before we start.",
+		parts: [
+			{ prompt: "Best time?", preset: "yesno" },
+			{ prompt: "When do you study?", preset: "text", chips: ["Morning", "Evening"] },
+			{
+				prompt: "Rate each topic",
+				preset: "table",
+				columns: [
+					{ label: "Confidence", options: ["Low", "Medium", "High"] },
+					{ label: "Note" },
+				],
+				rows: ["Limits", "Derivatives"],
+			},
+		],
+	};
+
+	it("accepts a valid multi-part form (schemas + refinements)", () => {
+		assert.equal(Value.Check(askInputSchema, validForm), true);
+		assert.deepEqual(askInputProblems(validForm), []);
+	});
+
+	it("the preset vocabulary and the schema cannot drift apart", () => {
+		const presets = (
+			askPartSchema.properties.preset as { anyOf: Array<{ const?: string }> }
+		).anyOf.map((member) => member.const);
+		assert.deepEqual([...presets].sort(), [...ASK_PART_PRESETS].sort());
+	});
+
+	it("rejects a parts form with a single part, or with top-level options", () => {
+		const one = { question: "?", parts: [{ prompt: "Only one?", preset: "yesno" }] };
+		assert.match(askInputProblems(one).join(" "), /at least two/);
+		const mixed = {
+			...validForm,
+			options: [{ label: "A" }, { label: "B" }],
+		};
+		assert.match(askInputProblems(mixed).join(" "), /cannot also carry top-level options/);
+	});
+
+	it("rejects a choice part without options and a table without rows or columns", () => {
+		const emptyChoice = {
+			question: "?",
+			parts: [
+				{ prompt: "Pick", preset: "choice" },
+				{ prompt: "Anything", preset: "text" },
+			],
+		};
+		assert.match(askInputProblems(emptyChoice).join(" "), /choice\) needs at least two options/);
+		const emptyTable = {
+			question: "?",
+			parts: [
+				{ prompt: "Fill", preset: "table", columns: [{ label: "Only" }] },
+				{ prompt: "Anything", preset: "text" },
+			],
+		};
+		const problems = askInputProblems(emptyTable).join(" ");
+		assert.match(problems, /parts\[0\] \(table\) needs at least one row/);
+	});
+
+	it("rejects a table column with duplicate choices and an empty prompt", () => {
+		const bad = {
+			question: "?",
+			parts: [
+				{
+					prompt: "  ",
+					preset: "table",
+					columns: [{ label: "Pick", options: ["Same", "Same"] }],
+					rows: ["Row"],
+				},
+				{ prompt: "Other", preset: "text" },
+			],
+		};
+		const problems = askInputProblems(bad).join(" ");
+		assert.match(problems, /prompt is empty/);
+		assert.match(problems, /repeats the choice "Same"/);
+	});
+
+	it("rejects duplicate quick-pick chips (React keys and the answer both break)", () => {
+		const bad = {
+			question: "?",
+			parts: [
+				{ prompt: "When?", preset: "text", chips: ["Morning", "Morning"] },
+				{ prompt: "Ready?", preset: "yesno" },
+			],
+		};
+		assert.match(askInputProblems(bad).join(" "), /chips repeats the answer "Morning"/);
+	});
+
+	it("builds each preset's answer from the dock state", () => {
+		const choice: AskPartInput = {
+			prompt: "Which?",
+			preset: "choice",
+			options: [{ label: "A" }, { label: "B" }],
+		};
+		assert.deepEqual(buildAskPartAnswer(choice, { selected: [1] }), {
+			prompt: "Which?",
+			preset: "choice",
+			picks: ["B"],
+		});
+		assert.deepEqual(buildAskPartAnswer(choice, { selected: [0], otherSelected: true, other: "C" }), {
+			prompt: "Which?",
+			preset: "choice",
+			picks: ["A"],
+			other: "C",
+		});
+		const yesno: AskPartInput = { prompt: "Ready?", preset: "yesno" };
+		assert.deepEqual(buildAskPartAnswer(yesno, { selected: [0] }), {
+			prompt: "Ready?",
+			preset: "yesno",
+			picks: ["Yes"],
+		});
+		const scale: AskPartInput = { prompt: "How sure?", preset: "scale" };
+		assert.deepEqual(buildAskPartAnswer(scale, { selected: [], scale: 4 }), {
+			prompt: "How sure?",
+			preset: "scale",
+			scale: 4,
+		});
+		const text: AskPartInput = { prompt: "When?", preset: "text" };
+		assert.deepEqual(buildAskPartAnswer(text, { selected: [], text: "  Morning " }), {
+			prompt: "When?",
+			preset: "text",
+			text: "Morning",
+		});
+		const table: AskPartInput = {
+			prompt: "Fill",
+			preset: "table",
+			columns: [{ label: "One" }, { label: "Two" }],
+			rows: ["R1", "R2"],
+		};
+		assert.deepEqual(
+			buildAskPartAnswer(table, { selected: [], cells: { "0:0": "a", "1:1": "b" } }),
+			{
+				prompt: "Fill",
+				preset: "table",
+				cells: [
+					{ row: "R1", column: "One", value: "a" },
+					{ row: "R2", column: "Two", value: "b" },
+				],
+			},
+		);
+	});
+
+	it("heals a part's options sent as a JSON string (the GLM wobble guard)", () => {
+		const stringly = {
+			question: "?",
+			parts: [
+				{ prompt: "Pick", preset: "choice", options: JSON.stringify([{ label: "A" }, { label: "B" }]) },
+				{ prompt: "Anything", preset: "text" },
+			],
+		};
+		const healed = healAskPartOptions(stringly) as {
+			parts: Array<{ prompt: string; preset: string; options?: Array<{ label: string }> }>;
+		};
+		assert.ok(Array.isArray(healed.parts[0]!.options), "the encoded options became an array");
+		assert.deepEqual(askInputProblems(healed), []);
+		// The display seam runs the same heal before the schema check.
+		const parsed = parseAskInput(stringly);
+		assert.equal(parsed?.parts?.length, 2);
+	});
+
+	it("requires every part (and every table cell) before the form is complete", () => {
+		const yesno: AskPartInput = { prompt: "Ready?", preset: "yesno" };
+		const state: AskPartFormState = { selected: [] };
+		assert.equal(askPartComplete(yesno, state), false);
+		assert.equal(askPartComplete(yesno, { selected: [1] }), true);
+		assert.equal(askPartComplete(yesno, { selected: [], otherSelected: true, other: "kind of" }), true);
+		const table: AskPartInput = {
+			prompt: "Fill",
+			preset: "table",
+			columns: [{ label: "One" }, { label: "Two" }],
+			rows: ["R1"],
+		};
+		assert.equal(askPartComplete(table, { selected: [], cells: { "0:0": "a" } }), false);
+		assert.equal(askPartComplete(table, { selected: [], cells: { "0:0": "a", "0:1": "b" } }), true);
+	});
+
+	it("buildAnswer records part answers, and the model sees them structured", () => {
+		const qd: QuestionData = {
+			id: "a1",
+			kind: "ask",
+			question: "A few things",
+			mode: "text",
+			options: [],
+			createdAt: new Date().toISOString(),
+		};
+		const answer = buildAnswer(qd, {
+			partAnswers: [
+				{ prompt: "Ready?", preset: "yesno", picks: ["Yes"] },
+				{ prompt: "How sure?", preset: "scale", scale: 4 },
+				{ prompt: "When?", preset: "text", text: " Morning " },
+				{
+					prompt: "Fill",
+					preset: "table",
+					cells: [{ row: "R1", column: "One", value: "a" }],
+				},
+			],
+			thinking: "ready to go",
+		});
+		assert.deepEqual(answer.partAnswers, [
+			{ prompt: "Ready?", preset: "yesno", picks: ["Yes"] },
+			{ prompt: "How sure?", preset: "scale", scale: 4 },
+			{ prompt: "When?", preset: "text", text: "Morning" },
+			{ prompt: "Fill", preset: "table", cells: [{ row: "R1", column: "One", value: "a" }] },
+		]);
+		assert.deepEqual(compactAnswerForModel(answer), {
+			kind: "ask",
+			// Prompts stay in the call args (the tool-result diet); the
+			// compact record keys each entry by the call's 1-based order.
+			parts: [
+				{ index: 1, picks: ["Yes"] },
+				{ index: 2, scale: 4 },
+				{ index: 3, text: "Morning" },
+				{ index: 4, cells: [{ row: "R1", column: "One", value: "a" }] },
+			],
+			thinking: "ready to go",
+		});
 	});
 });
 
