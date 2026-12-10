@@ -21,6 +21,7 @@ import {
 	mergePlan,
 	migratePoint,
 	readiness,
+	resetProgress as resetSections,
 	rollUpPoint,
 } from "../core/test-prep.ts";
 import type { AnswerResult, PlanDraftSection } from "../core/test-prep.ts";
@@ -393,6 +394,16 @@ function forgetChat(id: string, chatId: string): boolean {
 	return true;
 }
 
+/** The learner's Reset progress: every topic back to unchecked with no
+ *  answers on record. Units, documents and past-paper scores are kept. */
+function resetProgress(id: string): ApCourseRecord {
+	const record = loadOrThrow(id);
+	const next: ApCourseRecord = { ...record, sections: resetSections(record.sections), updatedAt: new Date().toISOString() };
+	writeCourse(next);
+	emit("ap-changed", {});
+	return next;
+}
+
 export const apCourseStore = {
 	create,
 	get,
@@ -402,4 +413,5 @@ export const apCourseStore = {
 	recordRealAttempt,
 	putDocument,
 	forgetChat,
+	resetProgress,
 };

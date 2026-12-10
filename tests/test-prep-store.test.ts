@@ -701,3 +701,41 @@ describe("test store — the sitting's Skip (issue #13)", () => {
 		assert.deepEqual(testStore.get(test.id), saved, "a refused skip never writes");
 	});
 });
+
+describe("test store — Reset progress", () => {
+	it("puts every item back to unchecked with no answers, keeping the plan and folder", () => {
+		const test = testStore.create("Physics", "C:/physics");
+		testStore.savePlan(test.id, draft(), true);
+		const points = testStore.get(test.id)!.sections[0]!.points;
+		testStore.recordResult(test.id, points[0]!.id, [{ itemId: points[0]!.items[0]!.id, result: "correct" }], "chat_1");
+		testStore.recordResult(test.id, points[1]!.id, [{ itemId: points[1]!.items[0]!.id, result: "wrong" }], "chat_1");
+		testStore.recordResult(test.id, points[1]!.id, [{ itemId: points[1]!.items[0]!.id, result: "correct" }], "chat_1");
+		const before = testStore.get(test.id)!;
+		assert.equal(before.sections[0]!.points[1]!.items[0]!.status, "fixed-recheck");
+
+		const reset = testStore.resetProgress(test.id);
+
+		assert.deepEqual(testStore.get(test.id), reset, "written to disk");
+		assert.equal(reset.folder, "C:/physics");
+		assert.equal(reset.planConfirmed, true);
+		assert.deepEqual(
+			reset.sections[0]!.points.map((point) => point.items.map((item) => item.text)),
+			before.sections[0]!.points.map((point) => point.items.map((item) => item.text)),
+			"the checklist itself is unchanged",
+		);
+		for (const point of reset.sections[0]!.points) {
+			assert.equal(point.status, "unchecked");
+			assert.deepEqual(point.history, []);
+			for (const item of point.items) {
+				assert.equal(item.status, "unchecked");
+				assert.deepEqual(item.history, []);
+				assert.equal("fixedIn" in item, false);
+			}
+		}
+		assert.equal(readiness(reset).overall, 0);
+	});
+
+	it("throws for an unknown test", () => {
+		assert.throws(() => testStore.resetProgress("test_never_existed"));
+	});
+});

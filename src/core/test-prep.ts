@@ -317,6 +317,26 @@ export function forgetChatInPoint(point: TestPoint, chatId: string): TestPoint {
 	return rollUpPoint({ ...point, items });
 }
 
+/** The learner's "Reset progress": every item back to unchecked with no
+ *  answers on record. The plan itself (sections, points, item texts) is
+ *  untouched. */
+export function resetProgress(sections: TestSection[]): TestSection[] {
+	return sections.map((section) => ({
+		...section,
+		points: section.points.map((point) =>
+			rollUpPoint({
+				...point,
+				items: point.items.map(({ fixedIn: _fixedIn, ...item }) => ({ ...item, status: "unchecked", history: [] })),
+			}),
+		),
+	}));
+}
+
+/** Whether any answer is on record — the Reset progress button shows only then. */
+export function hasProgress(sections: TestSection[]): boolean {
+	return sections.some((section) => section.points.some((point) => point.items.some((item) => item.history.length > 0)));
+}
+
 // ─── readiness ──────────────────────────────────────────────────────────────
 
 /** Readiness = solid items ÷ all items, overall and per section. */

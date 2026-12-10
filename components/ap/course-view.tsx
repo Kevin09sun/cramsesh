@@ -10,8 +10,9 @@ import { SidebarToggle } from "@/components/sidebar";
 import { SessionStarter } from "@/components/start-session";
 import { StudySessionList } from "@/components/study-session-list";
 import { PlanEditor } from "@/components/test-prep/plan-editor";
+import { ResetProgressButton } from "@/components/test-prep/reset-progress-button";
 import { Button } from "@/components/ui/button";
-import { AP_ADDED_TOPIC_SOURCE, apPaperPair, fillAddedTopicSources, formatStudySpan, quoteFilePath, readiness, readinessPercent } from "@/src/core";
+import { AP_ADDED_TOPIC_SOURCE, apPaperPair, fillAddedTopicSources, formatStudySpan, hasProgress, quoteFilePath, readiness, readinessPercent } from "@/src/core";
 import type { ApCourseRecord, ApDocument, ApLearnScope, ApSittingScope, ChatSummary, PlanDraftSection, PointStatus } from "@/src/core";
 
 /**
@@ -215,6 +216,19 @@ export function CourseView({
 		}
 	}
 
+	async function resetProgress(): Promise<boolean> {
+		setError(null);
+		try {
+			const response = await fetch(`/api/ap/${course.id}/reset`, { method: "POST" });
+			if (!response.ok) throw new Error("Progress could not be reset.");
+			setCourse((await response.json()) as ApCourseRecord);
+			return true;
+		} catch (reason) {
+			setError(errorText(reason, "Progress could not be reset."));
+			return false;
+		}
+	}
+
 	async function download(): Promise<void> {
 		setDownloading(true);
 		setError(null);
@@ -310,6 +324,14 @@ export function CourseView({
 						>
 							{editing ? "Close editor" : "Edit units and topics"}
 						</Button>
+						{hasProgress(course.sections) && (
+							<ResetProgressButton
+								count={totals.total}
+								noun="topic"
+								disabled={starting || editing}
+								onReset={resetProgress}
+							/>
+						)}
 					</div>
 				)}
 			</div>
