@@ -27,6 +27,7 @@ import {
 	type PlanDraftSection,
 	type SweepCoverage,
 	type SweepState,
+	type ExistingPointSize,
 	type TestRecord,
 } from "../../../core/test-prep.ts";
 import type { PiEngine } from "../../models.ts";
@@ -201,11 +202,9 @@ function outlineText(transcripts: Transcript[]): string {
 
 /** Each existing point followed by its checklist items (one per line), so a
  *  re-sweep never re-proposes them. */
-function existingPointLines(record: TestRecord): string[] {
+function existingPointSizes(record: TestRecord): ExistingPointSize[] {
 	return record.sections.flatMap((section) =>
-		section.points.map((point) =>
-			[point.text, ...point.items.map((item) => `  - ${item.text}`)].join("\n"),
-		),
+		section.points.map((point) => ({ text: point.text, items: point.items.map((item) => item.text) })),
 	);
 }
 
@@ -664,7 +663,7 @@ export async function runSweep(
 				mode === "resweep"
 					? record.sections.map((section) => section.title).join("\n")
 					: outlineText(transcripts),
-			existingPoints: existingPointLines(record),
+			existingPoints: existingPointSizes(record),
 			existingLeftOut: (record.leftOut ?? []).map((item) => item.text),
 		};
 

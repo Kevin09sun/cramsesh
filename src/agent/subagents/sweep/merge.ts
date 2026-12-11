@@ -4,8 +4,8 @@
  * checklist of items) plus a Left out list.
  *
  * The product owner's rule: one point for every kind of question that can be
- * asked on the test — across the whole material, never per topic — with every
- * testable fact named as an item on the point that asks about it. The strong
+ * asked on the test — across the whole material, never per topic — at most
+ * 30 points, each checking at most 4 ideas (planSizeProblems). The strong
  * merger model reads all candidates at once; when that input is
  * pathologically large (> 150k chars serialized) it is first deduped by fact
  * text, then merged in as few buckets as fit (whole files packed together)
@@ -14,7 +14,13 @@
 
 import type { Usage } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
-import { planProblems, type LeftOutItem, type PlanDraftSection } from "../../../core/test-prep.ts";
+import {
+	planProblems,
+	planSizeProblems,
+	type ExistingPointSize,
+	type LeftOutItem,
+	type PlanDraftSection,
+} from "../../../core/test-prep.ts";
 import type { PiEngine } from "../../models.ts";
 import { runSubmitAgent } from "../submit-agent.ts";
 import type { Candidate } from "./extract.ts";
@@ -24,8 +30,8 @@ export interface MergeInput {
 	candidates: Candidate[];
 	/** The full outline/review-sheet transcript, or "" when none is given. */
 	outline: string;
-	/** Each existing point followed by its items, one per line. */
-	existingPoints: string[];
+	/** The plan's existing points with their checklist items (re-sweep). */
+	existingPoints: ExistingPointSize[];
 	existingLeftOut: string[];
 }
 
@@ -59,7 +65,7 @@ const planSchema = Type.Object({
 					items: Type.Array(
 						Type.Object({
 							text: Type.String({
-								description: "One fact, term, case, quote or skill this point's checklist must cover.",
+								description: "One idea this point's question must check (a concept, definition, distinction or problem type); 1 to 4 per point.",
 							}),
 						}),
 						{ minItems: 1, description: "The point's checklist; at least one item." },
@@ -132,7 +138,10 @@ function mergePrompt(input: MergeInput): string {
 			: input.outline,
 		"",
 		"=== EXISTING POINTS (never re-propose these) ===",
-		...listLines(input.existingPoints, "this is the first sweep"),
+		...listLines(
+			input.existingPoints.map((point) => [point.text, ...point.items.map((item) => `  - ${item}`)].join("\n")),
+			"this is the first sweep",
+		),
 		"",
 		"=== EXISTING LEFT OUT (never re-propose these) ===",
 		...listLines(input.existingLeftOut, "nothing has been left out yet"),
@@ -145,17 +154,19 @@ function mergePrompt(input: MergeInput): string {
  *  addition-free plan is legitimate: re-sweeps, and each bucket
  *  of an overflow merge (a bucket may be entirely noise). A first sweep must
  *  come back as exactly one "Question types" section: the plan's points are
- *  question archetypes, never topics. */
+ *  question archetypes, never topics. Every submission must also keep the
+ *  plan, existing points included, within the generated-plan size rule. */
 function submissionProblem(
 	sections: PlanDraftSection[],
 	allowEmpty: boolean,
-	singleSection: boolean,
+	existingPoints: ExistingPointSize[],
+	part = false,
 ): string | null {
 	if (allowEmpty && sections.length === 0) return null;
-	if (singleSection && sections.length > 1) {
+	if (existingPoints.length === 0 && sections.length > 1) {
 		return "a first sweep must be ONE section titled \"Question types\", not one section per topic";
 	}
-	const problems = planProblems(sections);
+	const problems = [...planProblems(sections), ...planSizeProblems(sections, { existing: existingPoints, skipTotal: part })];
 	return problems.length > 0 ? problems.join("; ") : null;
 }
 
@@ -163,14 +174,15 @@ async function mergeOnce(
 	input: MergeInput,
 	opts: MergeOptions,
 	allowEmptySections = input.existingPoints.length > 0,
+	part = false,
 ): Promise<MergeOutput> {
 	const value = await runSubmitAgent<SubmitValue>({
 		role: "sweepMerger",
 		toolName: "submit_plan",
 		toolDescription:
 			"Submit the merged study plan: ONE \"Question types\" section of points, each a kind of question with " +
-			"a checklist of every fact it covers, and a Left out list of noise. One point per question type across " +
-			"the whole material; noise goes to Left out with a reason.",
+			"a checklist of 1 to 4 ideas one question must check, and a Left out list. One point per question type " +
+			"across the whole material, at most 30 points; noise and off-outline material go to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_MERGER_SYSTEM,
@@ -180,7 +192,7 @@ async function mergeOnce(
 		onStep: (usage) => opts.onUsage(usage),
 		neverSubmitted: "the merger never submitted a plan",
 		validate: (submission) =>
-			submissionProblem(submission.sections, allowEmptySections, input.existingPoints.length === 0),
+			submissionProblem(submission.sections, allowEmptySections, input.existingPoints, part),
 	});
 
 	return { sections: value.sections, leftOut: value.leftOut };
@@ -354,7 +366,8 @@ async function reconcileOutputs(
 			"Submit the reconciled plan: merge duplicate question types and their checklist items across the " +
 			"partial plans into one point (best source citation) inside ONE \"Question types\" section, and never " +
 			"drop a point except into Left out with a reason. One point per question type across the whole " +
-			"material, each with a checklist of every fact it covers; noise goes to Left out with a reason.",
+			"material, at most 30 points, each with a checklist of 1 to 4 ideas one question must check; noise " +
+			"goes to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_RECONCILE_SYSTEM,
@@ -367,7 +380,7 @@ async function reconcileOutputs(
 			submissionProblem(
 				submission.sections,
 				input.existingPoints.length > 0,
-				input.existingPoints.length === 0,
+				input.existingPoints,
 			),
 	});
 	return { sections: value.sections, leftOut: value.leftOut };
@@ -393,7 +406,9 @@ export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Pr
 		opts.onProgress?.({ part: index + 1, total: buckets.length });
 		// A bucket may be entirely noise, so empty sections are allowed there;
 		// the combined plan is validated below.
-		const output = await mergeOnce({ ...input, candidates: bucket }, opts, true);
+		// One part sees only its own material: the 30-question total is
+		// checked once the parts are joined.
+		const output = await mergeOnce({ ...input, candidates: bucket }, opts, true, buckets.length > 1);
 		outputs.push(withUnplaced(bucket, output));
 	}
 
@@ -402,7 +417,7 @@ export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Pr
 		const problem = submissionProblem(
 			combined.sections,
 			input.existingPoints.length > 0,
-			input.existingPoints.length === 0,
+			input.existingPoints,
 		);
 		if (problem) throw new Error(`the merged plan is not usable: ${problem}`);
 		return combined;
@@ -413,7 +428,7 @@ export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Pr
 	const problem = submissionProblem(
 		reconciled.sections,
 		input.existingPoints.length > 0,
-		input.existingPoints.length === 0,
+		input.existingPoints,
 	);
 	if (problem) throw new Error(`the merged plan is not usable: ${problem}`);
 	return reconciled;

@@ -25,7 +25,7 @@ import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { PATHS } from "../../../config.ts";
 import { explainInputBase, explainInputProblems } from "../../core/question-core.ts";
-import { nextQueue, openItems, planProblems, readiness, readinessPercent } from "../../core/test-prep.ts";
+import { nextQueue, openItems, planProblems, planSizeProblems, readiness, readinessPercent } from "../../core/test-prep.ts";
 import type { ItemResult, PlanDraftSection, TestItem, TestPoint, TestRecord } from "../../core/test-prep.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import type { EnabledTools } from "../../core/pending.ts";
@@ -118,7 +118,7 @@ const planPointItemInputObject = Type.Object({
 	),
 	text: Type.String({
 		description:
-			"REQUIRED — one fact, term, case, quote or skill this point's checklist must cover, stated specifically.",
+			"REQUIRED — one idea this point's question must check (a concept, definition, distinction, term or problem type), stated specifically. Never a single worked example or practice problem.",
 	}),
 });
 
@@ -139,7 +139,7 @@ const planPointInputObject = Type.Object({
 	items: Type.Array(planPointItemInputObject, {
 		minItems: 1,
 		description:
-			"REQUIRED — the checklist: every fact, term, case, quote or skill this point must cover, one per item (at least one). Unchanged items keep progress by matching text; pass ids only when you know them.",
+			"REQUIRED — the checklist: the 1 to 4 ideas one question on this point must check, one per item. Unchanged items keep progress by matching text; pass ids only when you know them.",
 	}),
 });
 
@@ -169,12 +169,13 @@ function proposePlanTool(ctx: TestPrepToolContext): AgentTool<typeof proposePlan
 		name: "propose_plan",
 		label: "propose_plan",
 		description:
-			"Propose (or revise) the test plan for learner review: ONE \"Question types\" section holding " +
-			"one point per kind of question the test asks across the whole material, each with a checklist of " +
-			"every item it must cover — every testable fact is an item somewhere, so nothing is skipped — every " +
-			"point carrying the file and page or slide it came from. " +
-			"Validates that every section has a title and at least one point, and that every point has text, a " +
-			"source and at least one checklist item. Saves the plan UNCONFIRMED and ends your move: say nothing " +
+			"Propose (or revise) the test plan for learner review: ONE \"Question types\" section of at most " +
+			"30 points, one per kind of question the test asks across the whole material, each with a checklist " +
+			"of at most 4 ideas one question must check (a concept, definition, distinction or problem type), " +
+			"every point carrying the file and page or slide it came from. Worked examples and practice problems " +
+			"are never items: they are what the problem type is practised on. " +
+			"Validates that every section has a title and at least one point, that every point has text, a " +
+			"source and at least one checklist item, and the size limits. Saves the plan UNCONFIRMED and ends your move: say nothing " +
 			"further that assumes scope, wait for the learner to review and confirm. Call it again whenever the " +
 			"learner asks for changes — including after confirmation; a revision is unconfirmed again, so " +
 			"check_point and record_result refuse until the learner confirms it.",
@@ -195,6 +196,14 @@ function proposePlanTool(ctx: TestPrepToolContext): AgentTool<typeof proposePlan
 					"a new test plan is ONE section titled \"Question types\", not one section per topic",
 				]);
 			}
+			// The generated-plan size rule; a plan built before the rule may keep
+			// its size on revision but never grow.
+			const sizeProblems = planSizeProblems(input.sections, {
+				baseline: record.sections.flatMap((section) =>
+					section.points.map((point) => ({ text: point.text, items: point.items.map((item) => item.text) })),
+				),
+			});
+			if (sizeProblems.length > 0) return invalidInputResult("propose_plan", sizeProblems);
 			const saved = ctx.tests.savePlan(ctx.testId, input.sections, false);
 			const points = saved.sections.reduce((total, section) => total + section.points.length, 0);
 			const items = saved.sections.reduce(

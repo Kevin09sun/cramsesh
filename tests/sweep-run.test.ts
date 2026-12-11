@@ -342,9 +342,9 @@ describe("runSweep", () => {
 		assert.deepEqual(
 			captured[0]!.existingPoints,
 			before.sections.flatMap((s) =>
-				s.points.map((point) => [point.text, ...point.items.map((item) => `  - ${item.text}`)].join("\n")),
+				s.points.map((point) => ({ text: point.text, items: point.items.map((item) => item.text) })),
 			),
-			"the merger receives each existing point followed by its items",
+			"the merger receives each existing point with its items",
 		);
 		assert.deepEqual(
 			captured[0]!.existingLeftOut,
