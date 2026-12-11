@@ -630,6 +630,70 @@ export function planProblems(draft: PlanDraftSection[]): string[] {
 	return problems;
 }
 
+/** The owner's size rule for a generated plan: a test is studied in at most
+ *  this many questions, each checking at most MAX_POINT_ITEMS ideas. */
+export const MAX_PLAN_POINTS = 30;
+export const MAX_POINT_ITEMS = 4;
+
+/** A point already in the plan, as the size rule counts it. */
+export interface ExistingPointSize {
+	text: string;
+	items: string[];
+}
+
+/**
+ * Size problems with a GENERATED plan (the sweep merger, the tutor's
+ * propose_plan); a plan the learner edits by hand is never limited.
+ *
+ * - `existing` (a re-sweep): the draft is additions. A draft point whose
+ *   text matches an existing point adds its new items to that point; any
+ *   other point is a new question on top of the existing ones.
+ * - `baseline` (a full revision): the draft replaces the plan. A plan that
+ *   was already over the limit (built before the rule) may stay that size
+ *   but never grow: the limits are the larger of the rule and the baseline,
+ *   per point matched by text.
+ *
+ * Messages say how to fix the plan.
+ */
+export function planSizeProblems(
+	draft: PlanDraftSection[],
+	options: { existing?: ExistingPointSize[]; baseline?: ExistingPointSize[] } = {},
+): string[] {
+	const existing = options.existing ?? [];
+	const baseline = options.baseline ?? [];
+	const problems: string[] = [];
+	const existingByText = new Map(existing.map((point) => [point.text.trim(), point.items.map((item) => item.trim())]));
+	const baselineByText = new Map(baseline.map((point) => [point.text.trim(), point.items.length]));
+	let added = 0;
+	for (const section of draft) {
+		for (const point of section.points) {
+			const text = point.text.trim();
+			const known = existingByText.get(text);
+			if (known === undefined) added++;
+			const ideas = new Set([...(known ?? []), ...point.items.map((item) => item.text.trim())]).size;
+			const limit = Math.max(MAX_POINT_ITEMS, baselineByText.get(text) ?? 0);
+			if (ideas > limit) {
+				problems.push(
+					`"${text}" would check ${ideas} ideas; the limit is ${limit} per question. ` +
+						"Keep only the ideas one question must check (a concept, definition, distinction or problem type) " +
+						"and fold worked examples and practice problems into the problem type they practise; " +
+						"split a broad question type into two only if the plan stays within the question limit.",
+				);
+			}
+		}
+	}
+	const total = existing.length + added;
+	const limit = Math.max(MAX_PLAN_POINTS, baseline.length);
+	if (total > limit) {
+		problems.push(
+			`The plan would have ${total} questions; the limit is ${limit}. ` +
+				"Merge question types that one question can ask together, and leave material that is not on the " +
+				"test outline out with a reason.",
+		);
+	}
+	return problems;
+}
+
 // ─── material sweep ─────────────────────────────────────────────────────────
 
 /** Coverage before anything has been read. */
@@ -812,8 +876,11 @@ export function applyAdditions(
 
 		for (const point of addition.points) {
 			// A re-sweep proposes an existing question type again with only its
-			// new facts; those facts join that point instead of duplicating it.
-			const existing = matched?.points.find((candidate) => candidate.text.trim() === point.text.trim());
+			// new ideas; they join that point instead of duplicating it — in
+			// whichever section holds it (a plan from before the single
+			// "Question types" section keeps its topic sections).
+			const home = next.find((section) => section.points.some((candidate) => candidate.text.trim() === point.text.trim()));
+			const existing = home?.points.find((candidate) => candidate.text.trim() === point.text.trim());
 			// Mint the point id before its items, the order tests and the
 			// store's id sequence have always used for a new point.
 			const id = existing === undefined ? newId() : undefined;
@@ -833,9 +900,7 @@ export function applyAdditions(
 						? existing.source
 						: `${existing.source} · ${point.source.trim()}`;
 				const merged = rollUpPoint({ ...existing, source, items: [...existing.items, ...fresh] });
-				matched!.points = matched!.points.map((candidate) =>
-					candidate.id === existing.id ? merged : candidate,
-				);
+				home!.points = home!.points.map((candidate) => (candidate.id === existing.id ? merged : candidate));
 				continue;
 			}
 

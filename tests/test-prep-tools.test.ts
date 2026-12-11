@@ -319,6 +319,22 @@ describe("propose_plan", () => {
 		assert.equal(calls.savePlan.length, 0, "a topic-split first plan is never saved");
 	});
 
+	it("REFUSES a plan over the size limit without saving", async () => {
+		const { tests, calls } = fakeTests(recordOf({ sections: [] }));
+		const tool = testPrepTools(ctxOf(tests)).propose_plan!;
+		const result = await tool.execute("call_plan", {
+			sections: [
+				{
+					title: "Question types",
+					points: [{ text: "Define", source: "slides 4", items: ["a", "b", "c", "d", "e"].map((text) => ({ text })) }],
+				},
+			],
+		} as never);
+		assert.equal(result.isError, true);
+		assert.match((result.details as { problems: string[] }).problems.join(" "), /would check 5 ideas; the limit is 4/);
+		assert.equal(calls.savePlan.length, 0);
+	});
+
 	it("stays available after confirmation (the learner may ask for changes)", async () => {
 		const { tests, calls } = fakeTests(recordOf({ planConfirmed: true }));
 		const tool = testPrepTools(ctxOf(tests)).propose_plan!;

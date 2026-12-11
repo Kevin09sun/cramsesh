@@ -10,7 +10,9 @@ import { describe, it } from "node:test";
 import {
 	applyAdditions,
 	coverageLine,
+	MAX_PLAN_POINTS,
 	mergeCoverage,
+	planSizeProblems,
 	promoteIntoDraft,
 	type LeftOutItem,
 	type PlanDraftSection,
@@ -254,6 +256,60 @@ describe("applyAdditions — accepted re-sweep points", () => {
 		assert.equal(next[1]!.points[0]!.text, "Another");
 		assert.equal(next[1]!.points[0]!.status, "unchecked");
 		assert.deepEqual(next[1]!.points[0]!.history, []);
+	});
+});
+
+describe("applyAdditions — plans kept in topic sections", () => {
+	it("joins an existing point in any section instead of copying it into a new one", () => {
+		const sections: TestSection[] = [
+			section("s1", "Circular motion", [point({ id: "p1", text: "Solve banked curves", items: [{ id: "p1-1", text: "Frictionless bank", status: "unchecked", history: [] }] })]),
+		];
+		const accepted: PlanDraftSection[] = [
+			{ title: "Question types", points: [{ text: "Solve banked curves", source: "b.pdf p. 2", items: [{ text: "With friction" }] }] },
+		];
+		let n = 0;
+		const next = applyAdditions(sections, accepted, () => `gen-${++n}`);
+		assert.equal(next.length, 1, "no Question types section is created for a duplicate");
+		assert.deepEqual(next[0]!.points[0]!.items.map((item) => item.text), ["Frictionless bank", "With friction"]);
+	});
+});
+
+describe("planSizeProblems — the generated-plan size rule", () => {
+	const draftOf = (points: number, items: number): PlanDraftSection[] => [
+		{
+			title: "Question types",
+			points: Array.from({ length: points }, (_, p) => ({
+				text: `Type ${p}`,
+				source: "s",
+				items: Array.from({ length: items }, (_, i) => ({ text: `idea ${p}.${i}` })),
+			})),
+		},
+	];
+
+	it("accepts up to 30 questions of up to 4 ideas", () => {
+		assert.deepEqual(planSizeProblems(draftOf(MAX_PLAN_POINTS, 4)), []);
+	});
+
+	it("refuses a 31st question and a 5th idea, saying how to fix it", () => {
+		assert.match(planSizeProblems(draftOf(31, 1)).join(" "), /31 questions; the limit is 30\. Merge question types/);
+		assert.match(planSizeProblems(draftOf(1, 5)).join(" "), /would check 5 ideas; the limit is 4 per question\. .*worked examples/);
+	});
+
+	it("counts additions against the existing plan: new ideas join their point, new types add questions", () => {
+		const existing = Array.from({ length: 29 }, (_, p) => ({ text: `Type ${p}`, items: [`idea ${p}.0`, `idea ${p}.1`, `idea ${p}.2`] }));
+		assert.deepEqual(planSizeProblems(draftOf(2, 1), { existing }), [], "Type 0 and Type 1 already exist; repeated ideas count once");
+		const twoNew: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "New A", source: "s", items: [{ text: "a" }] }, { text: "New B", source: "s", items: [{ text: "b" }] }] }];
+		assert.match(planSizeProblems(twoNew, { existing }).join(" "), /31 questions/);
+		const fifth: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "x" }, { text: "y" }] }] }];
+		assert.match(planSizeProblems(fifth, { existing }).join(" "), /would check 5 ideas/);
+	});
+
+	it("lets a plan built before the rule keep its size on revision but never grow", () => {
+		const baseline = Array.from({ length: 38 }, (_, p) => ({ text: `Type ${p}`, items: Array.from({ length: p === 0 ? 10 : 1 }, (_, i) => `idea ${p}.${i}`) }));
+		const same: PlanDraftSection[] = [{ title: "Question types", points: baseline.map((b) => ({ text: b.text, source: "s", items: b.items.map((text) => ({ text })) })) }];
+		assert.deepEqual(planSizeProblems(same, { baseline }), []);
+		const grown: PlanDraftSection[] = [{ title: "Question types", points: [...same[0]!.points, { text: "Extra", source: "s", items: [{ text: "e" }] }] }];
+		assert.match(planSizeProblems(grown, { baseline }).join(" "), /39 questions; the limit is 38/);
 	});
 });
 
