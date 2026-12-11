@@ -286,9 +286,9 @@ describe("sweep stages", () => {
 		assert.deepEqual(out.leftOut, []);
 	});
 
-	it("mergeCandidates overflow splits by source file and keeps an all-noise bucket's Left out", async () => {
-		// Two source files, each bucket over MERGE_MAX_CHARS on its own? No —
-		// together they are over; each is under, so the merger runs once per file.
+	it("mergeCandidates overflow merges files that cannot share a bucket separately and keeps an all-noise bucket's Left out", async () => {
+		// Two source files, each under MERGE_MAX_CHARS on its own but too big to
+		// share a bucket, so the merger runs once per file.
 		const candidates: Candidate[] = [];
 		for (let index = 0; index < 300; index++) {
 			candidates.push({
