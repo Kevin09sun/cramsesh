@@ -304,6 +304,23 @@ describe("planSizeProblems — the generated-plan size rule", () => {
 		assert.match(planSizeProblems(fifth, { existing }).join(" "), /would check 5 ideas/);
 	});
 
+	it("lets an over-limit plan take new ideas on a re-sweep without growing", () => {
+		const existing = Array.from({ length: 38 }, (_, p) => ({ text: `Type ${p}`, items: Array.from({ length: p === 0 ? 10 : 1 }, (_, i) => `idea ${p}.${i}`) }));
+		const intoSmall: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 5", source: "s", items: [{ text: "new" }] }] }];
+		assert.deepEqual(planSizeProblems(intoSmall, { existing }), [], "38 questions stay 38");
+		const intoBig: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "idea 0.1" }] }] }];
+		assert.deepEqual(planSizeProblems(intoBig, { existing }), [], "repeating a known idea is not growth");
+		const growBig: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "brand new" }] }] }];
+		assert.match(planSizeProblems(growBig, { existing }).join(" "), /11 ideas; the limit is 10/);
+		const newType: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "New", source: "s", items: [{ text: "x" }] }] }];
+		assert.match(planSizeProblems(newType, { existing }).join(" "), /39 questions; the limit is 38/);
+	});
+
+	it("checks only ideas per question for one part of a merge done in parts", () => {
+		assert.deepEqual(planSizeProblems(draftOf(31, 1), { skipTotal: true }), []);
+		assert.match(planSizeProblems(draftOf(1, 5), { skipTotal: true }).join(" "), /5 ideas/);
+	});
+
 	it("lets a plan built before the rule keep its size on revision but never grow", () => {
 		const baseline = Array.from({ length: 38 }, (_, p) => ({ text: `Type ${p}`, items: Array.from({ length: p === 0 ? 10 : 1 }, (_, i) => `idea ${p}.${i}`) }));
 		const same: PlanDraftSection[] = [{ title: "Question types", points: baseline.map((b) => ({ text: b.text, source: "s", items: b.items.map((text) => ({ text })) })) }];

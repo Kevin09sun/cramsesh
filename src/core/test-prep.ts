@@ -651,13 +651,17 @@ export interface ExistingPointSize {
  * - `baseline` (a full revision): the draft replaces the plan. A plan that
  *   was already over the limit (built before the rule) may stay that size
  *   but never grow: the limits are the larger of the rule and the baseline,
- *   per point matched by text.
+ *   per point matched by text. The same holds for `existing`: an
+ *   over-limit plan may still take new ideas on a re-sweep as long as no
+ *   point and not the plan grows past its size.
+ * - `skipTotal`: check ideas per point only (one part of a merge done in
+ *   parts; the joined plan is checked in full).
  *
  * Messages say how to fix the plan.
  */
 export function planSizeProblems(
 	draft: PlanDraftSection[],
-	options: { existing?: ExistingPointSize[]; baseline?: ExistingPointSize[] } = {},
+	options: { existing?: ExistingPointSize[]; baseline?: ExistingPointSize[]; skipTotal?: boolean } = {},
 ): string[] {
 	const existing = options.existing ?? [];
 	const baseline = options.baseline ?? [];
@@ -671,7 +675,8 @@ export function planSizeProblems(
 			const known = existingByText.get(text);
 			if (known === undefined) added++;
 			const ideas = new Set([...(known ?? []), ...point.items.map((item) => item.text.trim())]).size;
-			const limit = Math.max(MAX_POINT_ITEMS, baselineByText.get(text) ?? 0);
+			// A point from before the rule may keep its ideas but never gain more.
+			const limit = Math.max(MAX_POINT_ITEMS, baselineByText.get(text) ?? 0, known?.length ?? 0);
 			if (ideas > limit) {
 				problems.push(
 					`"${text}" would check ${ideas} ideas; the limit is ${limit} per question. ` +
@@ -683,8 +688,9 @@ export function planSizeProblems(
 		}
 	}
 	const total = existing.length + added;
-	const limit = Math.max(MAX_PLAN_POINTS, baseline.length);
-	if (total > limit) {
+	// A plan from before the rule may keep its size but never grow.
+	const limit = Math.max(MAX_PLAN_POINTS, baseline.length, existing.length);
+	if (!options.skipTotal && total > limit) {
 		problems.push(
 			`The plan would have ${total} questions; the limit is ${limit}. ` +
 				"Merge question types that one question can ask together, and leave material that is not on the " +

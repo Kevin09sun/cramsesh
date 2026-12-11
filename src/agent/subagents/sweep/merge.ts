@@ -160,12 +160,13 @@ function submissionProblem(
 	sections: PlanDraftSection[],
 	allowEmpty: boolean,
 	existingPoints: ExistingPointSize[],
+	part = false,
 ): string | null {
 	if (allowEmpty && sections.length === 0) return null;
 	if (existingPoints.length === 0 && sections.length > 1) {
 		return "a first sweep must be ONE section titled \"Question types\", not one section per topic";
 	}
-	const problems = [...planProblems(sections), ...planSizeProblems(sections, { existing: existingPoints })];
+	const problems = [...planProblems(sections), ...planSizeProblems(sections, { existing: existingPoints, skipTotal: part })];
 	return problems.length > 0 ? problems.join("; ") : null;
 }
 
@@ -173,6 +174,7 @@ async function mergeOnce(
 	input: MergeInput,
 	opts: MergeOptions,
 	allowEmptySections = input.existingPoints.length > 0,
+	part = false,
 ): Promise<MergeOutput> {
 	const value = await runSubmitAgent<SubmitValue>({
 		role: "sweepMerger",
@@ -190,7 +192,7 @@ async function mergeOnce(
 		onStep: (usage) => opts.onUsage(usage),
 		neverSubmitted: "the merger never submitted a plan",
 		validate: (submission) =>
-			submissionProblem(submission.sections, allowEmptySections, input.existingPoints),
+			submissionProblem(submission.sections, allowEmptySections, input.existingPoints, part),
 	});
 
 	return { sections: value.sections, leftOut: value.leftOut };
@@ -404,7 +406,9 @@ export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Pr
 		opts.onProgress?.({ part: index + 1, total: buckets.length });
 		// A bucket may be entirely noise, so empty sections are allowed there;
 		// the combined plan is validated below.
-		const output = await mergeOnce({ ...input, candidates: bucket }, opts, true);
+		// One part sees only its own material: the 30-question total is
+		// checked once the parts are joined.
+		const output = await mergeOnce({ ...input, candidates: bucket }, opts, true, buckets.length > 1);
 		outputs.push(withUnplaced(bucket, output));
 	}
 
