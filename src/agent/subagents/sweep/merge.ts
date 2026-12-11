@@ -8,8 +8,8 @@
  * testable fact named as an item on the point that asks about it. The strong
  * merger model reads all candidates at once; when that input is
  * pathologically large (> 150k chars serialized) it is first deduped by fact
- * text, then merged per source file and the group outputs are concatenated
- * by section title.
+ * text, then merged in as few buckets as fit (whole files packed together)
+ * and the bucket outputs are reconciled into one plan.
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
@@ -38,6 +38,9 @@ export interface MergeOptions {
 	engine?: PiEngine;
 	signal?: AbortSignal;
 	onUsage: (usage: Usage) => void;
+	/** A large merge runs in parts: called before part `part` of `total`,
+	 *  then with "joining" before the parts are reconciled. */
+	onProgress?: (step: { part: number; total: number } | "joining") => void;
 }
 
 /** Serialized size past which the merger splits its work. */
@@ -139,7 +142,7 @@ function mergePrompt(input: MergeInput): string {
 }
 
 /** Load-bearing "at least one section" rule is skipped where an
- *  addition-free plan is legitimate: re-sweeps, and each source-file bucket
+ *  addition-free plan is legitimate: re-sweeps, and each bucket
  *  of an overflow merge (a bucket may be entirely noise). A first sweep must
  *  come back as exactly one "Question types" section: the plan's points are
  *  question archetypes, never topics. */
@@ -232,11 +235,14 @@ function serializedLength(value: unknown): number {
 }
 
 /**
- * Split candidates into merge buckets that each serialize under
- * MERGE_MAX_CHARS: candidates stay grouped by source file (first-appearance
- * order) and a file too large for one call is cut into consecutive buckets.
+ * Split candidates into as few merge buckets as fit under MERGE_MAX_CHARS:
+ * a file's candidates are never split across buckets unless the file alone
+ * is over the limit (then it is cut into consecutive buckets), and whole
+ * files are packed together in first-appearance order. Every bucket is one
+ * strong-model call, so a folder of many small files must not become one
+ * call per file.
  */
-function bucketCandidates(candidates: Candidate[]): Candidate[][] {
+export function bucketCandidates(candidates: Candidate[]): Candidate[][] {
 	const groups = new Map<string, Candidate[]>();
 	for (const candidate of candidates) {
 		const file = sourceFileOf(candidate.source);
@@ -246,27 +252,33 @@ function bucketCandidates(candidates: Candidate[]): Candidate[][] {
 	}
 
 	const buckets: Candidate[][] = [];
+	let current: Candidate[] = [];
+	let size = 2; // the surrounding brackets
+	const close = () => {
+		if (current.length > 0) buckets.push(current);
+		current = [];
+		size = 2;
+	};
 	for (const group of groups.values()) {
-		let current: Candidate[] = [];
-		let size = 2; // the surrounding brackets
-		for (const candidate of group) {
-			const piece = serializedLength(candidate) + 1; // + comma
-			if (current.length > 0 && size + piece > MERGE_MAX_CHARS) {
-				buckets.push(current);
-				current = [];
-				size = 2;
-			}
+		const pieces = group.map((candidate) => serializedLength(candidate) + 1); // + comma
+		const groupSize = pieces.reduce((sum, piece) => sum + piece, 0);
+		// A file that fits in a bucket of its own is never split: start a
+		// fresh bucket for it when the current one has no room.
+		if (size + groupSize > MERGE_MAX_CHARS && groupSize + 2 <= MERGE_MAX_CHARS) close();
+		group.forEach((candidate, index) => {
+			const piece = pieces[index]!;
+			if (current.length > 0 && size + piece > MERGE_MAX_CHARS) close();
 			current.push(candidate);
 			size += piece;
-		}
-		if (current.length > 0) buckets.push(current);
+		});
 	}
+	close();
 	return buckets;
 }
 
 /** The candidates of a bucket the merger returned empty sections for and
  *  never mentioned in Left out — silently dropped otherwise (I8). "Mentions"
- *  means the same source (a bucket is one file) or the fact text appears in
+ *  means the same source (file and page) or the fact text appears in
  *  the item. Exported for its focused test. */
 export function unplacedByMerger(bucket: Candidate[], output: MergeOutput): Array<Omit<LeftOutItem, "id">> {
 	if (output.sections.length > 0) return [];
@@ -377,7 +389,8 @@ export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Pr
 
 	const buckets = bucketCandidates(candidates);
 	const outputs: MergeOutput[] = [];
-	for (const bucket of buckets) {
+	for (const [index, bucket] of buckets.entries()) {
+		opts.onProgress?.({ part: index + 1, total: buckets.length });
 		// A bucket may be entirely noise, so empty sections are allowed there;
 		// the combined plan is validated below.
 		const output = await mergeOnce({ ...input, candidates: bucket }, opts, true);
@@ -395,6 +408,7 @@ export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Pr
 		return combined;
 	}
 
+	opts.onProgress?.("joining");
 	const reconciled = await reconcileOutputs(outputs, input, opts);
 	const problem = submissionProblem(
 		reconciled.sections,

@@ -15,7 +15,7 @@ import type { PendingAdditions, SweepState } from "@/src/core";
  */
 
 /** The sweep's own activity wording is `Reading ch3.pdf`,
- *  `Finding testable items — chunk 1/3`, `Building the plan` (run-sweep.ts).
+ *  `Finding testable items — chunk 1/3`, `Building the plan: part 1 of 4`, `Building the plan: joining the parts` (run-sweep.ts).
  *  The heading turns it into a stage; the line itself stays verbatim below. */
 function stageLabel(activity: string | undefined): string {
 	const line = activity ?? "";

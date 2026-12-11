@@ -21,7 +21,7 @@ import type { PiEngine } from "../src/agent/models.ts";
 import type { Transcript } from "../src/agent/subagents/sweep/transcribe.ts";
 import type { Candidate } from "../src/agent/subagents/sweep/extract.ts";
 import { chunkTranscripts, extractCandidates } from "../src/agent/subagents/sweep/extract.ts";
-import { mergeCandidates, unplacedByMerger } from "../src/agent/subagents/sweep/merge.ts";
+import { bucketCandidates, MERGE_MAX_CHARS, mergeCandidates, unplacedByMerger } from "../src/agent/subagents/sweep/merge.ts";
 import { SWEEP_EXTRACTOR_SYSTEM, SWEEP_MERGER_SYSTEM, SWEEP_RECONCILE_SYSTEM } from "../src/agent/subagents/sweep/prompts.ts";
 
 function fauxEngine(steps: FauxResponseStep[]): PiEngine {
@@ -286,9 +286,9 @@ describe("sweep stages", () => {
 		assert.deepEqual(out.leftOut, []);
 	});
 
-	it("mergeCandidates overflow splits by source file and keeps an all-noise bucket's Left out", async () => {
-		// Two source files, each bucket over MERGE_MAX_CHARS on its own? No —
-		// together they are over; each is under, so the merger runs once per file.
+	it("mergeCandidates overflow merges files that cannot share a bucket separately and keeps an all-noise bucket's Left out", async () => {
+		// Two source files, each under MERGE_MAX_CHARS on its own but too big to
+		// share a bucket, so the merger runs once per file.
 		const candidates: Candidate[] = [];
 		for (let index = 0; index < 300; index++) {
 			candidates.push({
@@ -358,6 +358,67 @@ describe("sweep stages", () => {
 			["a beta citation", "all of alpha"],
 			"both buckets' Left out lists survive the reconcile",
 		);
+	});
+
+	it("packs many small files into few buckets, never splitting a file that fits", () => {
+		// 34 files of ~12k chars each (~400k in all): one bucket per file would
+		// be 34 strong-model calls; packed whole, it is four.
+		const candidates: Candidate[] = [];
+		for (let file = 0; file < 34; file++) {
+			for (let index = 0; index < 30; index++) {
+				candidates.push({
+					kind: "fact",
+					category: "definition",
+					text: `file ${file} fact ${index} ${"x".repeat(330)}`,
+					source: `file-${file}.pdf p. ${index + 1}`,
+					evidence: "e",
+				});
+			}
+		}
+		const buckets = bucketCandidates(candidates);
+		assert.equal(buckets.length, 4);
+		assert.deepEqual(buckets.flat(), candidates, "every candidate, in order, exactly once");
+		for (const bucket of buckets) {
+			assert.ok(JSON.stringify(bucket).length <= MERGE_MAX_CHARS, "each bucket fits one call");
+		}
+		const bucketOf = new Map<string, Set<number>>();
+		buckets.forEach((bucket, index) => {
+			for (const candidate of bucket) {
+				const file = candidate.source.replace(/ p\. \d+$/, "");
+				bucketOf.set(file, (bucketOf.get(file) ?? new Set()).add(index));
+			}
+		});
+		for (const [file, indexes] of bucketOf) assert.equal(indexes.size, 1, `${file} stays in one bucket`);
+	});
+
+	it("reports each part and the join while merging in parts", async () => {
+		const candidates: Candidate[] = [];
+		for (let index = 0; index < 300; index++) {
+			for (const file of ["a", "b"]) {
+				candidates.push({
+					kind: "fact",
+					category: "definition",
+					text: `${file} fact ${index} ${"x".repeat(300)}`,
+					source: `${file}.pdf p. 1`,
+					evidence: "e",
+				});
+			}
+		}
+		const plan = {
+			sections: [{ title: "Question types", points: [{ text: "P", source: "a.pdf p. 1", items: [{ text: "f" }] }] }],
+			leftOut: [],
+		};
+		const engine = fauxEngine([
+			submit("submit_plan", plan, "part-1"),
+			submit("submit_plan", plan, "part-2"),
+			submit("submit_plan", plan, "join"),
+		]);
+		const steps: unknown[] = [];
+		await mergeCandidates(
+			{ candidates, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ engine, onUsage: noUsage, onProgress: (step) => steps.push(step) },
+		);
+		assert.deepEqual(steps, [{ part: 1, total: 2 }, { part: 2, total: 2 }, "joining"]);
 	});
 
 	it("splits one oversized file into page-range buckets and reconciles duplicates once (I6)", async () => {
