@@ -212,6 +212,17 @@ class FakeConnection implements CdpConnection {
 					},
 				};
 			}
+			case "DOM.getDocument": {
+				// One flat tree over the fake DOM: enough for the backend-id index.
+				const children = [...this.domNodes.entries()].map(([id, node]) => ({
+					nodeType: 1,
+					nodeName: node.nodeName,
+					attributes: node.attributes,
+					backendNodeId: id,
+					nodeId: node.nodeId ?? id,
+				}));
+				return { root: { nodeType: 9, nodeName: "#document", documentURL: this.doc.url, children } };
+			}
 			case "DOM.getNodeForLocation":
 				if (this.locationBackend === null) return {};
 				return { backendNodeId: this.locationBackend, nodeId: this.locationBackend };
@@ -504,6 +515,66 @@ test("snapshot reads refs, roles, names, absolute hrefs, form/expandable/downloa
 	assert.equal(snapshot.text.match(/Stoichiometry/g)?.length, 1, "the heading is not repeated from its text children");
 	assert.equal(snapshot.truncated, false);
 	assert.equal(snapshot.screenshot, undefined, "a page with readable text needs no screenshot");
+	assertNoRuntimeEnable(connection);
+});
+
+test("a snapshot reads the whole page's DOM once, not once per clickable item", async () => {
+	const connection = makeConnection();
+	const links = 60;
+	const children: string[] = [];
+	for (let i = 1; i <= links; i++) children.push(`item-${i}`);
+	const nodes: Array<Record<string, unknown>> = [ax("RootWebArea", "Modules", { id: "root", children })];
+	for (let i = 1; i <= links; i++) {
+		nodes.push(ax("link", `Unit ${i}`, { id: `item-${i}`, parent: "root", backend: 100 + i }));
+		connection.domNodes.set(100 + i, { nodeName: "A", attributes: ["href", `/courses/1/unit-${i}`] });
+	}
+	connection.axNodes = nodes;
+	const browser = await start(connection);
+
+	const snapshot = await browser.snapshot();
+	assert.equal(snapshot.elements.length, links);
+	assert.equal(elementBy(snapshot, "Unit 1").href, "https://canvas.example/courses/1/unit-1");
+	assert.equal(elementBy(snapshot, "Unit 60").href, "https://canvas.example/courses/1/unit-60");
+	assert.equal(connection.sentOf("DOM.getDocument").length, 1, "one DOM read for the page");
+	assert.equal(connection.sentOf("DOM.describeNode").length, 0, "no round trip per item");
+	assertNoRuntimeEnable(connection);
+});
+
+test("snapshot leaves site menus, headers and footers out of the page text", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Course", { id: "root", children: ["nav", "main", "foot"] }),
+		ax("navigation", "", { id: "nav", parent: "root", children: ["nav-text"] }),
+		ax("StaticText", "Grades Messages Calendar", { id: "nav-text", parent: "nav" }),
+		ax("main", "", { id: "main", parent: "root", children: ["content"] }),
+		ax("StaticText", "Unit 4 covers stoichiometry.", { id: "content", parent: "main" }),
+		ax("contentinfo", "", { id: "foot", parent: "root", children: ["foot-text"] }),
+		ax("StaticText", "Powered by the school", { id: "foot-text", parent: "foot" }),
+	];
+	const browser = await start(connection);
+
+	const snapshot = await browser.snapshot();
+	assert.equal(snapshot.text, "Unit 4 covers stoichiometry.");
+	assertNoRuntimeEnable(connection);
+});
+
+test("a text-rich page keeps no screenshot even when a picture fills the viewport", async () => {
+	const connection = makeConnection();
+	connection.axNodes = [
+		ax("RootWebArea", "Chem", { id: "root", children: ["body", "banner-art"] }),
+		ax("paragraph", "", { id: "body", parent: "root", children: ["text"] }),
+		ax("StaticText", "Module overview. ".repeat(150), { id: "text", parent: "body" }),
+		ax("image", "Course banner", { id: "banner-art", parent: "root", backend: 70 }),
+	];
+	connection.boxModels.set(70, [0, 0, 1200, 0, 1200, 800, 0, 800]);
+	connection.screenshot = "ZmFrZS1qcGVn";
+	const browser = await start(connection);
+
+	const snapshot = await browser.snapshot();
+	assert.ok(snapshot.text.length > 2_000, "plenty of readable text");
+	assert.equal(snapshot.screenshot, undefined, "the text is the page");
+	assert.equal(connection.sentOf("Page.captureScreenshot").length, 0);
+	assert.equal(connection.sentOf("DOM.getBoxModel").length, 0, "no picture measuring either");
 	assertNoRuntimeEnable(connection);
 });
 

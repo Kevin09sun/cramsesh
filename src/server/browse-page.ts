@@ -63,6 +63,9 @@ const ELEMENT_CAP = 300;
 const TEXT_CAP = 12_000;
 const TEXT_COLLECT_CAP = 24_000;
 const SPARSE_TEXT = 400;
+/** Above this much readable text a page is read at once, so a picture is not
+ *  worth the capture and model round trip (owner, 2026-12-12: fewer screenshots). */
+const PICTURE_TEXT_LIMIT = 2_000;
 /** How long the DOM must stay still before an action counts as settled. */
 const QUIET_MS = 300;
 /** An action that starts no navigation settles within this window. */
@@ -132,6 +135,7 @@ interface DomTreeNode {
 	shadowRoots?: DomTreeNode[];
 	contentDocument?: DomTreeNode;
 	documentURL?: string;
+	backendNodeId?: number;
 }
 
 /**
@@ -195,8 +199,12 @@ const NON_ELEMENT_ROLES = new Set(["rootwebarea", "webarea", "document"]);
 /** Roles that bound a chunk of readable text. */
 const TEXT_BLOCK_ROLES = new Set([
 	"paragraph", "listitem", "cell", "rowheader", "columnheader", "row", "list",
-	"table", "blockquote", "form", "region", "article", "section", "main", "navigation",
+	"table", "blockquote", "form", "region", "article", "section", "main",
 ]);
+
+/** Site chrome around the content (menus, headers, footers, side panels): its
+ *  text is not read, so each turn carries the page, not the site around it. */
+const CHROME_AX_ROLES = new Set(["navigation", "banner", "contentinfo", "complementary"]);
 
 /** A file link (by extension), or a /download path. */
 const FILE_PATH = /\.(?:pdf|docx?|pptx?|ppt|xlsx?|xls|zip)(?:$|[?#])/i;
@@ -371,6 +379,8 @@ function collectText(tree: AxTree): string {
 	};
 	walkTree(tree, (node) => {
 		if (stopped) return "stop";
+		// Menus, headers and footers are the site around the page, not the page.
+		if (CHROME_AX_ROLES.has(node.role)) return "skip";
 		if (node.role === "heading") {
 			const rawLevel = Number(propValue(node, "level"));
 			const level = Number.isFinite(rawLevel) ? Math.min(6, Math.max(1, Math.round(rawLevel))) : 2;
@@ -413,6 +423,45 @@ async function describeNode(conn: CdpConnection, sessionId: string, backendNodeI
 		return tag ? { tag, attributes } : { attributes };
 	} catch {
 		return { attributes: {} };
+	}
+}
+
+/**
+ * Tag and attributes of every element in the page, keyed by backend id, from
+ * one DOM read — the whole page instead of a round trip per clickable item
+ * (owner, 2026-12-12: use the DOM to make snapshots faster). Also carries the
+ * document's own address for the after-read off-limits check. null when the
+ * page can't be read this way; callers then describe items one by one.
+ */
+async function readDomIndex(
+	conn: CdpConnection,
+	sessionId: string,
+): Promise<{ index: Map<number, DescribedNode>; url: string } | null> {
+	try {
+		const { root } = await conn.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId) as { root?: DomTreeNode };
+		if (!root) return null;
+		const index = new Map<number, DescribedNode>();
+		const walk = (node: DomTreeNode): void => {
+			const backend = node.backendNodeId;
+			if (typeof backend === "number" && node.nodeType !== 3) {
+				const attributes: Record<string, string> = {};
+				const flat = node.attributes ?? [];
+				for (let i = 0; i + 1 < flat.length; i += 2) {
+					const key = flat[i];
+					const value = flat[i + 1];
+					if (typeof key === "string" && typeof value === "string") attributes[key.toLowerCase()] = value;
+				}
+				const tag = typeof node.nodeName === "string" ? node.nodeName.toLowerCase() : undefined;
+				index.set(backend, tag ? { tag, attributes } : { attributes });
+			}
+			for (const child of node.children ?? []) walk(child);
+			for (const shadow of node.shadowRoots ?? []) walk(shadow);
+			if (node.contentDocument) walk(node.contentDocument);
+		};
+		walk(root);
+		return { index, url: typeof root.documentURL === "string" ? root.documentURL : "" };
+	} catch {
+		return null;
 	}
 }
 
@@ -703,6 +752,7 @@ async function collectElements(
 	pageUrl: string,
 	refs: Map<number, number>,
 	byRef: Map<number, PageElement>,
+	domIndex: Map<number, DescribedNode> | null = null,
 ): Promise<PageElement[]> {
 	const candidates: AxNode[] = [];
 	walkTree(tree, (node) => {
@@ -717,7 +767,9 @@ async function collectElements(
 	const elements = await mapLimit(candidates, DESCRIBE_CONCURRENCY, async (node, index): Promise<PageElement> => {
 		const backendNodeId = node.backendNodeId as number;
 		const ref = index + 1;
-		const described = await describeNode(conn, sessionId, backendNodeId);
+		// The page's own DOM read already holds every element's attributes; only
+		// an item missing from it (a frame the read didn't reach) costs a round trip.
+		const described = domIndex?.get(backendNodeId) ?? await describeNode(conn, sessionId, backendNodeId);
 		const rawHref = described.attributes.href;
 		const href = rawHref !== undefined ? absoluteUrl(rawHref, pageUrl) : undefined;
 		const type = described.attributes.type?.toLowerCase();
@@ -1285,9 +1337,10 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const result = await tab.conn.send("Accessibility.getFullAXTree", {}, tab.sessionId);
 		// A page can send itself somewhere at any moment (a delayed redirect after
 		// the action settled — review finding): the address is checked again after
-		// reading, and an off-limits page is never handed to the agent. The check
-		// runs beside the element reads, so the snapshot costs one round trip, not two.
-		const afterReadLocation = readLocation(tab.conn, tab.sessionId).catch(() => location);
+		// reading, and an off-limits page is never handed to the agent. One DOM
+		// read gives both the element attributes and the document's own address,
+		// so the check costs no extra round trip.
+		const domRead = readDomIndex(tab.conn, tab.sessionId);
 		const tree = buildTree(readAxNodes(result));
 
 		// A Google sign-in page is read-only: the agent gets its clickable items
@@ -1300,13 +1353,20 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		refs.clear();
 		byRef.clear();
 		snapshotUrl = location.url;
-		const elementsRead = collectElements(tab.conn, tab.sessionId, tree, location.url, refs, byRef).catch(() => [] as PageElement[]);
-		await refuseOffLimits((await afterReadLocation).url);
+		const elementsRead = domRead
+			.then((dom) => collectElements(tab.conn, tab.sessionId, tree, location.url, refs, byRef, dom?.index ?? null))
+			.catch(() => [] as PageElement[]);
+		const dom = await domRead;
+		const afterReadUrl = dom?.url || (await readLocation(tab.conn, tab.sessionId).catch(() => location)).url;
+		await refuseOffLimits(afterReadUrl);
 		const elements = await elementsRead;
 
 		const title = location.title.trim() || tree.roots[0]?.name.trim() || "";
 		const page: PageSnapshot = { title, url: location.url, text, truncated, elements };
-		const wantsPicture = !signInPage && (text.length < SPARSE_TEXT || (await isPictureBased(tab.conn, tab.sessionId, tree)));
+		// A page with plenty of readable text is read from that text. A picture
+		// only earns its capture (and a model pass) when the text is sparse or
+		// short — an image-based reader — not on every text-rich page.
+		const wantsPicture = !signInPage && (text.length < SPARSE_TEXT || (text.length < PICTURE_TEXT_LIMIT && (await isPictureBased(tab.conn, tab.sessionId, tree))));
 		if (wantsPicture) {
 			const shot = await tab.conn.send("Page.captureScreenshot", { format: "jpeg", quality: 60, optimizeForSpeed: true }, tab.sessionId).catch(() => null);
 			if (shot && typeof shot.data === "string" && shot.data) page.screenshot = shot.data;
