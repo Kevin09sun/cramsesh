@@ -10,7 +10,7 @@ import { describe, it } from "node:test";
 import {
 	applyAdditions,
 	coverageLine,
-	MAX_PLAN_POINTS,
+	MAX_PLAN_QUESTIONS,
 	mergeCoverage,
 	planSizeProblems,
 	promoteIntoDraft,
@@ -286,47 +286,47 @@ describe("planSizeProblems — the generated-plan size rule", () => {
 		},
 	];
 
-	it("accepts up to 30 questions of up to 4 ideas", () => {
-		assert.deepEqual(planSizeProblems(draftOf(MAX_PLAN_POINTS, 4)), []);
+	it("counts every checklist item as a question and accepts up to 40, however they are grouped", () => {
+		assert.equal(MAX_PLAN_QUESTIONS, 40);
+		assert.deepEqual(planSizeProblems(draftOf(10, 4)), []);
+		assert.deepEqual(planSizeProblems(draftOf(1, 40)), [], "one question type may hold many questions");
 	});
 
-	it("refuses a 31st question and a 5th idea, saying how to fix it", () => {
-		assert.match(planSizeProblems(draftOf(31, 1)).join(" "), /31 questions; the limit is 30\. Merge question types/);
-		assert.match(planSizeProblems(draftOf(1, 5)).join(" "), /would check 5 ideas; the limit is 4 per question\. .*worked examples/);
+	it("refuses a 41st question, saying how to fix it", () => {
+		assert.match(
+			planSizeProblems(draftOf(41, 1)).join(" "),
+			/ask 41 questions \(one per checklist item\); the limit is 40, and the aim is 20 to 30\. Merge related facts/,
+		);
+		assert.match(planSizeProblems(draftOf(1, 41)).join(" "), /41 questions/);
 	});
 
-	it("counts additions against the existing plan: new ideas join their point, new types add questions", () => {
-		const existing = Array.from({ length: 29 }, (_, p) => ({ text: `Type ${p}`, items: [`idea ${p}.0`, `idea ${p}.1`, `idea ${p}.2`] }));
-		assert.deepEqual(planSizeProblems(draftOf(2, 1), { existing }), [], "Type 0 and Type 1 already exist; repeated ideas count once");
-		const twoNew: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "New A", source: "s", items: [{ text: "a" }] }, { text: "New B", source: "s", items: [{ text: "b" }] }] }];
-		assert.match(planSizeProblems(twoNew, { existing }).join(" "), /31 questions/);
-		const fifth: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "x" }, { text: "y" }] }] }];
-		assert.match(planSizeProblems(fifth, { existing }).join(" "), /would check 5 ideas/);
+	it("counts re-sweep additions against the existing plan; repeated ideas count once", () => {
+		const existing = Array.from({ length: 13 }, (_, p) => ({ text: `Type ${p}`, items: [`idea ${p}.0`, `idea ${p}.1`, `idea ${p}.2`] }));
+		assert.deepEqual(planSizeProblems(draftOf(2, 3), { existing }), [], "Type 0 and Type 1 ideas already exist");
+		const oneNew: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "New A", source: "s", items: [{ text: "a" }] }] }];
+		assert.deepEqual(planSizeProblems(oneNew, { existing }), [], "39 + 1 = 40");
+		const twoNew: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "x" }] }, { text: "New B", source: "s", items: [{ text: "b" }] }] }];
+		assert.match(planSizeProblems(twoNew, { existing }).join(" "), /41 questions/);
 	});
 
-	it("lets an over-limit plan take new ideas on a re-sweep without growing", () => {
-		const existing = Array.from({ length: 38 }, (_, p) => ({ text: `Type ${p}`, items: Array.from({ length: p === 0 ? 10 : 1 }, (_, i) => `idea ${p}.${i}`) }));
-		const intoSmall: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 5", source: "s", items: [{ text: "new" }] }] }];
-		assert.deepEqual(planSizeProblems(intoSmall, { existing }), [], "38 questions stay 38");
-		const intoBig: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "idea 0.1" }] }] }];
-		assert.deepEqual(planSizeProblems(intoBig, { existing }), [], "repeating a known idea is not growth");
-		const growBig: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "brand new" }] }] }];
-		assert.match(planSizeProblems(growBig, { existing }).join(" "), /11 ideas; the limit is 10/);
-		const newType: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "New", source: "s", items: [{ text: "x" }] }] }];
-		assert.match(planSizeProblems(newType, { existing }).join(" "), /39 questions; the limit is 38/);
+	it("lets an over-limit plan take known ideas on a re-sweep but never grow", () => {
+		const existing = Array.from({ length: 50 }, (_, p) => ({ text: `Type ${p}`, items: [`idea ${p}`] }));
+		const repeat: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "idea 0" }] }] }];
+		assert.deepEqual(planSizeProblems(repeat, { existing }), [], "repeating a known idea is not growth");
+		const grow: PlanDraftSection[] = [{ title: "Question types", points: [{ text: "Type 0", source: "s", items: [{ text: "brand new" }] }] }];
+		assert.match(planSizeProblems(grow, { existing }).join(" "), /51 questions .* the limit is 50/);
 	});
 
-	it("checks only ideas per question for one part of a merge done in parts", () => {
-		assert.deepEqual(planSizeProblems(draftOf(31, 1), { skipTotal: true }), []);
-		assert.match(planSizeProblems(draftOf(1, 5), { skipTotal: true }).join(" "), /5 ideas/);
+	it("checks nothing for one part of a merge done in parts", () => {
+		assert.deepEqual(planSizeProblems(draftOf(1, 60), { skipTotal: true }), []);
 	});
 
 	it("lets a plan built before the rule keep its size on revision but never grow", () => {
 		const baseline = Array.from({ length: 38 }, (_, p) => ({ text: `Type ${p}`, items: Array.from({ length: p === 0 ? 10 : 1 }, (_, i) => `idea ${p}.${i}`) }));
 		const same: PlanDraftSection[] = [{ title: "Question types", points: baseline.map((b) => ({ text: b.text, source: "s", items: b.items.map((text) => ({ text })) })) }];
-		assert.deepEqual(planSizeProblems(same, { baseline }), []);
+		assert.deepEqual(planSizeProblems(same, { baseline }), [], "47 questions stay 47");
 		const grown: PlanDraftSection[] = [{ title: "Question types", points: [...same[0]!.points, { text: "Extra", source: "s", items: [{ text: "e" }] }] }];
-		assert.match(planSizeProblems(grown, { baseline }).join(" "), /39 questions; the limit is 38/);
+		assert.match(planSizeProblems(grown, { baseline }).join(" "), /48 questions .* the limit is 47/);
 	});
 });
 

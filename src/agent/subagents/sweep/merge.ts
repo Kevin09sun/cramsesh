@@ -5,7 +5,7 @@
  *
  * The product owner's rule: one point for every kind of question that can be
  * asked on the test — across the whole material, never per topic — at most
- * 30 points, each checking at most 4 ideas (planSizeProblems). The strong
+ * 20 to 30 single-part questions, never more than 40 (planSizeProblems). The strong
  * merger model reads all candidates at once; when that input is
  * pathologically large (> 150k chars serialized) it is first deduped by fact
  * text, then merged in as few buckets as fit (whole files packed together)
@@ -65,7 +65,7 @@ const planSchema = Type.Object({
 					items: Type.Array(
 						Type.Object({
 							text: Type.String({
-								description: "One idea this point's question must check (a concept, definition, distinction or problem type); 1 to 4 per point.",
+								description: "One single-part question's idea (a concept, definition, distinction or problem type). The whole plan holds 20 to 30 items, never more than 40.",
 							}),
 						}),
 						{ minItems: 1, description: "The point's checklist; at least one item." },
@@ -181,8 +181,9 @@ async function mergeOnce(
 		toolName: "submit_plan",
 		toolDescription:
 			"Submit the merged study plan: ONE \"Question types\" section of points, each a kind of question with " +
-			"a checklist of 1 to 4 ideas one question must check, and a Left out list. One point per question type " +
-			"across the whole material, at most 30 points; noise and off-outline material go to Left out with a reason.",
+			"a checklist of the single-part questions to ask on it, one idea each, and a Left out list. One point per " +
+			"question type across the whole material, 20 to 30 checklist items in the whole plan (never more than 40); " +
+			"noise and off-outline material go to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_MERGER_SYSTEM,
@@ -366,7 +367,7 @@ async function reconcileOutputs(
 			"Submit the reconciled plan: merge duplicate question types and their checklist items across the " +
 			"partial plans into one point (best source citation) inside ONE \"Question types\" section, and never " +
 			"drop a point except into Left out with a reason. One point per question type across the whole " +
-			"material, at most 30 points, each with a checklist of 1 to 4 ideas one question must check; noise " +
+			"material, 20 to 30 checklist items in the whole plan (never more than 40), each one single-part question; noise " +
 			"goes to Left out with a reason.",
 		parameters: planSchema,
 		fill: fillPlan,

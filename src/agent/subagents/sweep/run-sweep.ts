@@ -219,6 +219,34 @@ function cacheDirFor(testId: string): string {
 	return path.join(PATHS.tests, testId, "sweep");
 }
 
+// ─── timing log ─────────────────────────────────────────────────────────────
+
+/** One line of a test's timing log, read by scripts/plan-timing.ts to show
+ *  where the time from prompt to plan went. A `read` is one file's reading
+ *  (during the browse run, or by the sweep itself); a `sweep` line marks the
+ *  start of a stage. */
+export type TimingEntry =
+	| { at: string; event: "read"; file: string; during: "browse" | "sweep"; seconds: number }
+	| { at: string; event: "sweep"; stage: "reading" | "finding" | "building" | "done" | "failed"; mode: "initial" | "resweep" };
+
+type TimingEvent = TimingEntry extends infer E ? (E extends TimingEntry ? Omit<E, "at"> : never) : never;
+
+export function timingLogPath(testId: string): string {
+	return path.join(PATHS.tests, testId, "timing.jsonl");
+}
+
+/** Append one timing line; best-effort, never awaited by the sweep. */
+function logTiming(testId: string, event: TimingEvent): void {
+	const file = timingLogPath(testId);
+	const line = `${JSON.stringify({ at: nowIso(), ...event })}\n`;
+	void fsp
+		.mkdir(path.dirname(file), { recursive: true })
+		.then(() => fsp.appendFile(file, line))
+		.catch(() => {});
+}
+
+const secondsSince = (startMs: number): number => Math.round((Date.now() - startMs) / 100) / 10;
+
 function toCache(file: SweepFile, transcript: Transcript): string {
 	const meta = JSON.stringify({
 		rel: file.rel,
@@ -351,7 +379,9 @@ export async function prefetchTranscript(
 		const hash = createHash("sha256").update(await fsp.readFile(abs)).digest("hex");
 		const describe = deps.describe ?? readerDescribe(deps);
 		const hasReader = deps.describe !== undefined || deps.engines.reader !== undefined;
+		const started = Date.now();
 		await transcribeShared({ rel, abs, ext, hash }, describe, deps.signal, () => {}, cacheDirFor(testId), hasReader);
+		logTiming(testId, { event: "read", file: rel, during: "browse", seconds: secondsSince(started) });
 	} catch (error) {
 		// A prefetch is an optimisation: the sweep reads the file itself if this
 		// failed (including an abort), so only note it.
@@ -534,6 +564,7 @@ export async function runSweep(
 	};
 
 	const fail = (message: string, coverage?: SweepCoverage): SweepOutcome => {
+		logTiming(testId, { event: "sweep", stage: "failed", mode });
 		deps.store.updateSweep(testId, {
 			status: "error",
 			error: message,
@@ -543,10 +574,12 @@ export async function runSweep(
 	};
 
 	const aborted = (): SweepOutcome => {
+		logTiming(testId, { event: "sweep", stage: "failed", mode });
 		deps.store.updateSweep(testId, { status: "error", error: "Aborted" });
 		return { ok: false, mode, points: 0, leftOut: 0, coverage: emptyCoverage(), error: "Aborted" };
 	};
 
+	logTiming(testId, { event: "sweep", stage: "reading", mode });
 	deps.store.updateSweep(testId, {
 		status: "running",
 		startedAt,
@@ -612,6 +645,7 @@ export async function runSweep(
 				...mergeCoverage(previousCoverage, { ...runCoverage, readFiles: [] }, finishedAt),
 				...coverageTotals(fileStats),
 			};
+			logTiming(testId, { event: "sweep", stage: "done", mode });
 			deps.store.updateSweep(testId, { status: "done", finishedAt, coverage, fileHashes, fileStats });
 			return { ok: true, mode, points: 0, leftOut: 0, coverage };
 		}
@@ -628,9 +662,13 @@ export async function runSweep(
 		const cacheDir = cacheDirFor(testId);
 		const transcripts = await mapLimit(changed, TRANSCRIBE_FILE_CONCURRENCY, async (file) => {
 			throwIfAborted(deps.signal);
-			return transcribeShared(file, describe, deps.signal, activity, cacheDir, hasReader);
+			const started = Date.now();
+			const transcript = await transcribeShared(file, describe, deps.signal, activity, cacheDir, hasReader);
+			logTiming(testId, { event: "read", file: file.rel, during: "sweep", seconds: secondsSince(started) });
+			return transcript;
 		});
 
+		logTiming(testId, { event: "sweep", stage: "finding", mode });
 		const chunks = chunkTranscripts(transcripts, CHUNK_BUDGET);
 		const extracted = await extractAll(chunks, deps, extract, activity, deps.signal);
 		throwIfAborted(deps.signal);
@@ -681,6 +719,7 @@ export async function runSweep(
 			});
 
 		activity("Building the plan");
+		logTiming(testId, { event: "sweep", stage: "building", mode });
 		let merged: MergeOutput;
 		try {
 			merged = await runMerge();
@@ -730,6 +769,7 @@ export async function runSweep(
 			),
 			...coverageTotals(fileStats),
 		};
+		logTiming(testId, { event: "sweep", stage: "done", mode });
 		deps.store.updateSweep(testId, { status: "done", finishedAt, coverage, fileHashes, fileStats });
 
 		return {

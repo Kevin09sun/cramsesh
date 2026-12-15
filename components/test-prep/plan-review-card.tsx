@@ -187,7 +187,7 @@ function countLine(config: PlanReviewConfig, sections: PlanDraftSection[] | Test
 		(total, section) => total + section.points.reduce((sum, point) => sum + point.items.length, 0),
 		0,
 	);
-	return `${line} · ${items} ${items === 1 ? "item" : "items"}`;
+	return `${line} · ${items} ${items === 1 ? "question" : "questions"}`;
 }
 
 export function PlanReviewCard({

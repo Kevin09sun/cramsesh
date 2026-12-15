@@ -843,7 +843,7 @@ describe("sittingProgress — this chat's run", () => {
 			],
 		});
 
-	it("counts a point done once it leaves the queue after an answer in this chat", () => {
+	it("counts a question (item) done once it is no longer open after an answer in this chat", () => {
 		const progress = sittingProgress(
 			{
 				sections: [
@@ -862,14 +862,14 @@ describe("sittingProgress — this chat's run", () => {
 		assert.deepEqual(progress, { done: 2, total: 4 });
 	});
 
-	it("counts any item answered in this chat as the point answering", () => {
+	it("counts each item of a point as its own question", () => {
 		const partially = point({
 			id: "partial",
-			items: [item({ id: "a", status: "solid", history: hit("c1") }), item({ id: "b" })],
+			items: [item({ id: "a", status: "solid", history: hit("c1") }), item({ id: "b" }), item({ id: "c" })],
 		});
 		assert.deepEqual(sittingProgress({ sections: [section("s1", "One", [partially])] }, "c1"), {
-			done: 0,
-			total: 1,
+			done: 1,
+			total: 3,
 		});
 	});
 

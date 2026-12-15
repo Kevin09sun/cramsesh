@@ -2,9 +2,9 @@
  * THE TEST-PREP TOOLS (test prep, 2026-11-10): the test-prep agent's toolset
  * — `propose_plan` (author the section/point/checklist plan for learner
  * review), `test_progress` (readiness in items + the next queue with its open
- * items), `check_point` (pose one short-answer question covering one or more
- * checklist items; terminates the turn exactly like recall) and
- * `record_result` (apply one graded outcome per covered item), plus the
+ * items), `check_point` (pose one single-part short-answer question on one
+ * checklist item; terminates the turn exactly like recall) and
+ * `record_result` (apply that item's graded outcome), plus the
  * read-only learner-filesystem set (whose `read` returns a swept PDF's
  * already-extracted text).
  *
@@ -25,8 +25,16 @@ import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { PATHS } from "../../../config.ts";
 import { explainInputBase, explainInputProblems } from "../../core/question-core.ts";
-import { nextQueue, openItems, planProblems, planSizeProblems, readiness, readinessPercent } from "../../core/test-prep.ts";
-import type { ItemResult, PlanDraftSection, TestItem, TestPoint, TestRecord } from "../../core/test-prep.ts";
+import {
+	nextQueue,
+	openItems,
+	planProblems,
+	planSizeProblems,
+	questionPartsProblems,
+	readiness,
+	readinessPercent,
+} from "../../core/test-prep.ts";
+import type { ItemResult, PlanDraftSection, TestPoint, TestRecord } from "../../core/test-prep.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import type { EnabledTools } from "../../core/pending.ts";
 import { invalidInputResult, questionResult } from "../tool-execute.ts";
@@ -139,7 +147,7 @@ const planPointInputObject = Type.Object({
 	items: Type.Array(planPointItemInputObject, {
 		minItems: 1,
 		description:
-			"REQUIRED — the checklist: the 1 to 4 ideas one question on this point must check, one per item. Unchanged items keep progress by matching text; pass ids only when you know them.",
+			"REQUIRED — the checklist: one item per question to ask on this point, each the ONE idea that single-part question checks. Unchanged items keep progress by matching text; pass ids only when you know them.",
 	}),
 });
 
@@ -169,13 +177,14 @@ function proposePlanTool(ctx: TestPrepToolContext): AgentTool<typeof proposePlan
 		name: "propose_plan",
 		label: "propose_plan",
 		description:
-			"Propose (or revise) the test plan for learner review: ONE \"Question types\" section of at most " +
-			"30 points, one per kind of question the test asks across the whole material, each with a checklist " +
-			"of at most 4 ideas one question must check (a concept, definition, distinction or problem type), " +
-			"every point carrying the file and page or slide it came from. Worked examples and practice problems " +
-			"are never items: they are what the problem type is practised on. " +
+			"Propose (or revise) the test plan for learner review: ONE \"Question types\" section with one point " +
+			"per kind of question the test asks across the whole material, every point carrying the file and page " +
+			"or slide it came from. Each checklist item is ONE single-part question the learner will answer, " +
+			"checking one idea (a concept, definition, distinction or problem type). The whole plan aims for 20 to " +
+			"30 items, goes past 30 only when the material truly needs it, and never past 40. Worked examples and " +
+			"practice problems are never items: they are what the problem type is practised on. " +
 			"Validates that every section has a title and at least one point, that every point has text, a " +
-			"source and at least one checklist item, and the size limits. Saves the plan UNCONFIRMED and ends your move: say nothing " +
+			"source and at least one checklist item, and the size limit. Saves the plan UNCONFIRMED and ends your move: say nothing " +
 			"further that assumes scope, wait for the learner to review and confirm. Call it again whenever the " +
 			"learner asks for changes — including after confirmation; a revision is unconfirmed again, so " +
 			"check_point and record_result refuse until the learner confirms it.",
@@ -307,12 +316,17 @@ export const checkPointInputObject = Type.Object({
 			"REQUIRED — the plan point this question checks, exactly as it appears in test_progress. " +
 			"Validated against the confirmed plan; an unknown id is rejected.",
 	}),
-	itemIds: Type.Array(Type.String(), {
-		minItems: 1,
+	itemId: Type.String({
 		description:
-			"REQUIRED — the checklist items this question covers, ids from test_progress. Cover as many of the point's open items as one question can fairly ask (a matching set or a short list), never items that are already solid.",
+			"REQUIRED — the ONE open checklist item this question checks, an id from test_progress. One question checks one item.",
 	}),
 	...explainInputBase.properties,
+	// OVERRIDE the inherited explain description: one part, one thing asked.
+	question: Type.String({
+		description:
+			"The single question to ask, in one part: no (a)/(b) parts, no Part 1/Part 2, no numbered list of cases to " +
+			"answer each. A multiple-choice question letters its options A, B, C, D; a calculation asks for one result.",
+	}),
 	// OVERRIDE the inherited explain description: its "shown to him on
 	// submit" sentence is false for test prep — the learner sees only the
 	// ✓ verdict or the agent's explanation.
@@ -329,7 +343,7 @@ export const checkPointInputObject = Type.Object({
 	details: Type.Optional(
 		Type.String({
 			description:
-				"Optional extra context shown under the question. REQUIRED after a miss this sitting (any asked item's last " +
+				"Optional extra context shown under the question. REQUIRED after a miss this sitting (the asked item's last " +
 				"answer in this chat was wrong or dontKnow): the short explanation, including the right answer — one or " +
 				"two sentences. The learner sees it with the fresh question; it is rejected when blank.",
 		}),
@@ -342,14 +356,15 @@ function checkPointTool(ctx: TestPrepToolContext): AgentTool<typeof checkPointIn
 		label: "check_point",
 		description:
 			"Ask the learner to EXPLAIN one point from the test plan in his own words — a graded check with NO options: " +
-			"he types a free-text answer. `itemIds` names the point's open checklist items this one question covers: " +
-			"every id must belong to the point, be listed once, and still be open (never an item that is already solid " +
-			"or was fixed this sitting). Cover as many of the point's open items as the question can fairly ask. " +
+			"he types a free-text answer. `itemId` names the ONE open checklist item this question checks: it must belong " +
+			"to the point and still be open (never an item that is already solid or was fixed this sitting). The " +
+			"question asks one thing in one part; a question with (a)/(b) parts, Part 1/Part 2 or a numbered list of " +
+			"cases is rejected. " +
 			"THE COMMITMENT RULE: correctAnswer is the FULL correct answer in your own " +
 			"words, reasoning included, COMMITTED before he ever sees the question. When his answer returns, grade it " +
 			"strictly against the commitment — never revise it after seeing his words. THE COMMITTED ANSWER IS NEVER " +
 			"SHOWN TO THE LEARNER: he sees only a ✓ verdict when right, or your explanation when wrong. AFTER A MISS " +
-			"(any asked item's last answer in this sitting was wrong or \"I don't know\") the fresh check_point MUST carry " +
+			"(the item's last answer in this sitting was wrong or \"I don't know\") the fresh check_point MUST carry " +
 			"the short explanation, including the right answer, in `details` — the learner sees it with the question; " +
 			"the call is rejected without it. pointId must name a point in the confirmed plan (validated at call " +
 			"time). ONE question per turn: call a single check_point, then end your turn — his answer determines the " +
@@ -360,57 +375,37 @@ function checkPointTool(ctx: TestPrepToolContext): AgentTool<typeof checkPointIn
 		execute: async (_toolCallId, input) => {
 			const problems = pointGateProblems(ctx, input.pointId);
 			if (problems.length > 0) return invalidInputResult("check_point", problems);
-			const authoring = explainInputProblems(input);
+			const authoring = [...explainInputProblems(input), ...questionPartsProblems(input.question)];
 			if (authoring.length > 0) return invalidInputResult("check_point", authoring);
-			// THE POST-MISS EXPLANATION (live-testing fix, 2026-11-11): the
-			// learner never sees reasoning, so after a miss in THIS sitting the
-			// fresh question must carry the explanation on its visible `details`
-			// field. Earlier-sitting misses do not gate (a new sitting starts
-			// with a clean explanation).
 			const test = ctx.tests.get(ctx.testId);
 			const located = test ? locatePoint(test, input.pointId) : null;
-			// item ids must belong to the point, be unique, and still be open:
-			// a solid item is never re-asked, and an item fixed in this sitting
-			// is re-checked in a later one.
-			const itemsById = new Map<string, TestItem>(
-				(located?.point.items ?? []).map((entry) => [entry.id, entry]),
-			);
-			const requested = new Set<string>();
-			for (const itemId of input.itemIds) {
-				if (requested.has(itemId)) {
-					return invalidInputResult("check_point", [`item ${itemId} is listed twice`]);
-				}
-				requested.add(itemId);
-				const item = itemsById.get(itemId);
-				if (!item) {
-					return invalidInputResult("check_point", [
-						`item ${itemId} is not in point ${input.pointId} — use ids from test_progress`,
-					]);
-				}
-				if (item.status === "solid") {
-					return invalidInputResult("check_point", [
-						`item ${itemId} is already solid — never re-ask a solid item`,
-					]);
-				}
-				if (item.status === "fixed-recheck" && item.fixedIn === ctx.chatId) {
-					return invalidInputResult("check_point", [
-						`item ${itemId} was fixed this sitting — it is re-checked in a later sitting`,
-					]);
-				}
+			// The item must belong to the point and still be open: a solid item
+			// is never re-asked, and an item fixed in this sitting is re-checked
+			// in a later one.
+			const item = located?.point.items.find((entry) => entry.id === input.itemId);
+			if (!item) {
+				return invalidInputResult("check_point", [
+					`item ${input.itemId} is not in point ${input.pointId} — use ids from test_progress`,
+				]);
+			}
+			if (item.status === "solid") {
+				return invalidInputResult("check_point", [
+					`item ${input.itemId} is already solid — never re-ask a solid item`,
+				]);
+			}
+			if (item.status === "fixed-recheck" && item.fixedIn === ctx.chatId) {
+				return invalidInputResult("check_point", [
+					`item ${input.itemId} was fixed this sitting — it is re-checked in a later sitting`,
+				]);
 			}
 			// THE POST-MISS EXPLANATION (live-testing fix, 2026-11-11): the
 			// learner never sees reasoning, so after a miss in THIS sitting the
 			// fresh question must carry the explanation on its visible `details`
 			// field. Earlier-sitting misses do not gate (a new sitting starts
 			// with a clean explanation).
-			const missedThisSitting = input.itemIds.some((itemId) => {
-				const last = itemsById.get(itemId)?.history.at(-1);
-				return (
-					last !== undefined &&
-					last.chatId === ctx.chatId &&
-					(last.result === "wrong" || last.result === "dontKnow")
-				);
-			});
+			const last = item.history.at(-1);
+			const missedThisSitting =
+				last !== undefined && last.chatId === ctx.chatId && (last.result === "wrong" || last.result === "dontKnow");
 			if (missedThisSitting && (input.details ?? "").trim().length === 0) {
 				return invalidInputResult("check_point", [
 					"after a miss, put the short explanation (including the right answer) in `details` — the learner sees it with the fresh question",
@@ -423,23 +418,17 @@ function checkPointTool(ctx: TestPrepToolContext): AgentTool<typeof checkPointIn
 
 // ─── record_result ──────────────────────────────────────────────────────────
 
-const itemResultInputObject = Type.Object({
-	itemId: Type.String({ description: "REQUIRED — one checklist item the question covered, an id from test_progress." }),
-	result: Type.Union([Type.Literal("correct"), Type.Literal("wrong"), Type.Literal("dontKnow")], {
-		description:
-			"REQUIRED — that item's graded outcome as a bare word: correct, wrong, or dontKnow. A hint-assisted or " +
-			"self-assessed answer is never correct.",
-	}),
-});
-
 export const recordResultInputObject = Type.Object({
 	pointId: Type.String({
 		description: "REQUIRED — the plan point this outcome belongs to; validated against the confirmed plan.",
 	}),
-	results: Type.Array(itemResultInputObject, {
-		minItems: 1,
+	itemId: Type.String({
+		description: "REQUIRED — the checklist item the question checked, the itemId of its check_point.",
+	}),
+	result: Type.Union([Type.Literal("correct"), Type.Literal("wrong"), Type.Literal("dontKnow")], {
 		description:
-			"REQUIRED — one graded outcome per item the question covered. Grade each item on its own: an item is correct only if the answer got that item fully right.",
+			"REQUIRED — the graded outcome as a bare word: correct, wrong, or dontKnow. A hint-assisted or " +
+			"self-assessed answer is never correct.",
 	}),
 });
 
@@ -448,47 +437,38 @@ function recordResultTool(ctx: TestPrepToolContext): AgentTool<typeof recordResu
 		name: "record_result",
 		label: "record_result",
 		description:
-			"Record the learner's graded outcomes for the checklist items one question covered. Pass one result per " +
-			"item: grade each item on its own, since an item is correct only if the answer got that item fully right. " +
-			"Returns each item's new status, the point's status and overall readiness in items. Refused before the " +
-			"plan is confirmed, for a point id not in the plan, and for an item id that is not in that point. Call it " +
-			"once per check, immediately after grading the learner's answer.",
+			"Record the learner's graded outcome for the checklist item one question checked: correct only if the " +
+			"answer got it fully right. Returns the item's new status, the point's status and overall readiness. " +
+			"Refused before the plan is confirmed, for a point id not in the plan, and for an item id that is not in " +
+			"that point. Call it once per check, immediately after grading the learner's answer.",
 		parameters: recordResultInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, recordResultInputObject) as never,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = pointGateProblems(ctx, input.pointId);
 			if (problems.length > 0) return invalidInputResult("record_result", problems);
-			// Validate ids before writing: a foreign or duplicated item id must
-			// never reach the store's state machine.
+			// Validate the id before writing: a foreign item id must never
+			// reach the store's state machine.
 			const test = ctx.tests.get(ctx.testId);
 			const located = test ? locatePoint(test, input.pointId) : null;
-			const known = new Set((located?.point.items ?? []).map((item) => item.id));
-			const seen = new Set<string>();
-			for (const entry of input.results) {
-				if (seen.has(entry.itemId)) {
-					return invalidInputResult("record_result", [`item ${entry.itemId} is listed twice`]);
-				}
-				seen.add(entry.itemId);
-				if (!known.has(entry.itemId)) {
-					return invalidInputResult("record_result", [
-						`item ${entry.itemId} is not in point ${input.pointId} — use ids from test_progress`,
-					]);
-				}
+			if (!(located?.point.items ?? []).some((item) => item.id === input.itemId)) {
+				return invalidInputResult("record_result", [
+					`item ${input.itemId} is not in point ${input.pointId} — use ids from test_progress`,
+				]);
 			}
-			const updated = ctx.tests.recordResult(ctx.testId, input.pointId, input.results, ctx.chatId);
+			const results: ItemResult[] = [{ itemId: input.itemId, result: input.result }];
+			const updated = ctx.tests.recordResult(ctx.testId, input.pointId, results, ctx.chatId);
 			const after = locatePoint(updated, input.pointId);
 			const ready = readiness(updated);
 			const totals = ready.sections.reduce(
 				(acc, section) => ({ solid: acc.solid + section.solid, total: acc.total + section.total }),
 				{ solid: 0, total: 0 },
 			);
-			const itemLines = input.results.map((entry) => {
-				const item = after?.point.items.find((candidate) => candidate.id === entry.itemId);
-				return `Item ${entry.itemId} is now ${item?.status ?? "unknown"}.`;
-			});
+			const item = after?.point.items.find((candidate) => candidate.id === input.itemId);
 			return textResult(
-				[...itemLines, `Point ${input.pointId} is now ${after?.point.status ?? "unknown"}.`,
+				[
+					`Item ${input.itemId} is now ${item?.status ?? "unknown"}.`,
+					`Point ${input.pointId} is now ${after?.point.status ?? "unknown"}.`,
 					`Overall readiness: ${pct(totals.solid, totals.total)} (${totals.solid}/${totals.total} items solid).`,
 				].join("\n"),
 			);
