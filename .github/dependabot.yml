@@ -1,0 +1,15 @@
+# The app's model list comes from the pi packages: a new model (e.g. a new
+# Qwen) only appears after they are updated, so check for new versions weekly.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: "@earendil-works/*"
+    groups:
+      pi:
+        patterns:
+          - "@earendil-works/*"
+    open-pull-requests-limit: 1
