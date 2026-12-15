@@ -453,7 +453,8 @@ export function createBrowseTools(
 							refs.push(...action.refs);
 						}
 						if (refs.length === 0) throw new BrowseRefusal("save_file needs names or numbers.");
-						outcome = await saveFiles(refs.slice(0, SAVE_FILES_AT_ONCE));
+						if (refs.length > SAVE_FILES_AT_ONCE) throw new BrowseRefusal(`save_file takes up to ${SAVE_FILES_AT_ONCE} files at once.`);
+						outcome = await saveFiles(refs);
 						break;
 					}
 					case "save_folder":
