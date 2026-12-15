@@ -24,7 +24,7 @@ import { tinyPdf, type Run } from "./helpers/tiny-pdf.ts";
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sweep-run-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
-const { runSweep, prefetchTranscript } = await import("../src/agent/subagents/sweep/run-sweep.ts");
+const { runSweep, prefetchTranscript, timingLogPath } = await import("../src/agent/subagents/sweep/run-sweep.ts");
 const { testStore } = await import("../src/store/tests.ts");
 const { headlessOverride } = await import("../src/agent/subagents/headless.ts");
 const { enumerateFolder } = await import("../src/agent/subagents/sweep/transcribe.ts");
@@ -203,6 +203,34 @@ describe("runSweep", () => {
 		assert.deepEqual(coverage.empty, []);
 		assert.deepEqual(coverage.removed, []);
 		assert.deepEqual(Object.keys(saved.sweep!.fileHashes).sort(), ["a.md", "b.txt"]);
+	});
+
+	it("writes the timing log: each file's read and the start of every stage", async () => {
+		write("a.md", "# Algebra\nSolve for x by factoring.");
+		const record = testStore.create("Timing", folder);
+		const stages: Stages = {
+			extract: extractStub([{ kind: "fact", category: "process/steps", text: "Solve for x", source: "a.md", evidence: "Solve" }]),
+			merge: mergeStub([{ sections: [section("Math", [["Solve for x", "a.md"]])], leftOut: [] }]),
+		};
+		await runSweep(record.id, "initial", deps(stages));
+
+		// The log is appended without waiting: give the writes a moment.
+		const file = timingLogPath(record.id);
+		let entries: Array<{ event: string; stage?: string; file?: string; during?: string }> = [];
+		for (let tries = 0; tries < 50 && entries.length < 5; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			entries = fs.existsSync(file)
+				? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
+				: [];
+		}
+		assert.deepEqual(
+			entries.filter((entry) => entry.event === "sweep").map((entry) => entry.stage).sort(),
+			["building", "done", "finding", "reading"],
+		);
+		assert.deepEqual(
+			entries.filter((entry) => entry.event === "read").map((entry) => [entry.file, entry.during]),
+			[["a.md", "sweep"]],
+		);
 	});
 
 	it("merge failing twice ends in error and saves nothing", async () => {

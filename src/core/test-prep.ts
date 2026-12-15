@@ -431,27 +431,29 @@ export function openItems(point: TestPoint, chatId: string): TestItem[] {
 }
 
 /**
- * This sitting's progress (one chat = one sitting): `remaining` is the
- * chat's queue; `done` is every point answered in this chat that has left
- * the queue (right first time, or fixed after a miss). A missed point stays
- * remaining until it is answered right, so a full bar means every question
- * of the run was answered right.
+ * This sitting's progress in questions (one chat = one sitting; one checklist
+ * item = one question): `done` is every item answered in this chat that is no
+ * longer open (right first time, or fixed after a miss); the rest of `total`
+ * is every item still open this sitting. A missed item stays open until it is
+ * answered right, so a full bar means every question of the run was answered
+ * right.
  */
 export function sittingProgress(
 	test: Pick<TestRecord, "sections">,
 	chatId: string,
 ): { done: number; total: number } {
-	const queued = new Set(nextQueue(test, chatId).map((entry) => entry.pointId));
 	let done = 0;
+	let open = 0;
 	for (const section of test.sections) {
 		for (const point of section.points) {
-			const answered = point.items.some((item) =>
-				item.history.some((attempt) => attempt.chatId === chatId),
-			);
-			if (!queued.has(point.id) && answered) done++;
+			const stillOpen = new Set(openItems(point, chatId));
+			for (const item of point.items) {
+				if (stillOpen.has(item)) open++;
+				else if (item.history.some((attempt) => attempt.chatId === chatId)) done++;
+			}
 		}
 	}
-	return { done, total: done + queued.size };
+	return { done, total: done + open };
 }
 
 // ─── plan editing ───────────────────────────────────────────────────────────
@@ -630,10 +632,11 @@ export function planProblems(draft: PlanDraftSection[]): string[] {
 	return problems;
 }
 
-/** The owner's size rule for a generated plan: a test is studied in at most
- *  this many questions, each checking at most MAX_POINT_ITEMS ideas. */
-export const MAX_PLAN_POINTS = 30;
-export const MAX_POINT_ITEMS = 4;
+/** The owner's size rule for a generated plan: each checklist item is one
+ *  single-part question, and a test is studied in about TARGET_PLAN_QUESTIONS
+ *  of them (20 to 30), never more than MAX_PLAN_QUESTIONS. */
+export const TARGET_PLAN_QUESTIONS = 30;
+export const MAX_PLAN_QUESTIONS = 40;
 
 /** A point already in the plan, as the size rule counts it. */
 export interface ExistingPointSize {
@@ -643,19 +646,17 @@ export interface ExistingPointSize {
 
 /**
  * Size problems with a GENERATED plan (the sweep merger, the tutor's
- * propose_plan); a plan the learner edits by hand is never limited.
+ * propose_plan); a plan the learner edits by hand is never limited. The rule
+ * counts questions: every checklist item is asked as its own question.
  *
  * - `existing` (a re-sweep): the draft is additions. A draft point whose
  *   text matches an existing point adds its new items to that point; any
- *   other point is a new question on top of the existing ones.
+ *   other point's items are new questions on top of the existing ones.
  * - `baseline` (a full revision): the draft replaces the plan. A plan that
- *   was already over the limit (built before the rule) may stay that size
- *   but never grow: the limits are the larger of the rule and the baseline,
- *   per point matched by text. The same holds for `existing`: an
- *   over-limit plan may still take new ideas on a re-sweep as long as no
- *   point and not the plan grows past its size.
- * - `skipTotal`: check ideas per point only (one part of a merge done in
- *   parts; the joined plan is checked in full).
+ *   was already over the limit (built before the rule) may keep its number
+ *   of questions but never grow; the same holds for `existing`.
+ * - `skipTotal`: no check (one part of a merge done in parts; the joined
+ *   plan is checked in full).
  *
  * Messages say how to fix the plan.
  */
@@ -663,41 +664,52 @@ export function planSizeProblems(
 	draft: PlanDraftSection[],
 	options: { existing?: ExistingPointSize[]; baseline?: ExistingPointSize[]; skipTotal?: boolean } = {},
 ): string[] {
+	if (options.skipTotal) return [];
 	const existing = options.existing ?? [];
 	const baseline = options.baseline ?? [];
-	const problems: string[] = [];
-	const existingByText = new Map(existing.map((point) => [point.text.trim(), point.items.map((item) => item.trim())]));
-	const baselineByText = new Map(baseline.map((point) => [point.text.trim(), point.items.length]));
-	let added = 0;
+	const existingByText = new Map(existing.map((point) => [point.text.trim(), new Set(point.items.map((item) => item.trim()))]));
+	const countItems = (points: ExistingPointSize[]) => points.reduce((total, point) => total + point.items.length, 0);
+	let total = countItems(existing);
 	for (const section of draft) {
 		for (const point of section.points) {
-			const text = point.text.trim();
-			const known = existingByText.get(text);
-			if (known === undefined) added++;
-			const ideas = new Set([...(known ?? []), ...point.items.map((item) => item.text.trim())]).size;
-			// A point from before the rule may keep its ideas but never gain more.
-			const limit = Math.max(MAX_POINT_ITEMS, baselineByText.get(text) ?? 0, known?.length ?? 0);
-			if (ideas > limit) {
-				problems.push(
-					`"${text}" would check ${ideas} ideas; the limit is ${limit} per question. ` +
-						"Keep only the ideas one question must check (a concept, definition, distinction or problem type) " +
-						"and fold worked examples and practice problems into the problem type they practise; " +
-						"split a broad question type into two only if the plan stays within the question limit.",
-				);
-			}
+			const known = existingByText.get(point.text.trim());
+			const ideas = new Set(point.items.map((item) => item.text.trim()));
+			for (const idea of ideas) if (!known?.has(idea)) total++;
 		}
 	}
-	const total = existing.length + added;
 	// A plan from before the rule may keep its size but never grow.
-	const limit = Math.max(MAX_PLAN_POINTS, baseline.length, existing.length);
-	if (!options.skipTotal && total > limit) {
-		problems.push(
-			`The plan would have ${total} questions; the limit is ${limit}. ` +
-				"Merge question types that one question can ask together, and leave material that is not on the " +
-				"test outline out with a reason.",
-		);
-	}
-	return problems;
+	const limit = Math.max(MAX_PLAN_QUESTIONS, countItems(baseline), countItems(existing));
+	if (total <= limit) return [];
+	return [
+		`The plan would ask ${total} questions (one per checklist item); the limit is ${limit}, and the aim is 20 to ` +
+			`${TARGET_PLAN_QUESTIONS}. Merge related facts into one idea, drop the ideas the test is least likely to ask, ` +
+			"and leave material that is not on the test outline out with a reason.",
+	];
+}
+
+// ─── one question, one part ─────────────────────────────────────────────────
+
+/** Second-part labels: "(b)" or "(ii)" (lowercase, not a function call like
+ *  f(b)), "b)" opening a line, or "Part 2" / "Part B". */
+const PART_LABEL = /(?<![\w)])\(\s*(?:b|c|d|ii|iii|iv)\s*\)|^\s*[*_]*(?:b|c|d|ii|iii|iv)\)/m;
+const PART_HEADING = /\bpart\s+(?:2|b|ii|two)\b/i;
+/** A numbered list line: "1. …", "2) …". */
+const NUMBERED_LINE = /^\s*[*_]*\d+[.)][*_]*\s/gm;
+
+/**
+ * A test-prep question asks ONE thing in one part (the owner's rule): no
+ * (a)/(b) parts, no "Part 1 / Part 2", and no numbered list of cases to
+ * answer each. Multiple-choice options are fine when lettered A, B, C, D.
+ * Messages say how to fix the question.
+ */
+export function questionPartsProblems(question: string): string[] {
+	const numbered = question.match(NUMBERED_LINE)?.length ?? 0;
+	if (!PART_LABEL.test(question) && !PART_HEADING.test(question) && numbered < 2) return [];
+	return [
+		"a question asks ONE thing in one part: no (a)/(b) parts, no Part 1/Part 2, and no numbered list of cases " +
+			"to answer each. Ask this checklist item's single question now and the other parts as later questions; " +
+			"letter multiple-choice options A, B, C, D.",
+	];
 }
 
 // ─── material sweep ─────────────────────────────────────────────────────────

@@ -177,7 +177,7 @@ const JOBS = { chatId: "chat_now", jobStore: null as never, spawn: (() => {}) as
 
 const CHECK_INPUT = {
 	pointId: "p_unchecked",
-	itemIds: ["u-1"],
+	itemId: "u-1",
 	question: "What are the stages of mitosis, in order?",
 	correctAnswer: "Prophase, metaphase, anaphase, telophase.",
 };
@@ -326,12 +326,12 @@ describe("propose_plan", () => {
 			sections: [
 				{
 					title: "Question types",
-					points: [{ text: "Define", source: "slides 4", items: ["a", "b", "c", "d", "e"].map((text) => ({ text })) }],
+					points: [{ text: "Define", source: "slides 4", items: Array.from({ length: 41 }, (_, i) => ({ text: `term ${i}` })) }],
 				},
 			],
 		} as never);
 		assert.equal(result.isError, true);
-		assert.match((result.details as { problems: string[] }).problems.join(" "), /would check 5 ideas; the limit is 4/);
+		assert.match((result.details as { problems: string[] }).problems.join(" "), /would ask 41 questions \(one per checklist item\); the limit is 40/);
 		assert.equal(calls.savePlan.length, 0);
 	});
 
@@ -407,24 +407,46 @@ describe("check_point", () => {
 	it("REFUSES an item id that is not in the point", async () => {
 		const { tests, calls } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", { ...CHECK_INPUT, itemIds: ["r-1"] } as never);
+		const result = await tool.execute("call_q", { ...CHECK_INPUT, itemId: "r-1" } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /r-1/);
 		assert.equal(calls.recordResult.length, 0);
 	});
 
-	it("REFUSES a duplicate item id", async () => {
-		const { tests } = fakeTests(recordOf());
-		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", { ...CHECK_INPUT, itemIds: ["u-1", "u-1"] } as never);
-		assert.equal(result.isError, true);
-		assert.match((result.details as { problems: string[] }).problems[0]!, /listed twice/);
+	it("REFUSES a question in several parts, saying how to fix it", async () => {
+		const multiPart = [
+			"**(a)** Define a frame of reference.\n\n**(b)** Classify a spinning centrifuge.",
+			"Name the stage: (i) chromosomes line up; (ii) chromatids separate.",
+			"**Part 1.** Give the factor.\n\n**Part 2.** Choose the graph.",
+			"Classify each frame:\n1. A bus speeding up\n2. A plane cruising",
+		];
+		for (const question of multiPart) {
+			const { tests } = fakeTests(recordOf());
+			const tool = testPrepTools(ctxOf(tests)).check_point!;
+			const result = await tool.execute("call_q", { ...CHECK_INPUT, question } as never);
+			assert.equal(result.isError, true, question);
+			assert.match((result.details as { problems: string[] }).problems[0]!, /ONE thing in one part.*later questions/);
+		}
+	});
+
+	it("accepts one-part questions, including lettered multiple choice and function notation", async () => {
+		const onePart = [
+			"Which frame is non-inertial?\nA. A plane cruising\nB. A spinning centrifuge\nC. A parked car\nD. A train at constant speed",
+			"For f(x) = x², what is f(b) − f(a) when a = 1 and b = 3?",
+			"A 60 kg person stands on a scale in an elevator accelerating up at 2.0 m/s². What does the scale read?",
+		];
+		for (const question of onePart) {
+			const { tests } = fakeTests(recordOf());
+			const tool = testPrepTools(ctxOf(tests)).check_point!;
+			const result = await tool.execute("call_q", { ...CHECK_INPUT, question } as never);
+			assert.equal(result.isError, undefined, question);
+		}
 	});
 
 	it("REFUSES an item that is already solid", async () => {
 		const { tests } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", { ...CHECK_INPUT, pointId: "p_solid", itemIds: ["s-1"] } as never);
+		const result = await tool.execute("call_q", { ...CHECK_INPUT, pointId: "p_solid", itemId: "s-1" } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /already solid/);
 	});
@@ -462,7 +484,7 @@ describe("check_point", () => {
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
 		const result = await tool.execute(
 			"call_q",
-			{ ...CHECK_INPUT, pointId: "p_recheck", itemIds: ["r-1"] } as never,
+			{ ...CHECK_INPUT, pointId: "p_recheck", itemId: "r-1" } as never,
 		);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
@@ -524,41 +546,6 @@ describe("check_point", () => {
 		assert.equal(result.terminate, true);
 	});
 
-	it("requires details when ANY asked item missed this sitting", async () => {
-		const twoItems = recordOf({
-			sections: RECORD.sections.map((section) => ({
-				...section,
-				points: section.points.map((point) =>
-					point.id === "p_unchecked"
-						? {
-								...point,
-								items: [
-									{
-										id: "u-1",
-										text: "Prophase",
-										status: "gap" as const,
-										history: [{ at: "2026-11-10T01:00:00.000Z", chatId: "chat_now", result: "wrong" as const }],
-									},
-									{ id: "u-2", text: "Telophase", status: "unchecked" as const, history: [] },
-								],
-							}
-						: point,
-				),
-			})),
-		});
-		const { tests } = fakeTests(twoItems);
-		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const refused = await tool.execute("call_q", { ...CHECK_INPUT, itemIds: ["u-1", "u-2"] } as never);
-		assert.equal(refused.isError, true);
-		assert.match((refused.details as { problems: string[] }).problems[0]!, /after a miss, put the short explanation/);
-
-		const accepted = await tool.execute(
-			"call_q",
-			{ ...CHECK_INPUT, itemIds: ["u-1", "u-2"], details: "Mitosis runs prophase → … → telophase." } as never,
-		);
-		assert.equal(accepted.isError, undefined);
-	});
-
 	it("does NOT gate when the last attempt was correct (only misses require details)", async () => {
 		const correct = recordOf({
 			sections: RECORD.sections.map((section) => ({
@@ -592,7 +579,7 @@ describe("record_result", () => {
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
 		const result = await tool.execute(
 			"call_r",
-			{ pointId: "p_unchecked", results: [{ itemId: "u-1", result: "correct" }] } as never,
+			{ pointId: "p_unchecked", itemId: "u-1", result: "correct" } as never,
 		);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /not confirmed/i);
@@ -604,34 +591,22 @@ describe("record_result", () => {
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
 		const result = await tool.execute(
 			"call_r",
-			{ pointId: "p_ghost", results: [{ itemId: "u-1", result: "correct" }] } as never,
+			{ pointId: "p_ghost", itemId: "u-1", result: "correct" } as never,
 		);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /p_ghost/);
 		assert.equal(calls.recordResult.length, 0);
 	});
 
-	it("REFUSES an item id that is not in the point, or a duplicate, without writing", async () => {
+	it("REFUSES an item id that is not in the point, without writing", async () => {
 		const { tests, calls } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
 		const foreign = await tool.execute(
 			"call_r",
-			{ pointId: "p_unchecked", results: [{ itemId: "r-1", result: "correct" }] } as never,
+			{ pointId: "p_unchecked", itemId: "r-1", result: "correct" } as never,
 		);
 		assert.equal(foreign.isError, true);
 		assert.match((foreign.details as { problems: string[] }).problems[0]!, /r-1/);
-		const duplicate = await tool.execute(
-			"call_r",
-			{
-				pointId: "p_unchecked",
-				results: [
-					{ itemId: "u-1", result: "correct" },
-					{ itemId: "u-1", result: "wrong" },
-				],
-			} as never,
-		);
-		assert.equal(duplicate.isError, true);
-		assert.match((duplicate.details as { problems: string[] }).problems[0]!, /listed twice/);
 		assert.equal(calls.recordResult.length, 0);
 	});
 
@@ -640,7 +615,7 @@ describe("record_result", () => {
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
 		const result = await tool.execute(
 			"call_r",
-			{ pointId: "p_unchecked", results: [{ itemId: "u-1", result: "correct" }] } as never,
+			{ pointId: "p_unchecked", itemId: "u-1", result: "correct" } as never,
 		);
 		assert.equal(result.isError, undefined);
 		assert.equal(calls.recordResult.length, 1);
@@ -657,8 +632,8 @@ describe("record_result", () => {
 		assert.match(text, /items solid/);
 	});
 
-	it("records a mixed outcome per item and reports both statuses and the point's status", async () => {
-		const mixed = recordOf({
+	it("records a wrong answer as a gap on its item and rolls the point up", async () => {
+		const twoItems = recordOf({
 			sections: RECORD.sections.map((section) => ({
 				...section,
 				points: section.points.map((point) =>
@@ -674,20 +649,10 @@ describe("record_result", () => {
 				),
 			})),
 		});
-		const { tests } = fakeTests(mixed);
+		const { tests } = fakeTests(twoItems);
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
-		const result = await tool.execute(
-			"call_r",
-			{
-				pointId: "p_unchecked",
-				results: [
-					{ itemId: "u-1", result: "correct" },
-					{ itemId: "u-2", result: "wrong" },
-				],
-			} as never,
-		);
+		const result = await tool.execute("call_r", { pointId: "p_unchecked", itemId: "u-2", result: "wrong" } as never);
 		const text = (result.content[0] as { text: string }).text;
-		assert.match(text, /Item u-1 is now solid/);
 		assert.match(text, /Item u-2 is now gap/);
 		assert.match(text, /Point p_unchecked is now gap/);
 	});

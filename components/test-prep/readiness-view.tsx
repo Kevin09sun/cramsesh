@@ -385,7 +385,7 @@ export function ReadinessView({
 							</span>
 							{totals.total > 0 && (
 								<span>
-									{totals.solid}/{totals.total} items solid
+									{totals.solid}/{totals.total} questions solid
 								</span>
 							)}
 							{studyMs > 0 && (

@@ -224,8 +224,8 @@ describe("sweep stages", () => {
 	it("mergeCandidates prompt contains the one-section, question-type, size, checklist and noise rules", () => {
 		assert.match(SWEEP_MERGER_SYSTEM, /one point for every kind of question/);
 		assert.match(SWEEP_MERGER_SYSTEM, /ONE section titled "Question types"/);
-		assert.match(SWEEP_MERGER_SYSTEM, /at most 30 questions/);
-		assert.match(SWEEP_MERGER_SYSTEM, /1 to 4 ideas that one question on it must check/);
+		assert.match(SWEEP_MERGER_SYSTEM, /study in 20 to 30 questions/);
+		assert.match(SWEEP_MERGER_SYSTEM, /Every item is ONE single-part question checking one idea/);
 		assert.match(SWEEP_MERGER_SYSTEM, /Worked examples, practice problems, answer keys and sample numbers are never items/);
 		assert.match(SWEEP_MERGER_SYSTEM, /topics the outline does not name/);
 		assert.match(SWEEP_MERGER_SYSTEM, /new material belongs to an EXISTING POINT/);
@@ -234,8 +234,8 @@ describe("sweep stages", () => {
 		assert.match(SWEEP_EXTRACTOR_SYSTEM, /recall over precision/);
 		assert.match(SWEEP_RECONCILE_SYSTEM, /ONE section titled "Question types"/);
 		assert.match(SWEEP_RECONCILE_SYSTEM, /Merge duplicate archetypes/);
-		assert.match(SWEEP_RECONCILE_SYSTEM, /1 to 4 ideas that one question on it must check/);
-		assert.match(SWEEP_RECONCILE_SYSTEM, /at most 30 questions/);
+		assert.match(SWEEP_RECONCILE_SYSTEM, /Every item is ONE single-part question checking one idea/);
+		assert.match(SWEEP_RECONCILE_SYSTEM, /study in 20 to 30 questions/);
 		assert.match(SWEEP_RECONCILE_SYSTEM, /Never drop a point except into Left out/);
 	});
 
@@ -277,9 +277,9 @@ describe("sweep stages", () => {
 			source: "a.pdf p. 1",
 			items: Array.from({ length: items }, (_, i) => ({ text: `idea ${n}.${i}` })),
 		});
-		const tooMany = { sections: [{ title: "Question types", points: Array.from({ length: 31 }, (_, n) => point(n, 1)) }], leftOut: [] };
-		const tooDeep = { sections: [{ title: "Question types", points: [point(0, 5)] }], leftOut: [] };
-		const fine = { sections: [{ title: "Question types", points: [point(0, 4), point(1, 2)] }], leftOut: [] };
+		const tooMany = { sections: [{ title: "Question types", points: Array.from({ length: 41 }, (_, n) => point(n, 1)) }], leftOut: [] };
+		const tooDeep = { sections: [{ title: "Question types", points: [point(0, 30), point(1, 12)] }], leftOut: [] };
+		const fine = { sections: [{ title: "Question types", points: [point(0, 20), point(1, 8)] }], leftOut: [] };
 		let context = "";
 		const base = fauxEngine([
 			submit("submit_plan", tooMany, "too-many"),
@@ -298,18 +298,18 @@ describe("sweep stages", () => {
 			{ engine, onUsage: noUsage },
 		);
 		assert.equal(out.sections[0]!.points.length, 2);
-		assert.match(context, /would have 31 questions; the limit is 30/);
-		assert.match(context, /would check 5 ideas; the limit is 4/);
+		assert.match(context, /would ask 41 questions \(one per checklist item\); the limit is 40/);
+		assert.match(context, /would ask 42 questions/, "two question types of 30 + 12 are counted together");
 	});
 
 	it("a re-sweep counts existing questions toward the limit", async () => {
-		const existingPoints = Array.from({ length: 30 }, (_, n) => ({ text: `Existing ${n}`, items: ["idea"] }));
+		const existingPoints = Array.from({ length: 20 }, (_, n) => ({ text: `Existing ${n}`, items: ["idea a", "idea b"] }));
 		const oneNew = {
 			sections: [{ title: "Question types", points: [{ text: "Brand new type", source: "b.pdf p. 1", items: [{ text: "x" }] }] }],
 			leftOut: [],
 		};
 		const intoExisting = {
-			sections: [{ title: "Question types", points: [{ text: "Existing 3", source: "b.pdf p. 1", items: [{ text: "new idea" }] }] }],
+			sections: [{ title: "Question types", points: [{ text: "Existing 3", source: "b.pdf p. 1", items: [{ text: "idea a" }] }] }],
 			leftOut: [],
 		};
 		const engine = fauxEngine([submit("submit_plan", oneNew, "new"), submit("submit_plan", intoExisting, "existing")]);
@@ -317,7 +317,7 @@ describe("sweep stages", () => {
 			{ candidates: CANDIDATES, outline: "", existingPoints, existingLeftOut: [] },
 			{ engine, onUsage: noUsage },
 		);
-		assert.equal(out.sections[0]!.points[0]!.text, "Existing 3", "the 31st question was refused; the idea joined an existing one");
+		assert.equal(out.sections[0]!.points[0]!.text, "Existing 3", "the 41st question was refused; a known idea adds nothing");
 	});
 
 	it("mergeCandidates allows an empty plan in re-sweep mode", async () => {

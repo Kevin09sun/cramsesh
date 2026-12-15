@@ -352,7 +352,7 @@ test("confirming Reset progress posts once and shows 0% with the button gone", a
 	const posts = seen.filter((request) => request.url === "/api/tests/test_1/reset");
 	assert.equal(posts.length, 1);
 	assert.equal(posts[0]!.method, "POST");
-	assert.match(document.body.textContent ?? "", /0\/4 items solid/);
+	assert.match(document.body.textContent ?? "", /0\/4 questions solid/);
 	assert.equal(document.querySelector('[data-testid="reset-progress"]'), null, "nothing left to reset");
 	assert.equal(document.querySelector('[data-testid="reset-progress-confirm"]'), null);
 });
@@ -790,7 +790,7 @@ test("a point with several items shows its solid count and each item's status", 
 		[...lists[0]!.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label")),
 		["Solid", "Gap", "Not checked yet"],
 	);
-	assert.match(document.body.textContent ?? "", /items solid/);
+	assert.match(document.body.textContent ?? "", /questions solid/);
 });
 
 test("Edit plan edits a point's checklist: existing item ids ride through and Add item appends a new one", async () => {
