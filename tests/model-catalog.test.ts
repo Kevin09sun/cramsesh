@@ -77,9 +77,9 @@ describe("the model catalog projection", () => {
 		assert.ok(glm, "glm-5.3-flash in catalog");
 		assert.deepEqual(glm!.supportedLevels, ["low", "high", "max"]);
 		assert.deepEqual(glm!.input, ["text", "image"]);
-		// pi's current glm price (pi 1.0.2 catalog refresh: cacheRead
-		// corrected 0.05 → 0.03; input/output unchanged since 0.87.1)
-		assert.deepEqual(glm!.cost, { input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0 });
+		// pi's current glm price (pi 1.10 catalog refresh: input 0.15 → 0.105,
+		// output 0.5 → 0.34, cacheRead 0.03 → 0.02)
+		assert.deepEqual(glm!.cost, { input: 0.105, output: 0.34, cacheRead: 0.02, cacheWrite: 0 });
 		// model slots wave: the providers surface + the resolved slot pins
 		const openrouter = providers.find((p) => p.id === "openrouter");
 		assert.ok(openrouter && openrouter.keyPresent, "openrouter federated (key pinned above)");
@@ -193,6 +193,19 @@ describe("the model slots surface (model slots wave, 2026-09-20)", () => {
 		} finally {
 			if (saved === undefined) delete process.env.ZAI_API_KEY;
 			else process.env.ZAI_API_KEY = saved;
+		}
+	});
+
+	it("a key saved under an older name pi-ai still reads unlocks its providers (Qwen Token Plan)", () => {
+		const qwen = () => catalogProviders().filter((p) => p.id === "qwen-token-plan-cn" || p.id === "qwen-token-plan-individual-cn");
+		assert.ok(qwen().every((p) => !p.keyPresent));
+		const saved = process.env.QWEN_TOKEN_PLAN_CN_API_KEY;
+		process.env.QWEN_TOKEN_PLAN_CN_API_KEY = "test-qwen-key-1234567890";
+		try {
+			assert.deepEqual(qwen().map((p) => p.keyPresent), [true, true]);
+		} finally {
+			if (saved === undefined) delete process.env.QWEN_TOKEN_PLAN_CN_API_KEY;
+			else process.env.QWEN_TOKEN_PLAN_CN_API_KEY = saved;
 		}
 	});
 });

@@ -46,14 +46,16 @@ const truthyEnv = new Proxy({} as Record<string, string>, {
 
 /** The truth, derived from pi-ai at test time. */
 function deriveProviders() {
-	const rows: Array<{ id: string; envVar: string; label: string }> = [];
+	const rows: Array<{ id: string; envVar: string; label: string; alsoReads?: string[] }> = [];
 	for (const p of builtinProviders()) {
 		const keys = findEnvKeys(p.id, truthyEnv);
 		if (!keys || EXCLUDED_PROVIDERS.has(p.id)) continue;
 		const first = keys[0];
 		if (!first) continue; // unreachable with the truthy proxy — satisfies the checker
 		const envVar = p.id === "anthropic" ? "ANTHROPIC_API_KEY" : first;
-		rows.push({ id: p.id, envVar, label: p.name });
+		// Anthropic's other names are OAuth/auth tokens, deliberately not keys.
+		const alsoReads = p.id === "anthropic" ? [] : keys.slice(1);
+		rows.push({ id: p.id, envVar, label: p.name, ...(alsoReads.length ? { alsoReads } : {}) });
 	}
 	rows.sort((a, b) => a.id.localeCompare(b.id));
 	return rows;
@@ -64,8 +66,8 @@ describe("AUTH_PROVIDER_KEYS — the no-drift pin against pi-ai", () => {
 		const truth = deriveProviders();
 		const mine = [...AUTH_PROVIDER_KEYS].sort((a, b) => a.id.localeCompare(b.id));
 		assert.deepEqual(
-			mine.map((p) => [p.id, p.envVar, p.label]),
-			truth.map((p) => [p.id, p.envVar, p.label]),
+			mine.map((p) => [p.id, p.envVar, p.label, p.alsoReads ?? []]),
+			truth.map((p) => [p.id, p.envVar, p.label, p.alsoReads ?? []]),
 			"pi-ai's provider env-key table changed — regenerate AUTH_PROVIDER_KEYS (src/core/auth-keys.ts) from the derivation in this test",
 		);
 	});

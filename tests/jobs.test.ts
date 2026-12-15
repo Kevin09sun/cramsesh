@@ -2215,9 +2215,12 @@ describe("abort (src/server/jobs.ts abortJob)", () => {
 			// model slots wave: the stamp is the ENGINE's actual model,
 			// provider-qualified — the scripted faux engine here.
 			assert.equal(job.usage!.model, "faux:faux-1");
-			// faux estimates tokens from the prompt/response text — the
-			// pinned fact is that the ONE completed step's spend survived.
-			assert.ok(job.usage!.inputTokens! > 0, "input tokens billed");
+			// faux 1.10 estimates tokens from the prompt/response text and
+			// reports native first-conversation prompt tokens as cache
+			// WRITES (fresh input 0) — the pinned fact is that the ONE
+			// completed step's spend survived.
+			assert.equal(job.usage!.inputTokens, 0, "native first-conversation prompt is a cache write");
+			assert.ok(job.usage!.cacheWriteTokens! > 0, "prompt cache-write tokens billed");
 			assert.ok(job.usage!.outputTokens! > 0, "output tokens billed");
 		} finally {
 			researchModelOverride.current = undefined;
