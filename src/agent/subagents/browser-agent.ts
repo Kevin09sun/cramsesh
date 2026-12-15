@@ -12,7 +12,7 @@
 import { Type, type TSchema, type Static } from "typebox";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
-import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseLogEntry, type BrowseTiming, type PageCapture, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
+import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseLogEntry, type BrowseTiming, type FolderPeek, type PageCapture, type PageElement, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
 import { parseClassMapInput, type ClassMap, type ClassMapEntry, type StartingPlace } from "../../core/browser.ts";
 import type { PiEngine } from "../models.ts";
 import { toToolResult } from "../tool-execute.ts";
@@ -34,7 +34,7 @@ How to work:
 2. Each action shows you the page after it; check you got what you expected before going on. When you already know the next few actions (open a page, click a unit, then a folder, then save it), do them in one steps call, naming items on pages you haven't seen yet by their exact visible text.
 3. Prefer the class's own pages (modules, assignments, files, announcements) over searching.
 4. Stay on the goal. Do not open other classes, messages, grades or account pages.
-5. When you find material the goal asks for, save it. If the goal wants a unit, chapter or topic and the class keeps it in a folder, save that folder with one save_folder instead of its files one by one. Use save_file for single files and save_problems for problems. Save a document from its link; you never need to open it first. Save only what serves the goal.
+5. When you find material the goal asks for, save it. If the goal wants a unit, chapter or topic and the class keeps it in a folder, save that folder with one save_folder instead of its files one by one. Use save_file for single files and save_problems for problems. Save a document from its link; you never need to open it first. On a page with folders, the view also lists what is inside each folder, numbered: save files straight from that list and click a folder only to go further in; never open a folder just to see what is in it. Save only what serves the goal.
 6. The first time you find a class, or when its pages have moved, call propose_map with where its materials live.
 {{EBOOK_STEP}}
 8. When Google's sign-in page shows the accounts, pick the account already signed in here (click it, or Continue) and never type a password. If you need the learner for anything else (a password, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
@@ -66,12 +66,19 @@ export function browsePrompt(goal: string, context?: string): string {
 }
 
 /** How a snapshot reads to the agent: page text fenced as information. */
-export function formatSnapshot(snap: PageSnapshot): string {
-	const elements = snap.elements.map((e) => {
-		const target = e.href ? ` → ${e.href}` : "";
+export function formatSnapshot(snap: PageSnapshot, inside: FolderPeek[] = []): string {
+	const line = (e: PageElement, withAddress = true): string => {
+		const target = e.href && withAddress ? ` → ${e.href}` : "";
 		const flags = [e.download ? "file" : null, e.expandable ? "expands" : null].filter(Boolean).join(", ");
 		return `[${e.ref}] ${e.role} "${e.name}"${target}${flags ? ` (${flags})` : ""}`;
-	});
+	};
+	const elements = snap.elements.map((element) => line(element));
+	const folders = inside.map((peek) =>
+		peek.unread
+			? `${peek.folder}: (not read yet; click it to look)`
+			: peek.items.length > 0
+				? `${peek.folder}:\n${peek.items.map((item) => `  ${line(item, item.role === "folder")}`).join("\n")}`
+				: `${peek.folder}: (empty)`);
 	return [
 		`Title: ${snap.title || "(untitled)"}`,
 		`Address: ${snap.url}`,
@@ -83,7 +90,8 @@ export function formatSnapshot(snap: PageSnapshot): string {
 		">>>",
 		"",
 		elements.length > 0 ? `Things you can click (use the number):\n${elements.join("\n")}` : "Nothing clickable was found.",
-	].filter((line) => line !== "").join("\n");
+		folders.length > 0 ? `\nInside this page's folders (read for you without opening them; these numbers work with save_file, save_folder and click):\n${folders.join("\n")}` : "",
+	].filter((text) => text !== "").join("\n");
 }
 
 /** One agent action → activity line for the panel and the job record. */
@@ -324,7 +332,12 @@ export function createBrowseTools(
 	/** The page as the agent sees it: text, clickable items, and a picture when there is one. */
 	const pageView = async (): Promise<ToolOutput> => {
 		const snap = await browser.snapshot();
-		const text = formatSnapshot(snap);
+		// Only the view looks inside folders; a batch's own reads don't.
+		const inside = await browser.peekFolders().catch((error: unknown) => {
+			if (error instanceof BrowseStopped) throw error;
+			return [];
+		});
+		const text = formatSnapshot(snap, inside);
 		return snap.screenshot && opts.canSeeImages
 			? { text, images: [{ data: snap.screenshot, mimeType: "image/jpeg" }] }
 			: text;

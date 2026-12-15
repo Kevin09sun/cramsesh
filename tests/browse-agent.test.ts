@@ -48,6 +48,7 @@ function fakeBrowser(overrides: Partial<AgentBrowser> = {}) {
 		async saveFile(ref) { calls.push(`save-file ${ref}`); return [{ kind: "file", name: "Unit 4 Study Guide.pdf", path: "C:\files\Unit 4 Study Guide.pdf", source: "https://canvas.example/files/9/download" }]; },
 		async capturePages() { calls.push("capture-pages"); return { png: "UE5H", url: SNAP.url, title: "Physics 12" }; },
 		async saveFolder(ref) { calls.push(`save-folder ${ref ?? "here"}`); return { folder: "Chapter 3", saved: [{ kind: "file", name: "3.1.pdf", path: "C:/files/3.1.pdf", source: "https://school.example/a/1/source/x.pdf" }], failed: [] }; },
+		async peekFolders() { return []; },
 		async saveProblems(problems) { calls.push(`save-problems ${problems.length}`); return { kind: "problems", name: "problems-modules.md", path: "C:\files\problems-modules.md", source: SNAP.url }; },
 		...overrides,
 	};
@@ -79,6 +80,30 @@ describe("browsing agent tools", () => {
 		assert.equal(blind.content.some((c: { type: string }) => c.type === "image"), false);
 		const seeing = await tool(createBrowseTools(browser, runState(), { canSeeImages: true }), "snapshot").execute("c2", {});
 		assert.equal(seeing.content.some((c: { type: string }) => c.type === "image"), true);
+	});
+
+	it("the page view lists what is inside the page's folders: files by number, folders with their address", async () => {
+		const { browser } = fakeBrowser({
+			async peekFolders() {
+				return [
+					{ folder: "Worksheets", items: [
+						{ ref: 9, role: "link", name: "Review.pdf", href: "https://school.example/gp/9", download: true },
+						{ ref: 10, role: "folder", name: "Old", href: "https://school.example/materials?f=10" },
+					] },
+					{ folder: "Images", items: [], unread: true },
+				];
+			},
+		});
+		const out = text(await tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "snapshot").execute("c", {}));
+		assert.match(out, /Inside this page's folders \(read for you without opening them; these numbers work with save_file, save_folder and click\):\nWorksheets:\n  \[9\] link "Review\.pdf" \(file\)\n  \[10\] folder "Old" → https:\/\/school\.example\/materials\?f=10\nImages: \(not read yet; click it to look\)/);
+		assert.doesNotMatch(formatSnapshot(SNAP), /Inside this page's folders/, "a page without folders shows no list");
+	});
+
+	it("a failed folder read never blocks the page view; a stop still unwinds", async () => {
+		const failing = fakeBrowser({ async peekFolders() { throw new Error("hidden tab crashed"); } });
+		assert.match(text(await tool(createBrowseTools(failing.browser, runState(), { canSeeImages: false }), "snapshot").execute("c", {})), /Title: Chem P3/);
+		const stopped = fakeBrowser({ async peekFolders() { throw new BrowseStopped("stopped"); } });
+		await assert.rejects(tool(createBrowseTools(stopped.browser, runState(), { canSeeImages: false }), "snapshot").execute("c", {}), BrowseStopped);
 	});
 
 	it("a refusal is a plain tool result, never an error that ends the run", async () => {

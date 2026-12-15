@@ -836,6 +836,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile(ref: number) { return [saves[ref - 1]!]; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { return saves[1]!; },
 		};
@@ -895,6 +896,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile() { return [{ kind: "file" as const, name: "Unit 4 notes.md", path: saved, source: "https://school.example/u4.md" }]; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { throw new Error("unused"); },
 		};
@@ -953,6 +955,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile() { return [{ kind: "file" as const, name: "notes.md", path: saved, source: "https://school.example/a.md" }]; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { throw new Error("unused"); },
 		};
@@ -1012,6 +1015,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile() { return []; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async peekFolders() { return []; },
 			async capturePages() { return capture; },
 			async saveProblems() { throw new Error("not used"); },
 		};

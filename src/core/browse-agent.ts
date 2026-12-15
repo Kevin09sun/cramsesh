@@ -56,6 +56,14 @@ export interface SavedItem {
 	source: string;
 }
 
+/** One folder on the page, read without opening it: what is inside, numbered
+ *  after the page's own items. `unread` when it couldn't be read in time. */
+export interface FolderPeek {
+	folder: string;
+	items: PageElement[];
+	unread?: boolean;
+}
+
 /** What one folder save did. */
 export interface FolderSave {
 	/** The folder's page title (or address). */
@@ -142,6 +150,9 @@ export interface AgentBrowser {
 	saveFile(ref: number): Promise<SavedItem[]>;
 	/** Save every file in the folder `ref` links to (or the page now open), subfolders included. */
 	saveFolder(ref?: number): Promise<FolderSave>;
+	/** Read the folders the latest snapshot links to, without opening them, and number what is
+	 *  inside (saveFile, saveFolder and click take those numbers too). Empty when there are none. */
+	peekFolders(): Promise<FolderPeek[]>;
 	/** Capture the page pictures on screen (an e-book spread) for a copier. BrowseRefusal when there are none. */
 	capturePages(): Promise<PageCapture>;
 	/** Save problems copied from the current page as one Markdown file, with figure pictures beside it. */
