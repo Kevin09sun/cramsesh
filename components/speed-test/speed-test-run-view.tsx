@@ -18,6 +18,7 @@ function JobLine({ label, job }: { label: string; job: TimelineJob }) {
 			<span>
 				{label}
 				{job.model && <span className="text-muted-foreground"> · {job.model}</span>}
+				{job.thinking && <span className="text-muted-foreground"> · thinking {job.thinking}</span>}
 			</span>
 			<span className="tabular-nums text-muted-foreground">
 				{job.steps !== undefined && `${job.steps} steps · `}

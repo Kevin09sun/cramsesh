@@ -104,7 +104,8 @@ function viewOf(run: SpeedTestRun): SpeedTestRunView {
 	const model = chat.settings?.model;
 	const pricing = sessionCost(chat);
 	const tutorCost = pricing.unpriced === 0 && !pricing.subscription ? pricing.cost : null;
-	return { run, timeline, tutorCost, ...(model ? { tutorModel: `${model.provider}:${model.id}` } : {}) };
+	const level = chat.settings?.thinkingLevel;
+	return { run, timeline, tutorCost, ...(model ? { tutorModel: `${model.provider}:${model.id}${level ? ` · thinking ${level}` : ""}` } : {}) };
 }
 
 export function speedTestPrompt(): SpeedTestPrompt {

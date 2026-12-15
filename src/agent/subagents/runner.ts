@@ -230,7 +230,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			abortSignal: controller.signal,
 			chatId,
 			onUsage: (step) => {
-				const next = accumulateJobUsage(usageTotals.get(jobId), model, step);
+				const summed = accumulateJobUsage(usageTotals.get(jobId), model, step);
+				const next = engine.level ? { ...summed, thinkingLevel: engine.level } : summed;
 				usageTotals.set(jobId, next);
 				jobStore.updateJob(jobId, { usage: next }); // merge patch — status untouched
 			},

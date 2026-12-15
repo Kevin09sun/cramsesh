@@ -72,6 +72,8 @@ const QUIET_MS = 300;
 const ACTION_SETTLE_CAP_MS = 1_500;
 /** A navigation gets this long to reach DOMContentLoaded and go quiet. */
 const NAVIGATION_TIMEOUT_MS = 10_000;
+/** How long Google may take to hop back to the class site after an account is picked. */
+const SIGN_IN_REDIRECT_MS = 8_000;
 /** Pages that never go quiet (Google editors keep syncing) count as settled
  *  this long after their content is in, instead of at NAVIGATION_TIMEOUT_MS. */
 const NEVER_QUIET_SETTLE_MS = 2_000;
@@ -180,6 +182,10 @@ async function readContentLinks(conn: CdpConnection, sessionId: string): Promise
 // Saving (stage 4): one download at a time through Chrome, then move the
 // result into the run's folder. Chrome gets 20 s to start and 120 s to finish.
 const FETCH_TIMEOUT_MS = 30_000;
+/** A site answering 429: tries per file, the wait when it names none, the most it may ask. */
+const BUSY_ATTEMPTS = 3;
+const BUSY_WAIT_MS = 2_000;
+const BUSY_WAIT_CAP_MS = 10_000;
 const DOWNLOAD_START_TIMEOUT_MS = 20_000;
 const DOWNLOAD_COMPLETE_TIMEOUT_MS = 120_000;
 const MAX_PROBLEMS = 40;
@@ -1043,7 +1049,42 @@ async function enforceOffLimits(): Promise<void> {
 	const reason = agentNavigationReason(location.url);
 	if (!reason) return;
 	await goBackQuiet(tab.conn, tab.sessionId);
-	throw new BrowseRefusal(reason);
+	throw new BrowseRefusal(`${reason}${googlePageNote(location.url)}`);
+}
+
+/** Which Google account page refused a step (path only, never the query): the
+ *  run log then shows where a sign-in stopped. */
+function googlePageNote(url: string): string {
+	try {
+		const parsed = new URL(url);
+		return parsed.hostname.toLowerCase() === "accounts.google.com" ? ` (Google page ${parsed.pathname})` : "";
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * After picking the account on Google's sign-in page, Google hops through
+ * its own pages on the way back to the class site. Those hops are not the
+ * agent going somewhere: wait for them to finish before judging where it
+ * landed. A page that stays (a password or verification step) is then
+ * judged, and refused, as before.
+ */
+async function waitForSignInRedirects(waitMs: number): Promise<void> {
+	const tab = await agentTabSession();
+	if (!tab) return;
+	const deadline = Date.now() + waitMs;
+	while (Date.now() < deadline) {
+		const { url } = await readLocation(tab.conn, tab.sessionId);
+		let onGoogle = false;
+		try {
+			onGoogle = new URL(url).hostname.toLowerCase() === "accounts.google.com";
+		} catch {
+			return;
+		}
+		if (!onGoogle || !agentNavigationReason(url)) return;
+		await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS * 4));
+	}
 }
 
 /** Before a page is read: an off-limits address is left and refused, never read. */
@@ -1167,6 +1208,8 @@ export interface AgentBrowserOptions {
 	maxDownloadBytes?: number;
 	/** How long a hidden page's load is awaited (folder saves, item pages). */
 	pageLoadTimeoutMs?: number;
+	/** How long Google's own hops may take after an account is picked. */
+	signInRedirectMs?: number;
 	now?: () => Date;
 }
 
@@ -1208,6 +1251,7 @@ export async function claimBrowserRun(signal: AbortSignal): Promise<() => void> 
 export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions = {}): AgentBrowser {
 	const fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
 	const pageLoadTimeoutMs = options.pageLoadTimeoutMs ?? PAGE_LINKS_LOAD_MS;
+	const signInRedirectMs = options.signInRedirectMs ?? SIGN_IN_REDIRECT_MS;
 	const downloadStartTimeoutMs = options.downloadStartTimeoutMs ?? DOWNLOAD_START_TIMEOUT_MS;
 	const downloadCompleteTimeoutMs = options.downloadCompleteTimeoutMs ?? DOWNLOAD_COMPLETE_TIMEOUT_MS;
 	const maxDownloadBytes = options.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES;
@@ -1433,6 +1477,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			if (signInPage) await setSubmitAllowance(tab.conn, tab.sessionId, false);
 		}
 
+		if (signInPage) await waitForSignInRedirects(signInRedirectMs);
 		await enforceOffLimits();
 		const location = await activeLocation();
 		const after = await browserDriver().status();
@@ -1822,7 +1867,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		| { kind: "saved"; name: string; path: string }
 		| { kind: "fallback" }
 		/** The link opened a web page (an item page that holds the file). */
-		| { kind: "page"; url: string };
+		| { kind: "page"; url: string }
+		/** The site answered 429 (too many requests): try again after `waitMs`. */
+		| { kind: "busy"; waitMs: number };
 
 	/**
 	 * Read the file at `url` at the network layer, so a linked PDF (which
@@ -1907,6 +1954,12 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 							}
 						}
 						await conn.send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
+						return;
+					}
+					if (status === 429) {
+						await abort(requestId);
+						const retryAfter = Number(headerValue(headers, "retry-after"));
+						settle({ kind: "busy", waitMs: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : BUSY_WAIT_MS });
 						return;
 					}
 					if (status < 200 || status >= 300) {
@@ -2067,8 +2120,17 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		try {
 			const tab = await requireSession();
 			// First read the file at the network layer: a linked PDF opens in
-			// Chrome's viewer, so the download manager never sees it.
-			const fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, pageTitle);
+			// Chrome's viewer, so the download manager never sees it. Schoology
+			// answers 429 when several saves run at once (seen live 2026-12-14):
+			// wait as it asks and try again.
+			let fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, pageTitle);
+			for (let attempt = 1; fetched.kind === "busy" && attempt < BUSY_ATTEMPTS; attempt++) {
+				await new Promise((resolve) => setTimeout(resolve, Math.min(fetched.kind === "busy" ? fetched.waitMs : 0, BUSY_WAIT_CAP_MS) * attempt));
+				const stop = stoppedReason();
+				if (stop) throw stop;
+				fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, pageTitle);
+			}
+			if (fetched.kind === "busy") throw new BrowseRefusal("The site is busy (too many requests); try this file again in a moment.");
 			if (fetched.kind === "saved") {
 				return [{ kind: "file", name: fetched.name, path: fetched.path, source: href }];
 			}
@@ -2091,8 +2153,19 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				const files = [...new Set(page.links.filter((link) => isFileAddress(link.href)).map((link) => withoutFragment(link.href)))];
 				if (files.length === 0) throw new BrowseRefusal(notAFile);
 				const names = new Map(page.links.map((link) => [withoutFragment(link.href), link.text]));
+				// One link that turns out not to be a file must not lose the
+				// page's real files: save what saves, fail only if nothing did.
 				const saved: SavedItem[] = [];
-				for (const file of files) saved.push(...await saveLink(file, names.get(file) ?? "", page.title, false));
+				let firstFailure: unknown = null;
+				for (const file of files) {
+					try {
+						saved.push(...await saveLink(file, names.get(file) ?? "", page.title, false));
+					} catch (error) {
+						if (error instanceof BrowseStopped) throw error;
+						firstFailure ??= error;
+					}
+				}
+				if (saved.length === 0) throw firstFailure ?? new BrowseRefusal(notAFile);
 				return saved;
 			}
 

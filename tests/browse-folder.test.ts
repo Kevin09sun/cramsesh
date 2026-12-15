@@ -54,6 +54,8 @@ test("file addresses: by extension, attachments, Google; pages are not files", (
 	assert.ok(isFileAddress(`${SITE}/files/Unit%204%20Guide.PDF`));
 	assert.ok(isFileAddress(`${SITE}/x/notes.pptx?download=1`));
 	assert.ok(!isFileAddress(`${SITE}/course/1/materials/gp/5`));
+	assert.ok(!isFileAddress(`${SITE}/attachment/3545085122/docviewer`), "a Schoology attachment's viewer page is not the file");
+	assert.ok(isFileAddress(`${SITE}/attachment/3545085122/source/37a05a5e.docx`));
 	assert.ok(!isFileAddress(`${SITE}/run.exe`), "only allowed file types");
 	assert.ok(!isFileAddress("javascript:alert(1)"));
 	assert.equal(withoutFragment(`${SITE}/a/b#comments`), `${SITE}/a/b`);
@@ -73,6 +75,8 @@ class FolderFake implements CdpConnection {
 	sent: Array<{ method: string; params: CdpParams; sessionId?: string }> = [];
 	pages = new Map<string, { title: string; links: FakeLink[] }>();
 	files = new Map<string, Buffer>();
+	/** How many more times a file answers 429 (too many requests) before it is served. */
+	busy = new Map<string, number>();
 	/** Addresses opened in hidden tabs to read their links. */
 	pagesRead: string[] = [];
 	mainUrl: string;
@@ -115,12 +119,14 @@ class FolderFake implements CdpConnection {
 				if (this.stage.get(sessionId) === "Response") {
 					const file = this.files.get(url);
 					const page = this.pages.get(url);
+					const busy = this.busy.get(url) ?? 0;
+					if (busy > 0) this.busy.set(url, busy - 1);
 					if (file) this.body.set(requestId, file);
 					setTimeout(() => this.emit("Fetch.requestPaused", {
 						requestId,
 						frameId,
 						request: { url, method: "GET" },
-						responseStatusCode: file || page ? 200 : 404,
+						responseStatusCode: busy > 0 ? 429 : file || page ? 200 : 404,
 						responseHeaders: [{ name: "content-type", value: file ? "application/pdf" : "text/html" }],
 					}, sessionId), 0);
 				} else {
@@ -308,6 +314,42 @@ test("saveFolder refuses to start on an off-limits page and reports pages it cou
 	} finally {
 		await browser2.end();
 		fs.rmSync(dir2, { recursive: true, force: true });
+	}
+});
+
+test("a Schoology item page whose viewer links come before the file still gives up the file", async () => {
+	const site = chapter();
+	// Live Schoology (2026-12-14): the embedded viewer's "Skip to Content" and
+	// the VIEW button link to /attachment/<id>/docviewer, ahead of the file.
+	const page = site.pages.get(`${SITE}/course/2/materials/gp/100`)!;
+	page.links.unshift({ href: `${SITE}/attachment/200/docviewer#main-content-wrapper`, text: "Skip to Content" });
+	page.links.push({ href: `${SITE}/attachment/200/docviewer`, text: "VIEW" });
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(site, dir);
+	try {
+		const result = await browser.saveFolder();
+		assert.deepEqual(result.failed, []);
+		assert.deepEqual(result.saved.map((item) => item.name).sort(), ["f200.pdf", "f201.pdf", "f203.pdf", "f300.pdf"]);
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a file the site answers 429 for is tried again and saved; one that stays busy is reported", async () => {
+	const site = chapter();
+	site.busy.set(`${SITE}/attachment/300/source/f300.pdf`, 1);
+	site.busy.set(`${SITE}/attachment/201/source/f201.pdf`, 99);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(site, dir);
+	try {
+		const result = await browser.saveFolder();
+		assert.deepEqual(result.saved.map((item) => item.name).sort(), ["f200.pdf", "f203.pdf", "f300.pdf"], "the once-busy file is saved on its retry");
+		assert.equal(result.failed.length, 1);
+		assert.match(result.failed[0]!, /busy \(too many requests\)/);
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });
 
