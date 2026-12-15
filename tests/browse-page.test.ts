@@ -1537,6 +1537,17 @@ test("after the account is picked, Google's own hops finish before the page is j
 	assert.match(outcome, /now on "Course home" — https:\/\/canvas\.example\/courses\/1/);
 });
 
+test("picking the account by its spot on the picture waits for Google's hops too", async () => {
+	const connection = signInConnection();
+	connection.locationBackend = 401;
+	connection.clickRedirect = { url: "https://accounts.google.com/signin/oauth/id?authuser=0", title: "Sign in", safeEntryId: 100, safeUrl: SIGN_IN_URL };
+	const browser = await start(connection, undefined, { signInRedirectMs: 2_000 });
+	await browser.snapshot();
+	setTimeout(() => (connection as unknown as { setDocument(url: string, title: string): void }).setDocument("https://canvas.example/courses/1", "Course home"), 300);
+	const outcome = await browser.clickAt(0.05, 0.02);
+	assert.match(outcome, /on "Course home" — https:\/\/canvas\.example\/courses\/1/);
+});
+
 test("a sign-in that stops on a Google password page is still refused, naming the page", async () => {
 	const connection = signInConnection();
 	connection.clickRedirect = { url: "https://accounts.google.com/v3/signin/challenge/pwd?continue=x", title: "Sign in", safeEntryId: 100, safeUrl: SIGN_IN_URL };

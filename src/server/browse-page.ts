@@ -1477,13 +1477,19 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			if (signInPage) await setSubmitAllowance(tab.conn, tab.sessionId, false);
 		}
 
-		if (signInPage) await waitForSignInRedirects(signInRedirectMs);
-		await enforceOffLimits();
+		await afterClick(signInPage);
 		const location = await activeLocation();
 		const after = await browserDriver().status();
 		const openedTab = after.tabs.some((openTab) => !knownTabs.has(openTab.id));
 		const label = element.name.trim() || element.role;
 		return `Clicked "${label}" — now on ${named(location.title)} — ${location.url}${openedTab ? " (opened a new tab)" : ""}`;
+	}
+
+	/** Every click ends here: on Google's sign-in page Google's own hops finish
+	 *  first, then where the tab landed is judged. */
+	async function afterClick(signInPage: boolean): Promise<void> {
+		if (signInPage) await waitForSignInRedirects(signInRedirectMs);
+		await enforceOffLimits();
 	}
 
 	async function clickAt(fractionX: number, fractionY: number): Promise<string> {
@@ -1532,7 +1538,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		} finally {
 			if (signInPage) await setSubmitAllowance(tab.conn, tab.sessionId, false);
 		}
-		await enforceOffLimits();
+		await afterClick(signInPage);
 		const now = await activeLocation();
 		return `Clicked at ${fractionX.toFixed(2)}, ${fractionY.toFixed(2)} on ${named(now.title)} — ${now.url}`;
 	}
