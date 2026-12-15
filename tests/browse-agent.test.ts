@@ -66,7 +66,7 @@ describe("browsing agent tools", () => {
 	it("has exactly the approved tools", () => {
 		const { browser } = fakeBrowser();
 		const names = createBrowseTools(browser, runState(), { canSeeImages: false }).map((t) => t.name);
-		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "click_at", "type_in", "save_file", "save_folder", "save_problems", "propose_map", "ask_learner", "done"]);
+		assert.deepEqual(names, ["open", "snapshot", "click", "scroll", "back", "tabs", "switch_tab", "click_at", "type_in", "save_file", "save_folder", "steps", "save_problems", "propose_map", "ask_learner", "done"]);
 	});
 
 	it("fences page text as information and attaches the picture only for image-capable models", async () => {
@@ -106,6 +106,76 @@ describe("browsing agent tools", () => {
 		assert.equal(state.steps, BROWSE_STEP_LIMIT);
 		assert.equal(state.report, "Found the study guide.");
 		assert.ok(calls.includes("ask Please sign in to Canvas."));
+	});
+});
+
+describe("several steps in one call", () => {
+	const browserCalls = (calls: string[]) => calls.filter((c) => !c.startsWith("activity "));
+
+	it("runs the actions in order, finds items on new pages by their name, and shows the page once at the end", async () => {
+		const { browser, calls } = fakeBrowser();
+		const state = runState();
+		const steps = tool(createBrowseTools(browser, state, { canSeeImages: false }), "steps");
+		const result = await steps.execute("s", { actions: [
+			{ do: "open", url: "https://canvas.example/courses/1" },
+			{ do: "click", name: "unit  4" },
+			{ do: "save_file", names: ["Unit 4 Study Guide.pdf"] },
+		] });
+		assert.deepEqual(browserCalls(calls), ["open https://canvas.example/courses/1", "snapshot", "click 2", "snapshot", "save-file 1", "snapshot"]);
+		const out = text(result);
+		assert.match(out, /^1\. open: Opened https:\/\/canvas\.example\/courses\/1\n2\. click: Opened "Unit 4"/);
+		assert.match(out, /3\. save_file: Saved "Unit 4 Study Guide\.pdf"/);
+		assert.match(out, /Title: Chem P3 — Modules/, "the page after the last action");
+		assert.equal(state.steps, 3, "each action is one step");
+		assert.equal(state.saved.length, 1);
+		assert.deepEqual(state.log.map((entry) => entry.tool), ["open", "click", "save_file", "steps"]);
+		assert.deepEqual(Object.keys(state.toolTime).sort(), ["click", "open", "save_file"], "the batch's own row adds no time");
+	});
+
+	it("numbers work until the page changes; after that a number stops the batch", async () => {
+		const { browser, calls } = fakeBrowser();
+		const steps = tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "steps");
+		const out = text(await steps.execute("s", { actions: [{ do: "click", ref: 2 }, { do: "click", ref: 1 }, { do: "back" }] }));
+		assert.deepEqual(browserCalls(calls), ["click 2", "snapshot"]);
+		assert.match(out, /2\. click: After the page changes, name the item by its text instead of a number\.\nStopped here; the actions after it did not run\./);
+	});
+
+	it("a refusal stops the batch and the rest never runs; a stop unwinds", async () => {
+		const refused = fakeBrowser({ async click() { throw new BrowseRefusal('"Submit" may submit.'); } });
+		const out = text(await tool(createBrowseTools(refused.browser, runState(), { canSeeImages: false }), "steps").execute("s", { actions: [{ do: "click", ref: 2 }, { do: "save_folder" }] }));
+		assert.match(out, /1\. click: "Submit" may submit\.\nStopped here/);
+		assert.ok(!refused.calls.some((c) => c.startsWith("save-folder")));
+
+		const stopped = fakeBrowser({ async open() { throw new BrowseStopped("stopped"); } });
+		await assert.rejects(tool(createBrowseTools(stopped.browser, runState(), { canSeeImages: false }), "steps").execute("s", { actions: [{ do: "open", url: "https://x.example" }] }), BrowseStopped);
+	});
+
+	it("a name that isn't on the page, or names two different things, is refused", async () => {
+		const missing = fakeBrowser();
+		const out = text(await tool(createBrowseTools(missing.browser, runState(), { canSeeImages: false }), "steps").execute("s", { actions: [{ do: "back" }, { do: "click", name: "Unit 5" }] }));
+		assert.match(out, /2\. click: Nothing named "Unit 5" on "Chem P3 — Modules"\./);
+
+		const twin = { ...SNAP, elements: [...SNAP.elements, { ref: 3, role: "link", name: "Unit 4", href: "https://canvas.example/other" }] };
+		const doubled = fakeBrowser({ async snapshot() { return twin; } });
+		const out2 = text(await tool(createBrowseTools(doubled.browser, runState(), { canSeeImages: false }), "steps").execute("s", { actions: [{ do: "back" }, { do: "click", name: "Unit 4" }] }));
+		assert.match(out2, /More than one item is named "Unit 4"/);
+		assert.ok(!doubled.calls.some((c) => c.startsWith("click")));
+	});
+
+	it("each action takes a step; at the limit the batch stops before touching the browser", async () => {
+		const { browser, calls } = fakeBrowser();
+		const state = { ...runState(), steps: BROWSE_STEP_LIMIT - 1 };
+		const out = text(await tool(createBrowseTools(browser, state, { canSeeImages: false }), "steps").execute("s", { actions: [{ do: "scroll", direction: "down" }, { do: "back" }] }));
+		assert.equal(state.steps, BROWSE_STEP_LIMIT);
+		assert.ok(!calls.includes("back"));
+		assert.match(out, /You have used all your steps/);
+	});
+
+	it("a batch that only saves files doesn't read the page again", async () => {
+		const { browser, calls } = fakeBrowser();
+		const out = text(await tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "steps").execute("s", { actions: [{ do: "save_file", refs: [1] }, { do: "save_folder", ref: 2 }] }));
+		assert.deepEqual(browserCalls(calls), ["save-file 1", "save-folder 2"]);
+		assert.doesNotMatch(out, /Title:/);
 	});
 });
 
