@@ -109,6 +109,9 @@ export * from "./test-prep.ts";
 // The revision sheet derived from a confirmed plan (issue #15): types,
 // assembly and the plan-only fallback — pure and browser-safe.
 export * from "./cheat-sheet.ts";
+// plan-timeline.ts: where the time from a test-prep prompt to its plan went
+// (the speed-test pages and `npm run timing`) — pure.
+export * from "./plan-timeline.ts";
 // ap.ts: the AP session type's pure core — the course record's document
 // manifest, a sitting's scope/kind and label, and the scoped queue built on
 // test-prep's rules (browser-safe).

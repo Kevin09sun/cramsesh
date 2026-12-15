@@ -1,9 +1,10 @@
 import Link from "next/link";
 
 import { SidebarToggle } from "@/components/sidebar";
+import { buttonVariants } from "@/components/ui/button";
 import { NewTestLink } from "@/components/study-session-list";
 import { readinessPercent } from "@/src/core";
-import { stores } from "@/src/server";
+import { speedTestIds, stores } from "@/src/server";
 
 /**
  * /tests — the Tests list (test prep, 2026-11-10).
@@ -19,14 +20,19 @@ import { stores } from "@/src/server";
 export const dynamic = "force-dynamic";
 
 export default function TestsPage() {
-	const tests = stores.testStore.list();
+	// Speed-test runs are listed on their own page, not here.
+	const hidden = speedTestIds().testIds;
+	const tests = stores.testStore.list().filter((test) => !hidden.has(test.id));
 
 	return (
 		<div className="relative flex h-dvh flex-col">
 			<header className="flex h-15 shrink-0 items-center gap-2 border-b border-border px-3">
 				<SidebarToggle />
 				<h1 className="font-title text-xl tracking-tight">Tests</h1>
-				<div className="ml-auto">
+				<div className="ml-auto flex items-center gap-2">
+					<Link href="/tests/speed-test" data-testid="speed-test-link" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+						Speed test
+					</Link>
 					<NewTestLink />
 				</div>
 			</header>
@@ -71,7 +77,7 @@ export default function TestsPage() {
 																? "Plan confirmed"
 																: "Plan awaiting review"}
 															{" · "}
-															{test.solid}/{test.total} items solid
+															{test.solid}/{test.total} questions solid
 														</div>
 													</div>
 													<span className="shrink-0 text-sm font-semibold tabular-nums">

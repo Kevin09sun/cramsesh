@@ -7,10 +7,12 @@
  * like every other read route; the mutations live under /api/tests/[id].
  */
 
-import { stores } from "@/src/server";
+import { speedTestIds, stores } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(): Promise<Response> {
-	return Response.json({ tests: stores.testStore.list() });
+	// Speed-test runs stay off the learner's list (their page lists them).
+	const hidden = speedTestIds().testIds;
+	return Response.json({ tests: stores.testStore.list().filter((test) => !hidden.has(test.id)) });
 }

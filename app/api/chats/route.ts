@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine, parseApLearnScope, parseApSitting, sittingScopeProblem, type ApLearnScope, type ApSitting } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { chatTokens, compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
+import { chatTokens, compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, speedTestIds, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -14,7 +14,9 @@ export async function GET() {
 	// ONE jobs-dir read for the whole list (not one per chat): the tokens
 	// join needs every chat's jobs, and listJobs re-reads every file each call.
 	const jobsByChat = stores.jobStore.listJobsByChat();
-	const chats: ChatListItem[] = listChats().map((c) => ({
+	// Speed-test sessions stay off the sidebar and home (their page lists them).
+	const hidden = speedTestIds().chatIds;
+	const chats: ChatListItem[] = listChats().filter((c) => !hidden.has(c.id)).map((c) => ({
 		...c,
 		busy: isTurnRunning(c.id),
 		compacting: compactionInFlight(c.id),

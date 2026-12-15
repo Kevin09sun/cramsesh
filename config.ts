@@ -28,6 +28,9 @@ export const PATHS = {
 	chats: path.join(DATA_ROOT, "chats"),
 	/** Test prep records (one JSON file per test: plan + per-point progress). */
 	tests: path.join(DATA_ROOT, "tests"),
+	/** Speed tests (one JSON file per run, plus the saved prompt): timed
+	 *  prompt-to-plan runs of the test-prep flow. */
+	speedTests: path.join(DATA_ROOT, "speed-tests"),
 	/** AP course records (one JSON file per course: units + topics + documents). */
 	ap: path.join(DATA_ROOT, "ap"),
 	/** AP question indexes (one synced JSON file per course: released

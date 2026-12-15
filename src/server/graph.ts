@@ -11,6 +11,7 @@ import {
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
+import { speedTestIds } from "./speed-tests.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -27,8 +28,12 @@ export function graphView(): GraphSnapshot {
 		total: record.total,
 		updatedAt: record.updatedAt,
 	});
+	// Speed-test runs are not the learner's study.
+	const hiddenTests = speedTestIds().testIds;
 	const studyGroups = {
-		tests: Object.fromEntries(stores.testStore.list().map((test) => [test.id, info(test)])),
+		tests: Object.fromEntries(
+			stores.testStore.list().filter((test) => !hiddenTests.has(test.id)).map((test) => [test.id, info(test)]),
+		),
 		courses: Object.fromEntries(stores.apCourseStore.list().map((course) => [course.id, info(course)])),
 	};
 	return graphSnapshot({ ...stores, studyGroups }, names);
