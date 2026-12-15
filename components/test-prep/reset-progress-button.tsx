@@ -18,7 +18,7 @@ export function ResetProgressButton({
 }: {
 	/** How many items (or topics) the reset puts back to unchecked. */
 	count: number;
-	/** "item" or "topic"; pluralised here. */
+	/** "question" or "topic"; pluralised here. */
 	noun: string;
 	disabled?: boolean;
 	/** Resolves true when the reset went through. */

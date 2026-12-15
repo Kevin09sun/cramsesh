@@ -576,10 +576,23 @@ function updateCheatSheetBuild(id: string, patch: Partial<CheatSheetBuild>): Tes
 	return next;
 }
 
+/** Delete a test: its record and its folder under the data directory (the
+ *  sweep's transcript cache and timing log). The materials folder it points
+ *  at is the caller's to remove. False when there was no such test. */
+function remove(id: string): boolean {
+	const file = testFile(id);
+	if (!fs.existsSync(file)) return false;
+	fs.rmSync(file, { force: true });
+	fs.rmSync(path.join(PATHS.tests, id), { recursive: true, force: true });
+	emit("tests-changed", {});
+	return true;
+}
+
 export const testStore = {
 	create,
 	get,
 	list,
+	remove,
 	savePlan,
 	recordResult,
 	skipPoint,

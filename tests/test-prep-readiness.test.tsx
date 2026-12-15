@@ -339,7 +339,7 @@ test("Reset progress is hidden until an answer is recorded", async () => {
 test("Reset progress asks inline; Cancel changes nothing", async () => {
 	const { seen } = await mount({ test: answered() });
 	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress"]')!.click());
-	assert.match(document.body.textContent ?? "", /Reset all 4 items\?/);
+	assert.match(document.body.textContent ?? "", /Reset all 4 questions\?/);
 	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="reset-progress-cancel"]')!.click());
 	assert.ok(document.querySelector('[data-testid="reset-progress"]'), "back to the plain button");
 	assert.equal(seen.some((request) => request.url.endsWith("/reset")), false, "nothing was sent");
@@ -793,14 +793,14 @@ test("a point with several items shows its solid count and each item's status", 
 	assert.match(document.body.textContent ?? "", /questions solid/);
 });
 
-test("Edit plan edits a point's checklist: existing item ids ride through and Add item appends a new one", async () => {
+test("Edit plan edits a point's checklist: existing item ids ride through and Add question appends a new one", async () => {
 	const { seen } = await mount();
 	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="edit-plan"]')!.click());
 
 	const addButtons = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
-		(button) => button.textContent === "Add item",
+		(button) => button.textContent === "Add question",
 	);
-	assert.equal(addButtons.length, 4, "every point offers Add item");
+	assert.equal(addButtons.length, 4, "every point offers Add question");
 	await act(async () => addButtons[0]!.click());
 	const added = inputByLabel("Section 1, point 1, item 2");
 	assert.ok(added, "the new item has its own field");

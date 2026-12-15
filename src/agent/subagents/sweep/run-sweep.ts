@@ -30,6 +30,7 @@ import {
 	type ExistingPointSize,
 	type TestRecord,
 } from "../../../core/test-prep.ts";
+import type { TimingEntry } from "../../../core/plan-timeline.ts";
 import type { PiEngine } from "../../models.ts";
 import { processImage } from "../../image-processing/index.ts";
 import { runSubagent } from "../pi-run.ts";
@@ -220,14 +221,6 @@ function cacheDirFor(testId: string): string {
 }
 
 // ─── timing log ─────────────────────────────────────────────────────────────
-
-/** One line of a test's timing log, read by scripts/plan-timing.ts to show
- *  where the time from prompt to plan went. A `read` is one file's reading
- *  (during the browse run, or by the sweep itself); a `sweep` line marks the
- *  start of a stage. */
-export type TimingEntry =
-	| { at: string; event: "read"; file: string; during: "browse" | "sweep"; seconds: number }
-	| { at: string; event: "sweep"; stage: "reading" | "finding" | "building" | "done" | "failed"; mode: "initial" | "resweep" };
 
 type TimingEvent = TimingEntry extends infer E ? (E extends TimingEntry ? Omit<E, "at"> : never) : never;
 

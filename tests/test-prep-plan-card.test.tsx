@@ -190,7 +190,7 @@ test("renders each saved point with its source, not the call arguments", async (
 	assert.notEqual(pointOne?.value, "Call text");
 });
 
-test("a point's facts stay folded behind their count", async () => {
+test("a point's questions stay folded behind their count", async () => {
 	const base = record();
 	const [first, second] = base.sections[0]!.points;
 	const many = {
@@ -206,9 +206,9 @@ test("a point's facts stay folded behind their count", async () => {
 
 	const panels = document.querySelectorAll<HTMLDetailsElement>('details[data-testid="plan-items"]');
 	assert.equal(panels.length, 2, "every point folds its checklist");
-	assert.equal(panels[0]!.querySelector("summary")?.textContent?.trim(), "12 facts");
-	assert.equal(panels[0]!.hasAttribute("open"), false, "the facts are folded by default");
-	assert.equal(panels[1]!.querySelector("summary")?.textContent?.trim(), "1 fact");
+	assert.equal(panels[0]!.querySelector("summary")?.textContent?.trim(), "12 questions");
+	assert.equal(panels[0]!.hasAttribute("open"), false, "the questions are folded by default");
+	assert.equal(panels[1]!.querySelector("summary")?.textContent?.trim(), "1 question");
 	assert.ok(
 		![...document.querySelectorAll("button")].some((button) => button.textContent === "Add section"),
 		"the plan is locked to its one section",

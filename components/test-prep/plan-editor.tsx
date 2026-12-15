@@ -184,7 +184,7 @@ export function PlanEditor({
 									{checklist && (
 										<details data-testid="plan-items" className="mt-1.5 text-xs text-muted-foreground">
 											<summary className="cursor-pointer select-none">
-												{point.items.length} {point.items.length === 1 ? "fact" : "facts"}
+												{point.items.length} {point.items.length === 1 ? "question" : "questions"}
 											</summary>
 											<div className="mt-1 ml-2 space-y-1 border-l pl-3">
 												{point.items.map((item, itemIndex) => (
@@ -192,7 +192,7 @@ export function PlanEditor({
 														<Input
 															aria-label={`${sectionWord} ${sectionIndex + 1}, ${pointLabel} ${pointIndex + 1}, item ${itemIndex + 1}`}
 															value={item.text}
-															placeholder="A fact, term, case or quote to cover"
+															placeholder="The one thing a question asks"
 															onChange={(event) =>
 																editItems(sectionIndex, pointIndex, (items) =>
 																	items.map((current, i) =>
@@ -222,7 +222,7 @@ export function PlanEditor({
 													size="xs"
 													onClick={() => editItems(sectionIndex, pointIndex, (items) => [...items, { text: "" }])}
 												>
-													Add item
+													Add question
 												</Button>
 											</div>
 										</details>

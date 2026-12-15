@@ -410,7 +410,7 @@ export function ReadinessView({
 						{hasProgress(test.sections) && (
 							<ResetProgressButton
 								count={totals.total}
-								noun="item"
+								noun="question"
 								disabled={starting || editing}
 								onReset={resetProgress}
 							/>
@@ -590,7 +590,7 @@ export function ReadinessView({
 															<span data-testid="point-items-count">
 																{point.items.filter((item) => item.status === "solid").length}/{point.items.length}
 															</span>{" "}
-															facts
+															questions
 														</summary>
 														<ul data-testid="point-items" className="mt-1 ml-2 space-y-0.5 border-l pl-3">
 															{point.items.map((item) => (

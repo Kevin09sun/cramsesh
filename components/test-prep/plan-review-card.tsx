@@ -118,7 +118,7 @@ export const TEST_PREP_PLAN_CONFIG: PlanReviewConfig = {
 	saveError: "The plan could not be saved.",
 	confirmMessage: "I've confirmed the plan.",
 	instruction:
-		"Check the plan against your outline — each kind of question shows where it came from, and its facts open under the count.",
+		"Check the plan against your outline — each kind of question shows where it came from, and its questions open under the count.",
 };
 
 /** The latest proposal call in the session view, or null when the context
