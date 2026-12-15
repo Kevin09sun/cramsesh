@@ -59,12 +59,13 @@ for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport
 		const engine = piEngineForSpec({ provider: p.logicalId, id: native.id }, false);
 		let requests = 0, payloadObserved = false;
 		let actualBody: unknown;
+		let actualHeaders: Headers | undefined;
 		const runId = `${p.providerId}-${native.api}`;
 		const capture = createBackgroundCapture({ role: "researcher", runId })!;
 		const result = await backgroundCaptureStream(engine.streamFn, capture)(engine.model, context, {
 			onPayload: (raw, selected) => { payloadObserved = true; assert.equal(selected.provider, p.providerId); return { ...raw as object, model: "caller-cannot-replace-selected" }; },
 			fetch: async (input, init) => {
-				requests++; const request = new Request(input, init), body = await request.json(); actualBody = body;
+				requests++; const request = new Request(input, init), body = await request.json(); actualBody = body; actualHeaders = request.headers;
 				assert.equal(request.headers.get("authorization"), "Bearer fixture-oauth-only");
 				assert.equal(body.model, native.id);
 				if (p.providerId === "github-copilot") { assert.equal(new URL(request.url).origin, "https://api.business.githubcopilot.com"); assert.equal(request.headers.get("x-fixture-auth"), "native-retained"); }
@@ -76,7 +77,17 @@ for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport
 		assert(!result.errorMessage?.includes("private-fixture-provider-detail")); assert(result.errorMessage?.includes("No API-key fallback"));
 		capture.reply(result); capture.finish();
 		const record = JSON.parse(fs.readFileSync(path.join(dir, `researcher-${runId}.json`), "utf8"));
-		assert.deepEqual(record.request.payload, actualBody, "Observe after the selected model is enforced, not the caller replacement");
+		// pi-ai 1.10's Anthropic transport splits `betas` out of the prepared
+		// payload into the anthropic-beta header; the captured prepared body
+		// is the wire body plus that transport-only field.
+		const { betas, ...capturedBody } = record.request.payload as Record<string, unknown>;
+		assert.deepEqual(capturedBody, actualBody, "Observe after the selected model is enforced, not the caller replacement");
+		if (Array.isArray(betas)) {
+			const sentBetas = (actualHeaders?.get("anthropic-beta") ?? "").split(",").map((value) => value.trim());
+			for (const beta of betas) assert.ok(sentBetas.includes(beta), `${beta} reaches the transport header`);
+		} else {
+			assert.equal(actualHeaders?.get("anthropic-beta"), null);
+		}
 		assert.equal(record.request.model.provider, p.logicalId);
 		assert(!JSON.stringify(record).includes("fixture-oauth-only"));
 		assert(!JSON.stringify(record).includes("native-retained"));

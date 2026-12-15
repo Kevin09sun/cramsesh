@@ -73,7 +73,8 @@ describe("activity dock pure layer", () => {
 		});
 		const blob = toBlobs({ jobs: [priced], extractions: [] })[0]!;
 		// Pi-normalized fresh input is priced directly, never reduced by reads.
-		assert.equal(blob.cost, 0.00215);
+		// pi 1.10 glm-5.3-flash: 10k × 0.105/M + 1k × 0.34/M + 5k × 0.02/M
+		assert.equal(blob.cost, 0.00149);
 		const missingProjection = toBlobs({ jobs: [{ ...priced, costUsd: undefined }], extractions: [] })[0]!;
 		assert.equal(missingProjection.cost, null, "the browser must not invent a fallback price");
 		const absent = toBlobs({ jobs: [job()], extractions: [] })[0]!;
@@ -246,8 +247,8 @@ describe("activity section render", () => {
 				}}
 			/>,
 		);
-		// two identical priced jobs → 2 × $0.002 = $0.0040 total (pi prices,
-		// glm-5.3-flash drifted in pi-ai 0.87.1)
-		assert.match(html, /activity-total-cost[^>]*>\$0\.0040</);
+		// two identical priced jobs → 2 × $0.00139 ≈ $0.0028 total (pi 1.10
+		// prices for glm-5.3-flash: 10k × 0.105/M + 1k × 0.34/M)
+		assert.match(html, /activity-total-cost[^>]*>\$0\.0028</);
 	});
 });

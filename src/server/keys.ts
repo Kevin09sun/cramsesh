@@ -45,6 +45,7 @@ import {
 	AUTH_PROVIDER_ENV_VARS,
 	CUSTOM_PROVIDER,
 	type AuthKeyInfo,
+	type AuthProviderInfo,
 	type AuthKeyStatus,
 	genericProviderKeyGuard,
 	isKnownAuthKey,
@@ -99,7 +100,7 @@ export function initAuthEnv(): void {
 		// Provider env vars are managed names too (provider-keys interlude):
 		// an env-exported OPENAI_API_KEY with a file copy gets honest shadow
 		// semantics, exactly like the curated vars.
-		...AUTH_PROVIDER_KEYS.map((p) => p.envVar),
+		...AUTH_PROVIDER_ENV_VARS,
 		CUSTOM_PROVIDER.envVar,
 	]);
 	if (envKeysIgnored()) {
@@ -196,6 +197,12 @@ export function keyValue(id: string): string | undefined {
  * natively at every request — so an env-shadowed key counts as present
  * (gate by what would run). Providers absent from AUTH_PROVIDER_KEYS take
  * no key at all: nothing to gate, present by definition. */
+/** Is a key saved for this provider — under its name or an older name
+ *  pi-ai still reads? */
+export function providerKeySaved(info: AuthProviderInfo): boolean {
+	return [info.envVar, ...(info.alsoReads ?? [])].some((name) => keyValue(name) !== undefined);
+}
+
 export function providerKeyPresent(provider: string): boolean {
 	if (provider === CUSTOM_PROVIDER.id) return customProviderAvailable();
 	// Explicit opt-in + installation only, never authentication readiness.
@@ -203,7 +210,7 @@ export function providerKeyPresent(provider: string): boolean {
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
-	return info ? keyValue(info.envVar) !== undefined : true;
+	return info ? providerKeySaved(info) : true;
 }
 
 /**
