@@ -10,6 +10,7 @@ process.env.LH_DATA_DIR = testData;
 after(() => rmSync(testData, { recursive: true, force: true }));
 
 const { agentBrowser, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
+type AgentBrowserOptions = import("../src/server/browse-page.ts").AgentBrowserOptions;
 const { BrowseRefusal, BrowseStopped } = await import("../src/server/browse-page.contract.ts");
 const {
 	setBrowserDriverForTests,
@@ -414,12 +415,12 @@ function settle(ms = 10): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function start(connection: FakeConnection, signal: AbortSignal = new AbortController().signal) {
+async function start(connection: FakeConnection, signal: AbortSignal = new AbortController().signal, options: AgentBrowserOptions = {}) {
 	setBrowserDriverForTests(null);
 	resetBrowserForTests();
 	resetBrowserRunQueueForTests();
 	setBrowserConnectionForTests(connection);
-	const browser = agentBrowser(signal);
+	const browser = agentBrowser(signal, options);
 	await browser.begin("chat-1", "Find the unit 4 study guide", null);
 	return browser;
 }
@@ -1523,6 +1524,39 @@ test("on the account chooser the agent may pick the account, and only that", asy
 	assert.ok(connection.sentOf("Runtime.evaluate").some((entry) => String(entry.params.expression).includes("__cramseshAgentAllowSubmitOnce = true")), "the sign-in click passes the submit blocker");
 	assert.equal(connection.allowSubmitOnce, false, "the allowance is one-shot");
 	await assert.rejects(browser.click(other.ref), (error: unknown) => error instanceof BrowseRefusal && /isn't picking the signed-in account/.test(error.message));
+});
+
+test("after the account is picked, Google's own hops finish before the page is judged", async () => {
+	const connection = signInConnection();
+	// Google passes through a page the agent may not open itself, then lands on the class site.
+	connection.clickRedirect = { url: "https://accounts.google.com/signin/oauth/id?authuser=0", title: "Sign in", safeEntryId: 100, safeUrl: SIGN_IN_URL };
+	const browser = await start(connection, undefined, { signInRedirectMs: 2_000 });
+	const snap = await browser.snapshot();
+	setTimeout(() => (connection as unknown as { setDocument(url: string, title: string): void }).setDocument("https://canvas.example/courses/1", "Course home"), 300);
+	const outcome = await browser.click(elementBy(snap, "Kevin Sun kevinsun@school.example").ref);
+	assert.match(outcome, /now on "Course home" — https:\/\/canvas\.example\/courses\/1/);
+});
+
+test("picking the account by its spot on the picture waits for Google's hops too", async () => {
+	const connection = signInConnection();
+	connection.locationBackend = 401;
+	connection.clickRedirect = { url: "https://accounts.google.com/signin/oauth/id?authuser=0", title: "Sign in", safeEntryId: 100, safeUrl: SIGN_IN_URL };
+	const browser = await start(connection, undefined, { signInRedirectMs: 2_000 });
+	await browser.snapshot();
+	setTimeout(() => (connection as unknown as { setDocument(url: string, title: string): void }).setDocument("https://canvas.example/courses/1", "Course home"), 300);
+	const outcome = await browser.clickAt(0.05, 0.02);
+	assert.match(outcome, /on "Course home" — https:\/\/canvas\.example\/courses\/1/);
+});
+
+test("a sign-in that stops on a Google password page is still refused, naming the page", async () => {
+	const connection = signInConnection();
+	connection.clickRedirect = { url: "https://accounts.google.com/v3/signin/challenge/pwd?continue=x", title: "Sign in", safeEntryId: 100, safeUrl: SIGN_IN_URL };
+	const browser = await start(connection, undefined, { signInRedirectMs: 300 });
+	const snap = await browser.snapshot();
+	await assert.rejects(
+		browser.click(elementBy(snap, "Kevin Sun kevinsun@school.example").ref),
+		(error: unknown) => error instanceof BrowseRefusal && /off-limits\. \(Google page \/v3\/signin\/challenge\/pwd\)$/.test(error.message),
+	);
 });
 
 test("the agent may open the account chooser, never a Google password challenge", async () => {

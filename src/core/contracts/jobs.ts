@@ -66,6 +66,8 @@ export interface JobUsage {
 	calls?: CallUsage[];
 	/** How many model calls the run has made (each bills separately). */
 	steps: number;
+	/** The thinking level the run's model used (absent on older jobs). */
+	thinkingLevel?: string;
 	/** The MOST RECENT model call's accounting (2026-09 dock contract): the
 	 *  per-blob context line reads last-step input+output against the
 	 *  model's LIVE catalog limit (server-joined onto the activity feed —

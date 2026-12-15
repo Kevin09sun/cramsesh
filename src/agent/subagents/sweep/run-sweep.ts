@@ -250,6 +250,22 @@ function toCache(file: SweepFile, transcript: Transcript): string {
 	return `<!-- sweep-cache: ${meta} -->\n${transcript.markdown}`;
 }
 
+/** A transcript read under one name, carried over to another: the cache and
+ *  shared reads are keyed by content, and the same file is named from
+ *  different roots (the browse prefetch names it from the test folder, a
+ *  sweep run on a subfolder from that subfolder). Only this file's own
+ *  source markers and unreadable notes carry its name. */
+function relabel(transcript: Transcript, rel: string): Transcript {
+	if (transcript.rel === rel) return transcript;
+	const from = transcript.rel;
+	return {
+		...transcript,
+		rel,
+		markdown: transcript.markdown.split(`<!-- source: ${from} `).join(`<!-- source: ${rel} `),
+		unreadable: transcript.unreadable.map((entry) => (entry.startsWith(`${from} `) ? `${rel}${entry.slice(from.length)}` : entry)),
+	};
+}
+
 /** The cached transcript, or null when the cache is absent/foreign/unparseable. */
 function fromCache(file: SweepFile, raw: string): Transcript | null {
 	const match = CACHE_META.exec(raw);
@@ -263,18 +279,19 @@ function fromCache(file: SweepFile, raw: string): Transcript | null {
 	} catch {
 		return null;
 	}
-	// The cache is keyed by content hash only; two same-content files with
-	// different names must not swap each other's source markers.
-	if (meta.rel !== file.rel) return null;
-	return {
-		rel: file.rel,
+	if (typeof meta.rel !== "string") return null;
+	// The cache is keyed by content hash only: a transcript cached under
+	// another name (a same-content file, or this file named from another
+	// root) is reused with its source markers renamed.
+	return relabel({
+		rel: meta.rel,
 		markdown: raw.slice(match[0].length),
 		pages: typeof meta.pages === "number" ? meta.pages : 0,
 		visionPages: typeof meta.visionPages === "number" ? meta.visionPages : 0,
 		unreadable: Array.isArray(meta.unreadable)
 			? meta.unreadable.filter((entry): entry is string => typeof entry === "string")
 			: [],
-	};
+	}, file.rel);
 }
 
 async function transcribeOne(
@@ -311,13 +328,13 @@ async function transcribeOne(
 
 // ─── shared reads and prefetch ──────────────────────────────────────────────
 
-/** Reads currently in flight, keyed by cache dir, content hash and rel path —
- *  a sweep that starts while a prefetch of the same file runs joins its read
- *  instead of starting a second one. */
+/** Reads currently in flight, keyed by cache dir and content hash — a sweep
+ *  that starts while a prefetch of the same file runs joins its read instead
+ *  of starting a second one, whatever root each names the file from. */
 const inFlightReads = new Map<string, Promise<Transcript>>();
 
 function readKey(cacheDir: string, file: SweepFile): string {
-	return `${cacheDir}\0${file.hash}\0${file.rel}`;
+	return `${cacheDir}\0${file.hash}`;
 }
 
 /** transcribeOne with one shared read per file: the first caller starts it,
@@ -336,10 +353,13 @@ function transcribeShared(
 	// A joined read stopped by its own caller (a stopped browse run) is not
 	// this caller's failure: read again (the entry is gone once it settled).
 	if (inFlight) {
-		return inFlight.catch((error: unknown) => {
-			if (signal?.aborted) throw error;
-			return transcribeShared(file, describe, signal, activity, cacheDir, hasReader);
-		});
+		return inFlight.then(
+			(transcript) => relabel(transcript, file.rel),
+			(error: unknown) => {
+				if (signal?.aborted) throw error;
+				return transcribeShared(file, describe, signal, activity, cacheDir, hasReader);
+			},
+		);
 	}
 	const read = transcribeOne(file, describe, signal, activity, cacheDir, hasReader).finally(() => {
 		inFlightReads.delete(key);

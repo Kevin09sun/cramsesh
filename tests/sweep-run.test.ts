@@ -979,6 +979,41 @@ describe("runSweep", () => {
 		assert.deepEqual(outcome.coverage, baselineOutcome.coverage, "prefetch does not change the outcome");
 	});
 
+	it("a file read ahead from the test folder is reused when the sweep runs on its download subfolder", async () => {
+		const abs = write("pulled/2026-12-14/leaf.png", "fake leaf image bytes");
+		const sub = path.join(folder, "pulled", "2026-12-14");
+		const record = testStore.create("Subfolder sweep", sub);
+
+		let describeCalls = 0;
+		const describe = async (): Promise<string> => {
+			describeCalls++;
+			return "A labelled leaf.";
+		};
+		// The browse prefetch names the file from the test's own folder.
+		await prefetchTranscript(record.id, folder, abs, { engines: {}, describe });
+		assert.equal(describeCalls, 1);
+
+		describeCalls = 0;
+		let markers: string[] = [];
+		const outcome = await runSweep(
+			record.id,
+			"initial",
+			deps(
+				{
+					extract: async (chunk) => {
+						markers = markersIn(chunk);
+						return { candidates: [{ kind: "fact", category: "labeled diagram", text: "Leaf", source: "leaf.png", evidence: "label" }], markersSeen: markers };
+					},
+					merge: mergeStub([{ sections: [section("Biology", [["Leaf", "leaf.png"]])], leftOut: [] }]),
+				},
+				{ describe },
+			),
+		);
+		assert.equal(outcome.ok, true);
+		assert.equal(describeCalls, 0, "the sweep reused the read from browsing");
+		assert.deepEqual(markers, ["leaf.png"], "the reused transcript carries the sweep's own name for the file");
+	});
+
 	it("a sweep racing a prefetch of the same file shares one read", async () => {
 		const abs = write("book.png", "fake image bytes for the race");
 		const record = testStore.create("Shared read", folder);

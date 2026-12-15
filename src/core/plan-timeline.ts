@@ -45,6 +45,8 @@ export interface TimelineJob {
 	status: "running" | "done" | "failed";
 	error?: string;
 	model?: string;
+	/** The thinking level the job's model ran at, when recorded. */
+	thinking?: string;
 	steps?: number;
 	tokens?: { input: number; output: number; cacheRead: number };
 	cost: number | null;
@@ -121,6 +123,7 @@ function jobBase(job: JobRecord, costOf: TimelineInput["costOf"]) {
 		status: job.status === "running" ? ("running" as const) : failed ? ("failed" as const) : ("done" as const),
 		...(failed ? { error: result.error ?? job.error ?? job.status } : {}),
 		...(usage ? { model: usage.model, steps: usage.steps } : {}),
+		...(usage?.thinkingLevel ? { thinking: usage.thinkingLevel } : {}),
 		...(usage
 			? {
 					tokens: {

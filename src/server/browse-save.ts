@@ -140,7 +140,9 @@ export function isFileAddress(url: URL | string): boolean {
 	if (!parsed) return false;
 	if (exportUrlFor(parsed.href) !== parsed.href) return true;
 	if (CANVAS_FILE.test(parsed.pathname)) return true;
-	if (/\/attachment\/\d+\//.test(parsed.pathname)) return true;
+	// A Schoology attachment, but not its viewer page (/attachment/<id>/docviewer),
+	// which an item page embeds next to the file's own link.
+	if (/\/attachment\/\d+\//.test(parsed.pathname)) return !/\/attachment\/\d+\/docviewer\/?$/i.test(parsed.pathname);
 	let last = "";
 	try {
 		last = decodeURIComponent(parsed.pathname.split("/").pop() ?? "");
