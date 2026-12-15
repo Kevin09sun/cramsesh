@@ -18,6 +18,7 @@ after(() => fs.rmSync(testData, { recursive: true, force: true }));
 const { agentBrowser, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
 const { folderLinkKind, isFileAddress, fileDownloadUrl, withoutFragment } = await import("../src/server/browse-save.ts");
 const { setBrowserDriverForTests, setBrowserConnectionForTests, resetBrowserForTests } = await import("../src/server/browser-session.ts");
+const { BrowseRefusal } = await import("../src/core/browse-agent.ts");
 
 const PDF = Buffer.from("%PDF-1.4\n% fake\n");
 const SITE = "https://school.example";
@@ -66,8 +67,8 @@ test("file addresses: by extension, attachments, Google; pages are not files", (
 interface FakeLink {
 	href: string;
 	text: string;
-	/** Put the link inside site chrome (a menu or breadcrumbs). */
-	inside?: "nav" | "breadcrumb";
+	/** Put the link inside site chrome (a menu, breadcrumbs, or Schoology's Prev/Next toolbar). */
+	inside?: "nav" | "breadcrumb" | "toolbar";
 }
 
 class FolderFake implements CdpConnection {
@@ -148,7 +149,13 @@ class FolderFake implements CdpConnection {
 				return { body: bytes.toString("base64"), base64Encoded: true };
 			}
 			case "DOM.getDocument":
-				return { root: this.documentFor(this.sessionDoc.get(sessionId ?? "") ?? "") };
+				return { root: this.documentFor(this.sessionDoc.get(sessionId ?? "") ?? (this.sessionTarget.get(sessionId ?? "") === "main" ? this.mainUrl : "")) };
+			case "Accessibility.getFullAXTree": {
+				// The agent's own tab: the main page's links, numbered like its DOM.
+				const page = this.pages.get(this.mainUrl) ?? { title: "", links: [] };
+				const links = page.links.map((link, index) => ({ nodeId: `l${index}`, parentId: "root", role: { value: "link" }, name: { value: link.text }, backendDOMNodeId: 1000 + index, childIds: [] }));
+				return { nodes: [{ nodeId: "root", role: { value: "RootWebArea" }, name: { value: page.title }, childIds: links.map((node) => node.nodeId) }, ...links] };
+			}
 			case "Page.addScriptToEvaluateOnNewDocument":
 				return { identifier: "script-1" };
 			case "Browser.getWindowForTarget":
@@ -165,10 +172,11 @@ class FolderFake implements CdpConnection {
 
 	private documentFor(url: string): Record<string, unknown> {
 		const page = this.pages.get(url) ?? { title: "", links: [] };
-		const anchor = (link: FakeLink) => ({ nodeType: 1, nodeName: "A", attributes: ["href", link.href], children: [{ nodeType: 3, nodeName: "#text", nodeValue: link.text }] });
+		const anchor = (link: FakeLink) => ({ nodeType: 1, nodeName: "A", backendNodeId: 1000 + page.links.indexOf(link), attributes: ["href", link.href], children: [{ nodeType: 3, nodeName: "#text", nodeValue: link.text }] });
 		const content = page.links.filter((link) => !link.inside).map(anchor);
 		const menu = page.links.filter((link) => link.inside === "nav").map(anchor);
 		const crumbs = page.links.filter((link) => link.inside === "breadcrumb").map(anchor);
+		const pager = page.links.filter((link) => link.inside === "toolbar").map(anchor);
 		return {
 			nodeType: 9,
 			nodeName: "#document",
@@ -186,6 +194,7 @@ class FolderFake implements CdpConnection {
 						children: [
 							{ nodeType: 1, nodeName: "NAV", attributes: [], children: menu },
 							{ nodeType: 1, nodeName: "DIV", attributes: ["class", "folder-breadcrumbs"], children: crumbs },
+							{ nodeType: 1, nodeName: "DIV", attributes: ["class", "course-material-navigator"], children: [{ nodeType: 1, nodeName: "DIV", attributes: ["class", "navigator-buttons"], children: pager }] },
 							{ nodeType: 1, nodeName: "DIV", attributes: ["id", "main"], children: content },
 						],
 					},
@@ -241,6 +250,7 @@ function chapter(): FolderFake {
 		links: [
 			{ href: folder(1), text: "Materials", inside: "breadcrumb" },
 			{ href: folder(99), text: "Other chapter", inside: "nav" },
+			{ href: folder(98), text: "Next", inside: "toolbar" },
 			{ href: folder(11), text: "3.1" },
 			{ href: item(100), text: "3.1 textbook" },
 			{ href: `${item(100)}#comments`, text: "Comments" },
@@ -250,6 +260,7 @@ function chapter(): FolderFake {
 	fake.pages.set(folder(11), { title: "3.1", links: [{ href: folder(10), text: "Chapter 3", inside: "breadcrumb" }, { href: item(101), text: "3.1 answers" }, { href: folder(13), text: "Extra" }] });
 	fake.pages.set(folder(13), { title: "Extra", links: [{ href: item(103), text: "Extra practice" }, { href: folder(14), text: "Deeper" }] });
 	fake.pages.set(folder(14), { title: "Deeper", links: [{ href: item(104), text: "Too deep" }] });
+	fake.pages.set(folder(98), { title: "Chapter 4", links: [{ href: item(105), text: "Next chapter's notes" }] });
 	fake.pages.set(item(100), { title: "3.1 textbook", links: [{ href: attachment(200), text: "phys12_c03_3_1.pdf" }, { href: attachment(999), text: "Syllabus.pdf", inside: "nav" }] });
 	fake.pages.set(item(101), { title: "3.1 answers", links: [{ href: attachment(201), text: "3.1 Answers.pdf" }] });
 	fake.pages.set(item(103), { title: "Extra practice", links: [{ href: attachment(203), text: "extra.pdf" }] });
@@ -272,9 +283,41 @@ test("saveFolder saves every file two levels down, in one call, skipping menus a
 		const read = new Set(fake.pagesRead);
 		assert.ok(!read.has(`${SITE}/course/1/materials?f=1`), "breadcrumbs are not followed up");
 		assert.ok(!read.has(`${SITE}/course/1/materials?f=99`), "menu links are not followed");
+		assert.ok(!read.has(`${SITE}/course/1/materials?f=98`), "Prev/Next to the neighbouring folder is not followed");
 		assert.ok(!read.has(`${SITE}/course/1/materials?f=14`), "three levels down is too deep");
 		assert.equal(fake.pagesRead.filter((url) => url.endsWith("/gp/100")).length, 1, "an item linked twice is read once");
 		assert.ok(!fake.sent.some((entry) => entry.method === "Runtime.enable"));
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a folder page's view lists what is inside its folders, numbered after the page, without menus or Prev/Next", async () => {
+	const fake = chapter();
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(fake, dir);
+	try {
+		const snap = await browser.snapshot();
+		const peeks = await browser.peekFolders();
+		assert.deepEqual(peeks.map((peek) => peek.folder), ["3.1"], "only the page's own subfolder; not the menu, breadcrumbs or Next");
+		const items = peeks[0]!.items;
+		assert.deepEqual(items.map((item) => [item.role, item.name]), [["link", "3.1 answers"], ["folder", "Extra"]], "the breadcrumb back up is left out");
+		const first = Math.max(...snap.elements.map((element) => element.ref)) + 1;
+		assert.deepEqual(items.map((item) => item.ref), [first, first + 1]);
+		assert.ok(!fake.pagesRead.some((url) => url.endsWith("f=13")), "one level down only");
+
+		const saved = await browser.saveFile(first);
+		assert.deepEqual(saved.map((item) => item.name), ["f201.pdf"], "a listed item is saved without opening its folder");
+
+		const readsBefore = fake.pagesRead.filter((url) => url.endsWith("f=11")).length;
+		await browser.snapshot();
+		const again = await browser.peekFolders();
+		assert.deepEqual(again[0]!.items.map((item) => item.name), ["3.1 answers", "Extra"]);
+		assert.equal(fake.pagesRead.filter((url) => url.endsWith("f=11")).length, readsBefore, "a folder is read once per run");
+
+		await browser.snapshot();
+		await assert.rejects(browser.saveFile(first + 5), BrowseRefusal, "numbers past the list are refused");
 	} finally {
 		await browser.end();
 		fs.rmSync(dir, { recursive: true, force: true });

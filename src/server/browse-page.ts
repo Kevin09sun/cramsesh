@@ -24,6 +24,7 @@ import {
 	BrowseRefusal,
 	BrowseStopped,
 	type AgentBrowser,
+	type FolderPeek,
 	type FolderSave,
 	type PageCapture,
 	type PageElement,
@@ -123,10 +124,19 @@ const PAGE_LINKS_SETTLE_MS = 4_000;
 const PAGE_LINKS_POLL_MS = 500;
 /** Hidden pages a folder save reads at once, and files it saves at once. */
 const PARALLEL_PAGES = 3;
+/** Folders on a page read for the agent's view: how many, how many at once,
+ *  how long the view waits (slower ones finish for later views), and how many
+ *  items it lists. */
+const PEEK_FOLDERS = 12;
+const PARALLEL_PEEKS = 4;
+const PEEK_WAIT_MS = 8_000;
+const PEEK_ITEMS = 120;
 const PARALLEL_SAVES = 3;
 /** Page parts whose links are site navigation, not content. */
 const CHROME_TAGS = new Set(["nav", "header", "footer", "aside"]);
-const CHROME_ROLES = new Set(["navigation", "banner", "contentinfo"]);
+const CHROME_ROLES = new Set(["navigation", "banner", "contentinfo", "toolbar", "menu", "menubar"]);
+/** Words in an id or class that mark site navigation rather than content. */
+const CHROME_MARKS = ["breadcrumb", "toolbar", "navigator", "navbtn", "dropdown"];
 
 interface DomTreeNode {
 	nodeType?: number;
@@ -142,8 +152,9 @@ interface DomTreeNode {
 
 /**
  * A loaded page's address, title and content links, read from the DOM (no
- * page script runs). Links inside menus, headers, footers, side panels and
- * breadcrumbs are left out: they lead around the site, not into the folder.
+ * page script runs). Links inside menus, headers, footers, side panels,
+ * breadcrumbs, toolbars (Schoology's Prev/Next/Up) and dropdowns (its list of
+ * every folder) are left out: they lead around the site, not into the folder.
  */
 async function readContentLinks(conn: CdpConnection, sessionId: string): Promise<{ url: string; title: string; links: Array<{ href: string; text: string }> }> {
 	const { root } = await conn.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId) as { root?: DomTreeNode };
@@ -162,7 +173,7 @@ async function readContentLinks(conn: CdpConnection, sessionId: string): Promise
 		const tag = (node.nodeName ?? "").toLowerCase();
 		const a = attrs(node);
 		const marks = `${a.id ?? ""} ${a.class ?? ""}`.toLowerCase();
-		const chrome = inChrome || CHROME_TAGS.has(tag) || CHROME_ROLES.has((a.role ?? "").toLowerCase()) || marks.includes("breadcrumb");
+		const chrome = inChrome || CHROME_TAGS.has(tag) || CHROME_ROLES.has((a.role ?? "").toLowerCase()) || CHROME_MARKS.some((mark) => marks.includes(mark));
 		if (tag === "title" && !title) title = textOf(node).replace(/\s+/g, " ").trim();
 		if (tag === "a" && a.href && !chrome) {
 			try {
@@ -1259,6 +1270,12 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	/** ref → backendNodeId, valid until the next snapshot. */
 	const refs = new Map<number, number>();
 	const byRef = new Map<number, PageElement>();
+	/** Items inside the latest snapshot's folders (no element on the page) → their folder's name. */
+	const insideRefs = new Map<number, string>();
+	/** Folder pages read for the view this run, by address: a revisit costs nothing. */
+	const folderReads = new Map<string, Promise<PageLinks | null>>();
+	let peeksRunning = 0;
+	const peekQueue: Array<() => void> = [];
 	/** The page the latest snapshot read (for rules that depend on the page). */
 	let snapshotUrl = "";
 	/** sessionId → identifier of the installed blocker script. */
@@ -1396,6 +1413,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 
 		refs.clear();
 		byRef.clear();
+		insideRefs.clear();
 		snapshotUrl = location.url;
 		const elementsRead = domRead
 			.then((dom) => collectElements(tab.conn, tab.sessionId, tree, location.url, refs, byRef, dom?.index ?? null))
@@ -1442,6 +1460,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	}
 
 	async function click(ref: number): Promise<string> {
+		// An item inside a folder isn't on the page: going there is opening its address.
+		const inside = insideRefs.has(ref) ? byRef.get(ref)?.href : undefined;
+		if (inside) return open(inside);
 		await waitForWheel();
 		const backendNodeId = refs.get(ref);
 		const element = byRef.get(ref);
@@ -1697,6 +1718,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		try {
 			saveTarget = save;
 			stagingDir = null;
+			folderReads.clear();
 			await browserDriver().open();
 			browserDriver().setController("agent");
 			setAgentState({ chatId, goal, activity: "Starting", waitingFor: null });
@@ -2095,12 +2117,13 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		await waitForWheel();
 		requireSaveTarget();
 		const element = byRef.get(ref);
-		const backendNodeId = refs.get(ref);
-		if (element === undefined || backendNodeId === undefined) {
+		const folder = insideRefs.get(ref);
+		if (element === undefined || (refs.get(ref) === undefined && folder === undefined)) {
 			throw new BrowseRefusal("That number isn't on the latest snapshot; take a new snapshot.");
 		}
 		const href = element.href;
 		if (!href) throw new BrowseRefusal("That item isn't a file link.");
+		if (folder !== undefined) return saveLink(href, element.name, folder, true);
 		const tab = await requireSession();
 		const sourceLocation = await readLocation(tab.conn, tab.sessionId);
 		return saveLink(href, element.name, sourceLocation.title, true);
@@ -2343,6 +2366,101 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		}
 	}
 
+	/** One folder page read for the view, at most PARALLEL_PEEKS at a time, once per run. */
+	function readFolderOnce(url: string): Promise<PageLinks | null> {
+		const known = folderReads.get(url);
+		if (known) return known;
+		const read = (async () => {
+			if (peeksRunning >= PARALLEL_PEEKS) await new Promise<void>((resolve) => peekQueue.push(resolve));
+			peeksRunning++;
+			try {
+				return await readPageLinks(url);
+			} catch {
+				return null;
+			} finally {
+				peeksRunning--;
+				peekQueue.shift()?.();
+			}
+		})();
+		folderReads.set(url, read);
+		// A failed read may be tried again by a later view.
+		void read.then((links) => { if (!links) folderReads.delete(url); });
+		return read;
+	}
+
+	/**
+	 * What is inside the folders the latest snapshot's page links to, read in
+	 * hidden tabs (each read passes the same checks as the agent's own
+	 * navigation). Only the page's content links count, never its menu or
+	 * breadcrumbs. Items get numbers after the page's own; a folder not read
+	 * within PEEK_WAIT_MS is listed as unread and finishes for a later view.
+	 */
+	async function peekFolders(): Promise<FolderPeek[]> {
+		const pageUrl = withoutFragment(snapshotUrl);
+		if (!pageUrl || isGoogleSignInPage(pageUrl)) return [];
+		const linksFolder = [...byRef.values()].some((element) => element.href && folderLinkKind(withoutFragment(element.href), pageUrl) === "subfolder");
+		if (!linksFolder) return [];
+		const stopped = stoppedReason();
+		if (stopped) throw stopped;
+		const tab = await requireSession();
+		const content = await readContentLinks(tab.conn, tab.sessionId).catch(() => null);
+		if (!content || withoutFragment(content.url || pageUrl) !== pageUrl) return [];
+		const folders = new Map<string, string>();
+		for (const link of content.links) {
+			const href = withoutFragment(link.href);
+			if (href !== pageUrl && !folders.has(href) && folderLinkKind(href, pageUrl) === "subfolder") folders.set(href, link.text.trim());
+		}
+		const wanted = [...folders].slice(0, PEEK_FOLDERS);
+		if (wanted.length === 0) return [];
+
+		const settled = new Map<string, PageLinks | null>();
+		const reads = wanted.map(([href]) => readFolderOnce(href).then((links) => { settled.set(href, links); }));
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		await Promise.race([
+			Promise.all(reads),
+			new Promise<void>((resolve) => { timer = setTimeout(resolve, PEEK_WAIT_MS); }),
+		]);
+		clearTimeout(timer);
+		const stop = stoppedReason();
+		if (stop) throw stop;
+		// A snapshot taken meanwhile renumbered the page: these numbers would be stale.
+		if (withoutFragment(snapshotUrl) !== pageUrl) return [];
+
+		let nextRef = Math.max(0, ...byRef.keys()) + 1;
+		let listed = 0;
+		const peeks: FolderPeek[] = [];
+		for (const [href, name] of wanted) {
+			const folderName = name || href;
+			const links = settled.get(href);
+			if (!links) {
+				peeks.push({ folder: folderName, items: [], unread: true });
+				continue;
+			}
+			const items: PageElement[] = [];
+			const seen = new Set<string>();
+			for (const link of links.links) {
+				if (listed >= PEEK_ITEMS) break;
+				const target = withoutFragment(link.href);
+				const kind = folderLinkKind(target, withoutFragment(links.url));
+				if (!kind || seen.has(target) || target === pageUrl || folders.has(target)) continue;
+				seen.add(target);
+				const element: PageElement = {
+					ref: nextRef++,
+					role: kind === "subfolder" ? "folder" : "link",
+					name: link.text.trim() || target,
+					href: target,
+					...(kind === "file" ? { download: true } : {}),
+				};
+				byRef.set(element.ref, element);
+				insideRefs.set(element.ref, folderName);
+				items.push(element);
+				listed++;
+			}
+			peeks.push({ folder: folderName, items });
+		}
+		return peeks;
+	}
+
 	/**
 	 * Save every file in a folder: the folder `ref` links to, or the page now
 	 * open. Subfolders are followed FOLDER_DEPTH levels down; item pages (a
@@ -2355,7 +2473,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		let start: string;
 		if (ref !== undefined) {
 			const element = byRef.get(ref);
-			if (element === undefined || !refs.has(ref)) throw new BrowseRefusal("That number isn't on the latest snapshot; take a new snapshot.");
+			if (element === undefined || (!refs.has(ref) && !insideRefs.has(ref))) throw new BrowseRefusal("That number isn't on the latest snapshot; take a new snapshot.");
 			if (!element.href) throw new BrowseRefusal("That item isn't a folder link.");
 			start = element.href;
 		} else {
@@ -2590,5 +2708,5 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return { kind: "problems", name: finalName, path: mdPath, source: location.url };
 	}
 
-	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveFolder, capturePages, saveProblems };
+	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveFolder, peekFolders, capturePages, saveProblems };
 }
