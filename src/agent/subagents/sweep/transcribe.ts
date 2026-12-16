@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { walkFiles } from "../../tools/fs-shared.ts";
 import { getHeadless } from "../headless.ts";
 import { pdfExtract, pdfInfo, type PdfPageInfo } from "../pdf-ops.ts";
-import { docxContent, mimeForImage, pptxSlides } from "./office.ts";
+import { docxContent, mimeForImage, odtContent, pptxSlides, type OfficeImage } from "./office.ts";
 
 /**
  * Test-material sweep, stage 1 (Task 4): enumerate a learner's materials
@@ -25,6 +25,7 @@ export const SWEEP_EXTENSIONS: ReadonlySet<string> = new Set([
 	".pdf",
 	".pptx",
 	".docx",
+	".odt",
 	...TEXT_EXTENSIONS,
 	...IMAGE_EXTENSIONS,
 ]);
@@ -284,10 +285,14 @@ async function transcribePptx(file: SweepFile, deps: TranscribeDeps): Promise<Tr
 	}
 }
 
-async function transcribeDocx(file: SweepFile, deps: TranscribeDeps): Promise<Transcript> {
+async function transcribeDocument(
+	file: SweepFile,
+	deps: TranscribeDeps,
+	read: (bytes: Uint8Array) => Promise<{ markdown: string; images: OfficeImage[] }>,
+): Promise<Transcript> {
 	const unreadable: string[] = [];
 	try {
-		const content = await docxContent(await fs.readFile(file.abs));
+		const content = await read(await fs.readFile(file.abs));
 		const parts = [marker(file.rel)];
 		if (content.markdown) parts.push(content.markdown);
 		let described = 0;
@@ -365,7 +370,9 @@ export async function transcribeFile(file: SweepFile, deps: TranscribeDeps): Pro
 		case ".pptx":
 			return transcribePptx(file, deps);
 		case ".docx":
-			return transcribeDocx(file, deps);
+			return transcribeDocument(file, deps, docxContent);
+		case ".odt":
+			return transcribeDocument(file, deps, odtContent);
 		default:
 			if (IMAGE_EXTENSIONS.has(file.ext.toLowerCase())) return transcribeImage(file, deps);
 			if (TEXT_EXTENSIONS.has(file.ext.toLowerCase())) return transcribeText(file);

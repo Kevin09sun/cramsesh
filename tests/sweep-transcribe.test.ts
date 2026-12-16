@@ -1,6 +1,6 @@
 /**
  * Task 4 — enumerate + transcribe. Fixtures are built in a temp dir per test:
- * PDFs from the tiny-pdf helper, pptx/docx as JSZip archives. Vision is the
+ * PDFs from the tiny-pdf helper, pptx/docx/odt as JSZip archives. Vision is the
  * injected `describe` stub; the renderer is the headlessOverride seam.
  */
 import assert from "node:assert/strict";
@@ -185,6 +185,37 @@ async function pptxBytes(specs: PptxSlideSpec[], opts: { listed?: number[] } = {
 	return new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
 }
 
+async function odtBytes(): Promise<Uint8Array> {
+	const zip = new JSZip();
+	zip.file("mimetype", "application/vnd.oasis.opendocument.text");
+	zip.file(
+		"content.xml",
+		`<?xml version="1.0" encoding="UTF-8"?>
+		<office:document-content
+			xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+			xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+			xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+			xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+			xmlns:xlink="http://www.w3.org/1999/xlink">
+			<office:body><office:text>
+				<text:h text:outline-level="1">Cell Biology</text:h>
+				<text:p>Cells are the <text:span>unit</text:span> of life.<text:s text:c="2"/>Review it.</text:p>
+				<text:list><text:list-item><text:p>Mitochondria</text:p></text:list-item>
+					<text:list-item><text:p>Ribosomes</text:p></text:list-item></text:list>
+				<table:table>
+					<table:table-row><table:table-cell><text:p>Organelle</text:p></table:table-cell>
+						<table:table-cell><text:p>Job</text:p></table:table-cell></table:table-row>
+					<table:table-row><table:table-cell><text:p>Nucleus</text:p></table:table-cell>
+						<table:table-cell><text:p>Holds DNA</text:p></table:table-cell></table:table-row>
+				</table:table>
+				<text:p><draw:frame><draw:image xlink:href="Pictures/diagram.png"/></draw:frame></text:p>
+			</office:text></office:body>
+		</office:document-content>`,
+	);
+	zip.file("Pictures/diagram.png", ONE_PX_PNG);
+	return new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
+}
+
 async function docxBytes(imageCount = 1): Promise<Uint8Array> {
 	const zip = new JSZip();
 	const drawings = Array.from({ length: imageCount }, (_, index) => index + 1)
@@ -254,12 +285,13 @@ describe("enumerateFolder", () => {
 		make("notes.md", "# Notes\n");
 		make("sub/ch1.txt", "chapter one");
 		make("image.png", ONE_PX_PNG);
+		make("outline.odt", await odtBytes());
 		make("data.bin", Buffer.from([0, 1, 2, 3]));
 
 		const { files, unsupported, timedOut } = await enumerateFolder(root);
 		assert.deepEqual(
 			files.map((f) => f.rel),
-			["a.pdf", "image.png", "notes.md", "sub/ch1.txt"],
+			["a.pdf", "image.png", "notes.md", "outline.odt", "sub/ch1.txt"],
 		);
 		assert.deepEqual(unsupported, ["data.bin"]);
 		assert.equal(timedOut, false);
@@ -616,6 +648,30 @@ describe("transcribeFile — office", () => {
 		assert.deepEqual(transcript.unreadable, ["dup.docx (vision failed)"]);
 		assert.match(transcript.markdown, /Cells are the unit of life\./);
 		assert.equal(transcript.visionPages, 0);
+	});
+
+	it("odt headings, lists and tables become markdown", async () => {
+		const odt = make("biology.odt", await odtBytes());
+		const calls: Array<{ images: Array<{ png: Buffer; mime: string }> }> = [];
+		const describeStub: Describe = async (images) => {
+			calls.push({ images });
+			return "A labelled plant cell diagram.";
+		};
+
+		const transcript = await transcribeFile(sweepFile(odt, root), { describe: describeStub });
+
+		assert.match(transcript.markdown, /<!-- source: biology\.odt -->/);
+		assert.match(transcript.markdown, /^# Cell Biology$/m);
+		assert.match(transcript.markdown, /Cells are the unit of life\. {2}Review it\./);
+		assert.match(transcript.markdown, /^- Mitochondria$/m);
+		assert.match(transcript.markdown, /^- Ribosomes$/m);
+		assert.match(transcript.markdown, /\| Organelle \| Job \|/);
+		assert.match(transcript.markdown, /\| Nucleus \| Holds DNA \|/);
+		assert.equal(calls.length, 1, "the referenced picture is described");
+		assert.equal(calls[0]!.images[0]!.mime, "image/png");
+		assert.match(transcript.markdown, /A labelled plant cell diagram\./);
+		assert.equal(transcript.pages, 1);
+		assert.deepEqual(transcript.unreadable, []);
 	});
 
 	it("corrupt pptx -> unreadable with reason, no throw", async () => {
