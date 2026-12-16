@@ -224,7 +224,7 @@ const TEXT_BLOCK_ROLES = new Set([
 const CHROME_AX_ROLES = new Set(["navigation", "banner", "contentinfo", "complementary"]);
 
 /** A file link (by extension), or a /download path. */
-const FILE_PATH = /\.(?:pdf|docx?|pptx?|ppt|xlsx?|xls|zip)(?:$|[?#])/i;
+const FILE_PATH = /\.(?:pdf|docx?|pptx?|ppt|xlsx?|xls|odt|zip)(?:$|[?#])/i;
 const DOWNLOAD_PATH = /\/download(?:\/|$|\?|#)/i;
 
 // ─── Small helpers ──────────────────────────────────────────────────────────

@@ -10,7 +10,9 @@ import TurndownService from "turndown";
  * order from presentation.xml, text from `a:t` runs, notes and embedded
  * images from the slide relationships); Word goes through mammoth, whose
  * HTML is converted to Markdown with turndown (already a dependency).
- * No external install — nothing here shells out.
+ * OpenDocument text (.odt) is the same ZIP + XML shape, read directly from
+ * content.xml: headings, paragraphs, list items and tables, plus the
+ * pictures they reference. No external install — nothing here shells out.
  */
 
 export interface OfficeImage {
@@ -193,4 +195,105 @@ export async function docxContent(bytes: Uint8Array): Promise<{ markdown: string
 	);
 	const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 	return { markdown: turndown.turndown(converted.value).trim(), images };
+}
+// ─── OpenDocument text (.odt) ──────────────────────────────────────────────
+
+/** Inline ODF text: whitespace elements expanded, every markup tag dropped.
+ *  Entities are decoded last, so text that looks like markup stays text. */
+function odtInline(fragment: string): string {
+	return decodeXml(
+		fragment
+			.replace(/<text:s\b[^>]*\/>/g, (tag) => " ".repeat(Math.max(1, Number(attr(tag, "text:c") ?? 1))))
+			.replace(/<text:tab\b[^>]*\/>/g, "\t")
+			.replace(/<text:line-break\b[^>]*\/>/g, "\n")
+			.replace(/<[^>]+>/g, ""),
+	);
+}
+
+/** One table cell as one line: its paragraphs joined by a space. */
+function odtCellText(xml: string): string {
+	const paragraphs: string[] = [];
+	for (const match of xml.matchAll(/<text:(?:h|p)\b[^>]*>([\s\S]*?)<\/text:(?:h|p)>/g)) {
+		paragraphs.push(odtInline(match[1]!));
+	}
+	const text = paragraphs.length ? paragraphs.join(" ") : odtInline(xml);
+	return text.replace(/\s+/g, " ").trim();
+}
+
+/** A Markdown table: the first row is the header row. */
+function odtTableMarkdown(table: string): string {
+	const rows: string[][] = [];
+	for (const row of table.matchAll(/<table:table-row\b[^>]*>([\s\S]*?)<\/table:table-row>/g)) {
+		const cells: string[] = [];
+		for (const cell of row[1]!.matchAll(/<table:table-cell\b[^>]*>([\s\S]*?)<\/table:table-cell>/g)) {
+			cells.push(odtCellText(cell[1]!));
+		}
+		if (cells.some((cell) => cell.length > 0)) rows.push(cells);
+	}
+	if (!rows.length) return "";
+	const width = Math.max(...rows.map((row) => row.length));
+	const line = (cells: string[]): string =>
+		`| ${Array.from({ length: width }, (_, index) => cells[index] ?? "").join(" | ")} |`;
+	return [line(rows[0]!), `| ${Array.from({ length: width }, () => "---").join(" | ")} |`, ...rows.slice(1).map(line)].join("\n");
+}
+
+/** The office:text body as Markdown: headings, paragraphs, list items and
+ *  tables, in document order. Footnote and comment bodies nest paragraphs
+ *  inside a paragraph and are dropped so the host paragraph stays whole. */
+function odtMarkdown(body: string): string {
+	const clean = body
+		.replace(/<text:note\b[\s\S]*?<\/text:note>/g, "")
+		.replace(/<office:annotation\b[\s\S]*?<\/office:annotation>/g, "");
+	// Tables are masked as their own paragraph so document order survives.
+	const tables: string[] = [];
+	const withoutTables = clean.replace(/<table:table\b[^>]*>[\s\S]*?<\/table:table>/g, (table) => {
+		const markdown = odtTableMarkdown(table);
+		if (!markdown) return "";
+		tables.push(markdown);
+		return `<text:p>\u0000TABLE${tables.length - 1}\u0000</text:p>`;
+	});
+	const listRanges: Array<[number, number]> = [];
+	for (const match of withoutTables.matchAll(/<text:list\b[^>]*>[\s\S]*?<\/text:list>/g)) {
+		const start = match.index ?? 0;
+		listRanges.push([start, start + match[0].length]);
+	}
+	const inList = (index: number): boolean => listRanges.some(([start, end]) => index >= start && index < end);
+	const blocks: string[] = [];
+	for (const match of withoutTables.matchAll(/<text:([hp])\b([^>]*)>([\s\S]*?)<\/text:\1>/g)) {
+		const text = odtInline(match[3]!).trim();
+		if (!text) continue;
+		if (match[1] === "h") {
+			const level = Math.min(6, Math.max(1, Number(attr(match[2]!, "text:outline-level") ?? 1) || 1));
+			blocks.push(`${"#".repeat(level)} ${text}`);
+		} else if (inList(match.index ?? 0)) {
+			blocks.push(`- ${text}`);
+		} else {
+			blocks.push(text);
+		}
+	}
+	return blocks
+		.join("\n\n")
+		.replace(/\u0000TABLE(\d+)\u0000/g, (_, index: string) => tables[Number(index)] ?? "")
+		.trim();
+}
+
+export async function odtContent(bytes: Uint8Array): Promise<{ markdown: string; images: OfficeImage[] }> {
+	const zip = await JSZip.loadAsync(bytes);
+	const xml = await readPart(zip, "content.xml");
+	const body = /<office:text(?:\s[^>]*)?>([\s\S]*)<\/office:text>/.exec(xml)?.[1] ?? xml;
+	const markdown = odtMarkdown(body);
+	const referenced = new Set<string>();
+	for (const match of xml.matchAll(/(?:xlink:)?href\s*=\s*"([^"]+)"/g)) {
+		const target = match[1]!.replace(/^\.\//, "");
+		if (/^Pictures\//i.test(target)) referenced.add(target);
+	}
+	const parts = referenced.size
+		? [...referenced]
+		: Object.keys(zip.files).filter((name) => /^Pictures\/./i.test(name) && !zip.file(name)?.dir);
+	const images: OfficeImage[] = [];
+	for (const part of parts) {
+		const data = await zip.file(part)?.async("nodebuffer");
+		if (data) images.push({ data, mime: mimeForImage(part) });
+	}
+	return { markdown, images };
 }

@@ -156,7 +156,7 @@ function savedGroupOf(item: { kind: string; name: string }): (typeof SAVED_GROUP
 	const ext = dot >= 0 ? item.name.slice(dot).toLowerCase() : "";
 	if (ext === ".pdf") return "PDFs";
 	if (ext === ".ppt" || ext === ".pptx") return "Slides";
-	if (ext === ".doc" || ext === ".docx") return "Documents";
+	if (ext === ".doc" || ext === ".docx" || ext === ".odt") return "Documents";
 	if (ext === ".md" || ext === ".markdown" || ext === ".txt") return "Notes";
 	if (/^\.(png|jpe?g|gif|webp|bmp)$/.test(ext)) return "Images";
 	return "Other files";

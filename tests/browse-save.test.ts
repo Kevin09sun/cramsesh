@@ -62,6 +62,17 @@ interface FetchPlan {
 }
 
 const PDF_BYTES = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.from("% fake pdf body\n")]);
+
+/** An ODF archive's opening bytes: a stored "mimetype" part as the first ZIP
+ *  entry, then the document type (the layout every ODF producer writes). */
+function odfBytes(mime = "application/vnd.oasis.opendocument.text"): Buffer {
+	const head = Buffer.alloc(38);
+	head.writeUInt32LE(0x04034b50, 0);
+	head.writeUInt16LE(20, 4);
+	head.writeUInt16LE(8, 26); // file name length
+	head.write("mimetype", 30, "latin1");
+	return Buffer.concat([head, Buffer.from(mime, "latin1")]);
+}
 const PNG_BASE64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString("base64");
 
 const allConnections: FakeConnection[] = [];
@@ -653,6 +664,8 @@ test("disallowed extensions, a signature mismatch and an oversized file are dele
 	const cases: Array<{ name: string; bytes: Buffer; options: { maxDownloadBytes?: number } }> = [
 		{ name: "installer.exe", bytes: Buffer.from("MZ"), options: {} },
 		{ name: "fake.pdf", bytes: Buffer.from("this is really HTML"), options: {} },
+		// A ZIP that is not OpenDocument text: the mimetype says spreadsheet.
+		{ name: "not-text.odt", bytes: odfBytes("application/vnd.oasis.opendocument.spreadsheet"), options: {} },
 		{ name: "big.pdf", bytes: PDF_BYTES, options: { maxDownloadBytes: 4 } },
 	];
 	for (const entry of cases) {
@@ -678,6 +691,7 @@ test("allowed types pass extension + signature checks", async () => {
 		["guide.pdf", PDF_BYTES],
 		["slides.pptx", Buffer.from([0x50, 0x4b, 3, 4])],
 		["sheet.xlsx", Buffer.from([0x50, 0x4b, 3, 4])],
+		["biology-notes.odt", odfBytes()],
 		["photo.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
 		["photo.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xe0])],
 		["notes.txt", Buffer.from("plain text")],

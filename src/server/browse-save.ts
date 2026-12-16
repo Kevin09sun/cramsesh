@@ -22,7 +22,7 @@ export const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 
 /** Extensions the agent may save, lower-case. */
 export const ALLOWED_FILE_EXTENSIONS = new Set([
-	"pdf", "docx", "pptx", "doc", "ppt", "xlsx",
+	"pdf", "docx", "pptx", "odt", "doc", "ppt", "xlsx",
 	"png", "jpg", "jpeg", "gif", "webp",
 	"txt", "md", "csv",
 ]);
@@ -268,6 +268,14 @@ function hasAscii(bytes: Buffer, start: number, text: string): boolean {
 
 const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] as const;
 
+/** OpenDocument's first ZIP entry is an uncompressed "mimetype" part, so the
+ *  type sits in the file's opening bytes — that is what tells an .odt from
+ *  any other ZIP. */
+function hasOdfTextSignature(bytes: Buffer): boolean {
+	const head = bytes.subarray(0, 160);
+	return head.includes("mimetype") && head.includes("application/vnd.oasis.opendocument.text");
+}
+
 /** Does the file's first bytes agree with its extension? */
 function magicMatches(extension: string, bytes: Buffer): boolean {
 	switch (extension) {
@@ -277,6 +285,8 @@ function magicMatches(extension: string, bytes: Buffer): boolean {
 		case "pptx":
 		case "xlsx":
 			return hasPrefix(bytes, [0x50, 0x4b]);
+		case "odt":
+			return hasPrefix(bytes, [0x50, 0x4b]) && hasOdfTextSignature(bytes);
 		case "doc":
 		case "ppt":
 			return hasPrefix(bytes, OLE_MAGIC);
@@ -307,6 +317,7 @@ const CONTENT_TYPE_EXTENSION: Record<string, string> = {
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
 	"application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
 	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+	"application/vnd.oasis.opendocument.text": "odt",
 	"application/msword": "doc",
 	"application/vnd.ms-powerpoint": "ppt",
 	"image/png": "png",
@@ -435,7 +446,7 @@ export function validateDownloadedFile(file: string, name: string, maxBytes = MA
 	if (size > maxBytes) return { ok: false, reason: "That file is too large to save (over 50 MB)." };
 	let bytes: Buffer;
 	try {
-		bytes = readFirstBytes(file, 16);
+		bytes = readFirstBytes(file, 160);
 	} catch {
 		return { ok: false, reason: "The download couldn't be read." };
 	}
