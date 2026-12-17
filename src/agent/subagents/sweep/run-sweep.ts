@@ -53,6 +53,9 @@ export type SweepLeftOutInput = Omit<LeftOutItem, "id"> & { id?: string };
 /** The slice of the test store a sweep needs (structurally satisfied by testStore). */
 export interface SweepStore {
 	get(id: string): TestRecord | null;
+	/** The folder the sweep reads (issue #81: a browse that saved into the
+	 *  app-data fallback makes it the test's folder before the auto sweep). */
+	setFolder(id: string, folder: string): TestRecord;
 	updateSweep(id: string, patch: Partial<SweepState>): TestRecord;
 	saveSweepPlan(id: string, draft: PlanDraftSection[], leftOut: SweepLeftOutInput[]): TestRecord;
 	setPendingAdditions(
