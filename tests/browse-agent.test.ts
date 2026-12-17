@@ -368,6 +368,34 @@ describe("stage 4: saving and class maps", () => {
 		}
 	});
 
+	it("read_file logs how long fetching and reading each document took", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lh-browse-read-time-"));
+		try {
+			const { browser } = fakeBrowser({
+				async readFile() {
+					const copy = join(dir, "Practice Test.md");
+					writeFileSync(copy, "Unit 2 practice test");
+					return [{
+						kind: "file",
+						name: "Practice Test.md",
+						path: copy,
+						source: "https://school.example/a/2",
+						timing: { ms: 2_100, pageMs: 0, page: "none", fetchMs: 2_000, waitMs: 0, fallbackMs: 0 },
+					}];
+				},
+			});
+			const state = runState();
+			const tools = createBrowseTools(browser, state, { canSeeImages: false });
+			await tool(tools, "read_file").execute("a", { refs: [1] });
+			const entry = state.log.find((logged) => logged.input === JSON.stringify("Practice Test.md"));
+			assert.ok(entry, "the read has its own log line");
+			assert.equal(entry.tool, "read_file");
+			assert.match(entry.outcome, /^Opened in 2\.1 s — file fetched 2\.0 s; text read in \d+\.\d s$/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("propose_map keeps one proposal per class, refuses incomplete maps, and does not count as an action", async () => {
 		const { browser } = fakeBrowser();
 		const state = runState();

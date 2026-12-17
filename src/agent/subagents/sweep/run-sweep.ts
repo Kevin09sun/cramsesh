@@ -69,6 +69,8 @@ export interface SweepStageOverrides {
 	enumerate?: typeof enumerateFolder;
 	extract?: typeof extractCandidates;
 	merge?: typeof mergeCandidates;
+	/** Per-file read limit in ms (default FILE_READ_LIMIT_MS). */
+	readLimitMs?: number;
 }
 
 export interface SweepDeps {
@@ -103,6 +105,11 @@ const EXTRACT_CONCURRENCY = 12;
  *  vision pool (12 process-wide, see vision-slots.ts), so picture-heavy files
  *  read side by side instead of queueing three at a time. */
 const TRANSCRIBE_FILE_CONCURRENCY = 8;
+/** Longest the sweep waits for one file's read before listing it unreadable
+ *  and building the plan from the rest. A read that never ends once kept a
+ *  plan on "Reading your materials" for good (2026-12-17); the longest real
+ *  read on record is about two minutes. */
+const FILE_READ_LIMIT_MS = 10 * 60_000;
 const FOLDER_TIMEOUT_ENTRY = "(folder listing timed out — some files may be missing)";
 /** Files named as an outline; when there are none, the next best guides. */
 const OUTLINE_FILE = /outline/i;
@@ -387,10 +394,41 @@ function transcribeShared(
 		);
 	}
 	const read = transcribeOne(file, describe, signal, activity, cacheDir, hasReader).finally(() => {
-		inFlightReads.delete(key);
+		if (inFlightReads.get(key) === read) inFlightReads.delete(key);
 	});
 	inFlightReads.set(key, read);
 	return read;
+}
+
+/** transcribeShared, but a read still running after `limitMs` stops being
+ *  waited for: the file is listed unreadable and its read is forgotten, so
+ *  the next sweep starts a fresh one instead of joining it. A read that does
+ *  finish later still fills the cache. */
+async function transcribeWithin(
+	file: SweepFile,
+	describe: Describe,
+	signal: AbortSignal | undefined,
+	activity: (line: string) => void,
+	cacheDir: string,
+	hasReader: boolean,
+	limitMs: number,
+): Promise<Transcript> {
+	const read = transcribeShared(file, describe, signal, activity, cacheDir, hasReader);
+	const key = readKey(cacheDir, file);
+	const shared = inFlightReads.get(key);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), limitMs);
+	});
+	try {
+		const transcript = await Promise.race([read, late]);
+		if (transcript) return transcript;
+	} finally {
+		clearTimeout(timer);
+	}
+	read.catch(() => {});
+	if (shared && inFlightReads.get(key) === shared) inFlightReads.delete(key);
+	return { rel: file.rel, markdown: "", pages: 0, visionPages: 0, unreadable: [`${file.rel} (took too long to read)`] };
 }
 
 /** Read one file into a test's sweep cache ahead of its sweep (the browsing
@@ -829,7 +867,15 @@ export async function runSweep(
 		const transcripts = await mapLimit(changed, TRANSCRIBE_FILE_CONCURRENCY, async (file, index) => {
 			throwIfAborted(deps.signal);
 			const started = Date.now();
-			const transcript = await transcribeShared(file, describe, deps.signal, activity, cacheDir, hasReader);
+			const transcript = await transcribeWithin(
+				file,
+				describe,
+				deps.signal,
+				activity,
+				cacheDir,
+				hasReader,
+				deps.stages?.readLimitMs ?? FILE_READ_LIMIT_MS,
+			);
 			logTiming(testId, { event: "read", file: file.rel, during: "sweep", seconds: secondsSince(started) });
 			const extraction = takeExtraction(transcript, file.hash);
 			extraction.catch(() => {});

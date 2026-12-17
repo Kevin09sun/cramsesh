@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import type { CdpConnection, CdpParams, CdpResult } from "../src/server/cdp-client.ts";
+import { CdpTimeoutError, type CdpConnection, type CdpParams, type CdpResult } from "../src/server/cdp-client.ts";
 
 const testData = mkdtempSync(join(tmpdir(), "lh-browse-data-"));
 process.env.LH_DATA_DIR = testData;
@@ -81,6 +81,8 @@ class FakeConnection implements CdpConnection {
 	xhrOnClick: string | null = null;
 	/** An iframe reports frameStartedLoading on the next mouseReleased click. */
 	iframeLoadingOnClick = false;
+	/** Page.navigate times out; "arrives" loads the page just after, "never" leaves it. */
+	navigateLate: "arrives" | "never" | null = null;
 	/** How the DOM-quiet script answers: true at once, a delay in ms, or "hang". */
 	quietBehavior: boolean | number | "hang" = true;
 	/** Increments for each Document request the fake reports. */
@@ -247,6 +249,15 @@ class FakeConnection implements CdpConnection {
 				return { currentIndex: this.history.currentIndex, entries: this.history.entries };
 			case "Page.navigate": {
 				const url = String(params.url ?? "");
+				if (this.navigateLate) {
+					if (this.navigateLate === "arrives") {
+						setTimeout(() => {
+							this.setDocument(url, "");
+							this.fireNavigation(sessionId);
+						}, 30);
+					}
+					throw new CdpTimeoutError("Page.navigate", 15_000);
+				}
 				this.setDocument(url, "");
 				this.fireNavigation(sessionId);
 				return {};
@@ -745,6 +756,23 @@ test("a Google editor that never goes quiet counts as settled 2 s after its cont
 	assert.ok(elapsed >= 1_500, `waited for the page to draw (${elapsed} ms)`);
 	assert.ok(elapsed < 4_000, `stopped waiting well before the 10 s cap (${elapsed} ms)`);
 	assertNoRuntimeEnable(connection);
+});
+
+test("a page the browser is slow to confirm counts as opened once it arrives", async () => {
+	const connection = makeConnection();
+	connection.navigateLate = "arrives";
+	const browser = await start(connection);
+
+	const outcome = await browser.open("https://canvas.example/courses/1/assignments/7");
+	assert.match(outcome, /^Opened .*canvas\.example\/courses\/1\/assignments\/7/);
+});
+
+test("a page the browser never confirms and never loads still fails", async () => {
+	const connection = makeConnection();
+	connection.navigateLate = "never";
+	const browser = await start(connection);
+
+	await assert.rejects(browser.open("https://canvas.example/courses/1/files"), CdpTimeoutError);
 });
 
 test("an XHR started by the action delays settling until it finishes", async () => {

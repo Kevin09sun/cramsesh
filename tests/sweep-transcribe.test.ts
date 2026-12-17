@@ -515,6 +515,39 @@ describe("transcribeFile — pdf", () => {
 		assert.equal(transcript.pages, 2);
 	});
 
+	it("a text-only read takes the text in one pass, without the picture scan or any description", async () => {
+		const pdf = make("look.pdf", imageAndTextPdf());
+		const specs: string[] = [];
+		let describeCalls = 0;
+
+		const transcript = await transcribeFile(sweepFile(pdf, root), {
+			describe: async () => {
+				describeCalls++;
+				return "unused";
+			},
+			hasReader: false,
+			textOnly: true,
+			pdf: {
+				info: async () => {
+					throw new Error("the picture scan must not run for a text-only read");
+				},
+				extract: async (abs, spec) => {
+					specs.push(spec);
+					return pdfExtract(abs, spec);
+				},
+			},
+		});
+
+		assert.deepEqual(specs, ["all"]);
+		assert.equal(describeCalls, 0);
+		assert.match(transcript.markdown, /<!-- source: look\.pdf p\. 1 -->/);
+		assert.match(transcript.markdown, /Diagram of a cell/);
+		assert.match(transcript.markdown, /<!-- source: look\.pdf p\. 2 -->/);
+		assert.match(transcript.markdown, /Photosynthesis converts/);
+		assert.equal(transcript.pages, 2);
+		assert.deepEqual(transcript.unreadable, []);
+	});
+
 	it("renders vision pages in batches of eight (I5)", async () => {
 		const pdf = make("many.pdf", tinyPdf(Array.from({ length: 10 }, (_, i) => ({
 			image: true,

@@ -174,7 +174,7 @@ const TIMING_PART_MS = 100;
  * reading the page that named the file, fetching it, waiting on the site's
  * "too many requests" answers, Chrome's own download fallback.
  */
-function saveTimingLine(item: SavedItem): string {
+function saveTimingLine(item: SavedItem, verb = "Saved"): string {
 	const timing = item.timing;
 	if (!timing) return "";
 	const parts: string[] = [];
@@ -182,7 +182,7 @@ function saveTimingLine(item: SavedItem): string {
 	if (timing.fetchMs >= TIMING_PART_MS) parts.push(`file fetched ${secondsText(timing.fetchMs)} s`);
 	if (timing.waitMs >= TIMING_PART_MS) parts.push(`waited ${secondsText(timing.waitMs)} s`);
 	if (timing.fallbackMs >= TIMING_PART_MS) parts.push(`Chrome download ${secondsText(timing.fallbackMs)} s`);
-	return `Saved in ${secondsText(timing.ms)} s${parts.length > 0 ? ` — ${parts.join(", ")}` : ""}`;
+	return `${verb} in ${secondsText(timing.ms)} s${parts.length > 0 ? ` — ${parts.join(", ")}` : ""}`;
 }
 
 /** Whole page views kept in the transcript; older ones are reduced to their outcome line. */
@@ -242,6 +242,7 @@ export async function savedText(item: SavedItem): Promise<string> {
 				throw new Error("pictures are not read here");
 			},
 			hasReader: false,
+			textOnly: true,
 		});
 		const text = transcript.markdown.replace(/^<!-- source: .* -->$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 		if (!text) return `(No text could be read from "${item.name}".)`;
@@ -337,6 +338,18 @@ export function createBrowseTools(
 			input: shorten(JSON.stringify(item.name), LOG_INPUT_CHARS),
 			outcome: shorten(saveTimingLine(item), LOG_OUTCOME_CHARS),
 			seconds: Math.round(timing.ms / 100) / 10,
+		});
+	};
+	/** A read_file document's time: fetching it, then reading its text. */
+	const logRead = (item: SavedItem, readMs: number): void => {
+		const fetchMs = item.timing?.ms ?? 0;
+		const fetched = item.timing ? `${saveTimingLine(item, "Opened")}; ` : "";
+		state.log.push({
+			at: Math.round((Date.now() - fetchMs - readMs - state.startedAt) / 100) / 10,
+			tool: "read_file",
+			input: shorten(JSON.stringify(item.name), LOG_INPUT_CHARS),
+			outcome: shorten(`${fetched}text read in ${secondsText(readMs)} s`, LOG_OUTCOME_CHARS),
+			seconds: Math.round((fetchMs + readMs) / 100) / 10,
 		});
 	};
 	/** Take one step from the run's allowance; false when it is used up. */
@@ -465,8 +478,10 @@ export function createBrowseTools(
 		eachFile(refs, async (ref) => {
 			const lines: string[] = [];
 			for (const item of await browser.readFile(ref)) {
+				const started = Date.now();
 				try {
 					lines.push(await savedText(item));
+					logRead(item, Date.now() - started);
 				} finally {
 					fs.rmSync(item.path, { force: true });
 				}
