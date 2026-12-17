@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { deflateSync } from "node:zlib";
 import JSZip from "jszip";
 import type { walkFiles } from "../src/agent/tools/fs-shared.ts";
 import { headlessOverride, type HeadlessApi } from "../src/agent/subagents/headless.ts";
@@ -19,6 +20,7 @@ import {
 	type SweepFile,
 } from "../src/agent/subagents/sweep/transcribe.ts";
 import { pdfExtract, pdfInfo } from "../src/agent/subagents/pdf-ops.ts";
+import { VISION_SLOTS } from "../src/agent/subagents/sweep/vision-slots.ts";
 import { tinyPdf, type Run } from "./helpers/tiny-pdf.ts";
 
 const LONG_TEXT =
@@ -30,6 +32,42 @@ const ONE_PX_PNG = Buffer.from(
 	"89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63640000000500015e2b4b3f0000000049454e44ae426082",
 	"hex",
 );
+
+function crc32(bytes: Buffer): number {
+	let crc = 0xffffffff;
+	for (const byte of bytes) {
+		crc ^= byte;
+		for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+	}
+	return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** A real PNG of the given size; `tag` makes each picture's bytes distinct so
+ *  duplicate detection sees different pictures. */
+function pngBytes(width: number, height: number, tag = 0): Buffer {
+	const row = width * 3 + 1;
+	const raw = Buffer.alloc(row * height, (tag % 200) + 20);
+	for (let y = 0; y < height; y++) raw[y * row] = 0; // filter byte
+	const chunk = (type: string, data: Buffer): Buffer => {
+		const length = Buffer.alloc(4);
+		length.writeUInt32BE(data.length);
+		const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+		const crc = Buffer.alloc(4);
+		crc.writeUInt32BE(crc32(body));
+		return Buffer.concat([length, body, crc]);
+	};
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(width, 0);
+	ihdr.writeUInt32BE(height, 4);
+	ihdr[8] = 8; // bit depth
+	ihdr[9] = 2; // truecolour
+	return Buffer.concat([
+		Buffer.from("89504e470d0a1a0a", "hex"),
+		chunk("IHDR", ihdr),
+		chunk("IDAT", deflateSync(raw)),
+		chunk("IEND", Buffer.alloc(0)),
+	]);
+}
 
 function fakeHeadless(overrides: Partial<HeadlessApi> = {}): HeadlessApi {
 	return {
@@ -212,11 +250,11 @@ async function odtBytes(): Promise<Uint8Array> {
 			</office:text></office:body>
 		</office:document-content>`,
 	);
-	zip.file("Pictures/diagram.png", ONE_PX_PNG);
+	zip.file("Pictures/diagram.png", pngBytes(200, 150, 7));
 	return new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
 }
 
-async function docxBytes(imageCount = 1): Promise<Uint8Array> {
+async function docxBytes(imageCount = 1, pictures?: Buffer[]): Promise<Uint8Array> {
 	const zip = new JSZip();
 	const drawings = Array.from({ length: imageCount }, (_, index) => index + 1)
 		.map(
@@ -267,7 +305,7 @@ async function docxBytes(imageCount = 1): Promise<Uint8Array> {
 			${imageRels}
 		</Relationships>`,
 	);
-	for (let n = 1; n <= imageCount; n++) zip.file(`word/media/image${n}.png`, ONE_PX_PNG);
+	for (let n = 1; n <= imageCount; n++) zip.file(`word/media/image${n}.png`, pictures?.[n - 1] ?? pngBytes(200, 120, n));
 	zip.file(
 		"word/styles.xml",
 		`<?xml version="1.0" encoding="UTF-8"?>
@@ -531,7 +569,7 @@ describe("transcribeFile — office", () => {
 						paragraphs: [["Photo", "synthesis"], "Second paragraph"],
 						notes: "Mitosis speaker note",
 						notesPart: 1,
-						image: ONE_PX_PNG,
+						image: pngBytes(180, 140, 2),
 					},
 				],
 				{ listed: [2, 1] },
@@ -566,12 +604,12 @@ describe("transcribeFile — office", () => {
 		assert.deepEqual(transcript.unreadable, []);
 	});
 
-	it("pptx image descriptions run in a bounded pool and land in slide order", async () => {
-		const specs = Array.from({ length: 5 }, (_, index) => ({
+	it("pptx image descriptions run in the shared vision pool and land in slide order", async () => {
+		const specs = Array.from({ length: 16 }, (_, index) => ({
 			paragraphs: [`Slide ${index + 1}`],
 			image: Buffer.from(`image-${index + 1}`),
 		}));
-		const pptx = make("five.pptx", await pptxBytes(specs));
+		const pptx = make("sixteen.pptx", await pptxBytes(specs));
 		let active = 0;
 		let maxActive = 0;
 		const describeStub: Describe = async (images) => {
@@ -584,14 +622,38 @@ describe("transcribeFile — office", () => {
 
 		const transcript = await transcribeFile(sweepFile(pptx, root), { describe: describeStub });
 
-		assert.equal(maxActive, 4, "bounded concurrency of four");
-		for (let slide = 1; slide <= 5; slide++) {
-			const start = transcript.markdown.indexOf(`<!-- source: five.pptx slide ${slide} -->`);
-			const next = transcript.markdown.indexOf(`<!-- source: five.pptx slide ${slide + 1} -->`);
+		assert.equal(maxActive, VISION_SLOTS, "one shared bound across the whole read, not four per document");
+		for (let slide = 1; slide <= 16; slide++) {
+			const start = transcript.markdown.indexOf(`<!-- source: sixteen.pptx slide ${slide} -->`);
+			const next = transcript.markdown.indexOf(`<!-- source: sixteen.pptx slide ${slide + 1} -->`);
 			const section = transcript.markdown.slice(start, next === -1 ? undefined : next);
 			assert.match(section, new RegExp(`described image-${slide}`), `description for slide ${slide}`);
 		}
-		assert.equal(transcript.visionPages, 5);
+		assert.equal(transcript.visionPages, 16);
+		assert.deepEqual(transcript.unreadable, []);
+	});
+
+	it("a logo repeated across slides is described once", async () => {
+		const logo = pngBytes(160, 60, 1);
+		const diagram = pngBytes(400, 300, 2);
+		const pptx = make(
+			"deck-logo.pptx",
+			await pptxBytes([
+				{ paragraphs: ["One"], image: logo },
+				{ paragraphs: ["Two"], image: logo },
+				{ paragraphs: ["Three"], image: diagram },
+			]),
+		);
+		const calls: string[] = [];
+		const describeStub: Describe = async (images) => {
+			calls.push(images[0]!.png.toString("hex"));
+			return "described";
+		};
+
+		const transcript = await transcribeFile(sweepFile(pptx, root), { describe: describeStub });
+
+		assert.deepEqual(calls, [logo.toString("hex"), diagram.toString("hex")], "the repeated logo is skipped");
+		assert.equal(transcript.visionPages, 2);
 		assert.deepEqual(transcript.unreadable, []);
 	});
 
@@ -633,6 +695,57 @@ describe("transcribeFile — office", () => {
 		assert.equal(calls[0]!.images[0]!.mime, "image/png");
 		assert.match(transcript.markdown, /A labelled diagram of a plant cell\./);
 		assert.equal(transcript.pages, 1);
+		assert.equal(transcript.visionPages, 1);
+		assert.deepEqual(transcript.unreadable, []);
+	});
+
+	it("docx pictures are described in parallel across one shared pool, in document order", async () => {
+		// Distinct heights make every picture's size (and so its description) unique.
+		const pictures = Array.from({ length: 15 }, (_, index) => pngBytes(200, 120 + index, index + 1));
+		const docx = make("picture-heavy.docx", await docxBytes(pictures.length, pictures));
+		let active = 0;
+		let maxActive = 0;
+		const describeStub: Describe = async (images) => {
+			active++;
+			maxActive = Math.max(maxActive, active);
+			await new Promise((resolve) => setTimeout(resolve, 15));
+			active--;
+			return `described ${images[0]!.png.length}`;
+		};
+
+		const transcript = await transcribeFile(sweepFile(docx, root), { describe: describeStub });
+
+		assert.equal(maxActive, VISION_SLOTS, "every picture draws from one shared pool");
+		assert.equal(transcript.visionPages, 1);
+		assert.deepEqual(transcript.unreadable, []);
+		const at = pictures.map((png) => transcript.markdown.indexOf(`described ${png.length}`));
+		assert.ok(at.every((index) => index >= 0), "every picture is described");
+		assert.deepEqual([...at].sort((a, b) => a - b), at, "descriptions keep document order");
+	});
+
+	it("docx icons and repeated pictures are not sent to vision", async () => {
+		const diagram = pngBytes(200, 120, 1);
+		const other = pngBytes(180, 140, 4);
+		const docx = make(
+			"mixed.docx",
+			await docxBytes(5, [
+				diagram,
+				pngBytes(24, 24, 2), // icon
+				diagram, // exact repeat (a header logo on another page)
+				pngBytes(300, 4, 3), // a decorative rule
+				other,
+			]),
+		);
+		const calls: string[] = [];
+		const describeStub: Describe = async (images) => {
+			calls.push(images[0]!.png.toString("hex"));
+			return "described";
+		};
+
+		const transcript = await transcribeFile(sweepFile(docx, root), { describe: describeStub });
+
+		assert.deepEqual(calls, [diagram.toString("hex"), other.toString("hex")], "only the two content pictures");
+		assert.match(transcript.markdown, /Cells are the unit of life\./);
 		assert.equal(transcript.visionPages, 1);
 		assert.deepEqual(transcript.unreadable, []);
 	});
