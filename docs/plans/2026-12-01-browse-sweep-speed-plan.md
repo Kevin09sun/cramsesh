@@ -61,6 +61,9 @@ Added to the tutor's browse delivery, after the report:
   65 s, merge 393 s), 20 points on the same topics, 15 left out vs 78.
   Owner decision: keep high — the sweep's thinking levels stay as set in
   Settings.
+  Replaced on 2026-12-16 (two-minute plan goal): reading and finding run
+  with thinking off, the plan writer at medium and the browser at low, set
+  per job rather than from the Settings model slots.
 
 ## 3. Reading during browsing
 

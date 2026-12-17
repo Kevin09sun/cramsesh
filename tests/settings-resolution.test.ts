@@ -268,3 +268,21 @@ describe("the graph channel gates (the wave's seam honoring)", () => {
 		assert.deepEqual(off.agent.graphTools, { enabled: false });
 	});
 });
+describe("roles with their own thinking (the two-minute plan)", () => {
+	const slots = {
+		cheap: { model: { provider: "qwen-token-plan", id: "deepseek-v4.1-flash-1214" }, thinkingLevel: "high" as const },
+		strong: { model: { provider: "claude-code", id: "opus" }, thinkingLevel: "high" as const },
+		vision: { model: { provider: "qwen-token-plan", id: "deepseek-v4.1-flash-1214" }, thinkingLevel: "high" as const },
+	};
+	it("reading and finding run with thinking off, writing the plan at medium, browsing at low, whatever the slot says", () => {
+		assert.equal(resolveModelSpec("sweepReader", undefined, slots)?.thinkingLevel, "off");
+		assert.equal(resolveModelSpec("sweepExtractor", undefined, slots)?.thinkingLevel, "off");
+		assert.equal(resolveModelSpec("sweepMerger", undefined, slots)?.thinkingLevel, "medium");
+		assert.equal(resolveModelSpec("browser", undefined, slots)?.thinkingLevel, "low");
+		assert.equal(resolveModelSpec("researcher", undefined, slots)?.thinkingLevel, "high", "other roles keep their slot's level");
+	});
+	it("a level set on the role's own override still wins", () => {
+		assert.equal(resolveModelSpec("browser", { thinkingLevel: "high" }, slots)?.thinkingLevel, "high");
+		assert.equal(resolveModelSpec("browser", { model: { provider: "x", id: "y" } }, slots)?.thinkingLevel, "low");
+	});
+});

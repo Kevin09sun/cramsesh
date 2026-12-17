@@ -375,7 +375,7 @@ export async function prefetchTranscript(
 	testId: string,
 	folder: string,
 	absPath: string,
-	deps: Pick<SweepDeps, "engines" | "describe" | "signal" | "onUsage">,
+	deps: Pick<SweepDeps, "engines" | "describe" | "signal" | "onUsage" | "stages">,
 ): Promise<void> {
 	try {
 		let root = path.resolve(folder);
@@ -393,8 +393,18 @@ export async function prefetchTranscript(
 		const describe = deps.describe ?? readerDescribe(deps);
 		const hasReader = deps.describe !== undefined || deps.engines.reader !== undefined;
 		const started = Date.now();
-		await transcribeShared({ rel, abs, ext, hash }, describe, deps.signal, () => {}, cacheDirFor(testId), hasReader);
+		const transcript = await transcribeShared({ rel, abs, ext, hash }, describe, deps.signal, () => {}, cacheDirFor(testId), hasReader);
 		logTiming(testId, { event: "read", file: rel, during: "browse", seconds: secondsSince(started) });
+		// Start finding its test items now too; the sweep takes the result (or
+		// joins the search) instead of starting from scratch.
+		const extractor = deps.engines.extractor;
+		if (extractor || deps.stages?.extract) {
+			void extractShared(transcript, hash, deps.stages?.extract ?? extractCandidates, {
+				engine: extractor,
+				signal: deps.signal,
+				onUsage: (usage: Usage) => deps.onUsage?.("sweepExtractor", usage),
+			}, false).catch(() => {});
+		}
 	} catch (error) {
 		// A prefetch is an optimisation: the sweep reads the file itself if this
 		// failed (including an abort), so only note it.
@@ -468,52 +478,121 @@ function markersInChunk(chunk: string): string[] {
 	return markers;
 }
 
-async function extractAll(
-	chunks: string[],
-	deps: SweepDeps,
+// ─── finding test items, shared ─────────────────────────────────────────────
+
+/** What one file gave the extractor. */
+interface FileExtraction {
+	candidates: Candidate[];
+	markers: string[];
+	failures: string[];
+}
+
+type ExtractOptions = Parameters<typeof extractCandidates>[1];
+
+/** Extractor calls in flight across every file being searched at once (the
+ *  browse prefetch and the sweep share the bound). */
+let extractsRunning = 0;
+const extractWaiting: Array<() => void> = [];
+
+async function inExtractTurn<T>(work: () => Promise<T>): Promise<T> {
+	while (extractsRunning >= EXTRACT_CONCURRENCY) await new Promise<void>((resolve) => extractWaiting.push(resolve));
+	extractsRunning++;
+	try {
+		return await work();
+	} finally {
+		extractsRunning--;
+		extractWaiting.shift()?.();
+	}
+}
+
+async function extractChunk(
+	chunk: string,
 	extract: typeof extractCandidates,
-	activity: (line: string) => void,
-	signal: AbortSignal | undefined,
-): Promise<{ candidates: Candidate[]; markers: string[]; failures: string[] }> {
-	if (chunks.length === 0) return { candidates: [], markers: [], failures: [] };
-
-	const results = await mapLimit(chunks, EXTRACT_CONCURRENCY, async (chunk, index) => {
-		throwIfAborted(signal);
-		activity(`Finding testable items — chunk ${index + 1}/${chunks.length}`);
-		const options = {
-			engine: deps.engines.extractor,
-			signal,
-			onUsage: (usage: Usage) => deps.onUsage?.("sweepExtractor", usage),
-		};
+	options: ExtractOptions,
+): Promise<{ candidates: Candidate[]; markersSeen: string[]; failures: string[] }> {
+	throwIfAborted(options.signal);
+	try {
+		return { ...(await extract(chunk, options)), failures: [] };
+	} catch (first) {
+		if (isAbort(first, options.signal)) throw first;
+		// One chunk's model call must never kill the whole sweep: retry
+		// once, then record its markers as unreadable and move on (I7).
 		try {
-			return { ...(await extract(chunk, options)), failures: [] as string[] };
-		} catch (first) {
-			if (isAbort(first, signal)) throw first;
-			// One chunk's model call must never kill the whole sweep: retry
-			// once, then record its markers as unreadable and move on (I7).
-			activity(`Finding testable items — chunk ${index + 1}/${chunks.length} — retrying`);
-			try {
-				return { ...(await extract(chunk, options)), failures: [] as string[] };
-			} catch (second) {
-				if (isAbort(second, signal)) throw second;
-				const markers = markersInChunk(chunk);
-				return {
-					candidates: [] as Candidate[],
-					markersSeen: markers,
-					failures: markers.map((marker) => `${marker} (extraction failed)`),
-				};
-			}
+			return { ...(await extract(chunk, options)), failures: [] };
+		} catch (second) {
+			if (isAbort(second, options.signal)) throw second;
+			const markers = markersInChunk(chunk);
+			return { candidates: [], markersSeen: markers, failures: markers.map((marker) => `${marker} (extraction failed)`) };
 		}
-	});
+	}
+}
 
-	const candidates = results.flatMap((result) => result.candidates);
+async function extractFile(transcript: Transcript, extract: typeof extractCandidates, options: ExtractOptions): Promise<FileExtraction> {
+	const chunks = chunkTranscripts([transcript], CHUNK_BUDGET);
+	const results = await Promise.all(chunks.map((chunk) => inExtractTurn(() => extractChunk(chunk, extract, options))));
 	const markers: string[] = [];
 	for (const result of results) {
 		for (const marker of result.markersSeen) {
 			if (!markers.includes(marker)) markers.push(marker);
 		}
 	}
-	return { candidates, markers, failures: results.flatMap((result) => result.failures) };
+	return {
+		candidates: results.flatMap((result) => result.candidates),
+		markers,
+		failures: results.flatMap((result) => result.failures),
+	};
+}
+
+/**
+ * Each file's search for test items, started as soon as the file is read
+ * (while the browser is still saving, or as the sweep reads it) and taken by
+ * the sweep that needs it. Keyed by extractor, content and file name: a file
+ * is searched under its own name, so the same file named from another root
+ * (pulled/<date>/x.pdf vs x.pdf) is the same search. A sweep drops the entry
+ * it takes; a failed search is dropped; only the newest EXTRACTIONS_KEPT stay.
+ */
+const sharedExtractions = new WeakMap<typeof extractCandidates, Map<string, Promise<FileExtraction>>>();
+const EXTRACTIONS_KEPT = 200;
+
+function renameExtraction(found: FileExtraction, from: string, rel: string): FileExtraction {
+	if (from === rel) return found;
+	const rename = (source: string): string =>
+		source === from ? rel : source.startsWith(`${from} `) ? `${rel}${source.slice(from.length)}` : source;
+	return {
+		candidates: found.candidates.map((candidate) => ({ ...candidate, source: rename(candidate.source) })),
+		markers: found.markers.map(rename),
+		failures: found.failures.map(rename),
+	};
+}
+
+function extractShared(
+	transcript: Transcript,
+	hash: string,
+	extract: typeof extractCandidates,
+	options: ExtractOptions,
+	take: boolean,
+): Promise<FileExtraction> {
+	let byKey = sharedExtractions.get(extract);
+	if (!byKey) {
+		byKey = new Map();
+		sharedExtractions.set(extract, byKey);
+	}
+	const shelf = byKey;
+	const name = path.posix.basename(transcript.rel);
+	const engine = options.engine;
+	const key = `${engine ? `${engine.model.provider}:${engine.model.id}:${engine.level ?? ""}` : ""}\0${hash}\0${name}`;
+	let found = shelf.get(key);
+	if (!found) {
+		const started = extractFile(relabel(transcript, name), extract, options);
+		found = started;
+		shelf.set(key, started);
+		started.catch(() => {
+			if (shelf.get(key) === started) shelf.delete(key);
+		});
+		while (shelf.size > EXTRACTIONS_KEPT) shelf.delete(shelf.keys().next().value!);
+	}
+	if (take) shelf.delete(key);
+	return found.then((result) => renameExtraction(result, name, transcript.rel));
 }
 
 // ─── the sweep ──────────────────────────────────────────────────────────────
@@ -673,17 +752,54 @@ export async function runSweep(
 		// configured; otherwise PDF vision pages are marked failed unrendered.
 		const hasReader = deps.describe !== undefined || deps.engines.reader !== undefined;
 		const cacheDir = cacheDirFor(testId);
-		const transcripts = await mapLimit(changed, TRANSCRIBE_FILE_CONCURRENCY, async (file) => {
+		const extractOptions: ExtractOptions = {
+			engine: deps.engines.extractor,
+			signal: deps.signal,
+			onUsage: (usage: Usage) => deps.onUsage?.("sweepExtractor", usage),
+		};
+		// A search joined from a stopped browse run is not this sweep's failure:
+		// search again under the sweep's own signal.
+		const takeExtraction = (transcript: Transcript, hash: string): Promise<FileExtraction> =>
+			extractShared(transcript, hash, extract, extractOptions, true).catch((error: unknown) => {
+				if (deps.signal?.aborted) throw error;
+				return extractShared(transcript, hash, extract, extractOptions, true);
+			});
+		// Each file's search starts as soon as it is read, beside the reads still running.
+		const extractions: Array<Promise<FileExtraction>> = [];
+		const transcripts = await mapLimit(changed, TRANSCRIBE_FILE_CONCURRENCY, async (file, index) => {
 			throwIfAborted(deps.signal);
 			const started = Date.now();
 			const transcript = await transcribeShared(file, describe, deps.signal, activity, cacheDir, hasReader);
 			logTiming(testId, { event: "read", file: file.rel, during: "sweep", seconds: secondsSince(started) });
+			const extraction = takeExtraction(transcript, file.hash);
+			extraction.catch(() => {});
+			extractions[index] = extraction;
 			return transcript;
 		});
 
 		logTiming(testId, { event: "sweep", stage: "finding", mode });
-		const chunks = chunkTranscripts(transcripts, CHUNK_BUDGET);
-		const extracted = await extractAll(chunks, deps, extract, activity, deps.signal);
+		activity("Finding testable items");
+		let searched = 0;
+		const found = await Promise.all(
+			extractions.map((extraction) =>
+				extraction.then((result) => {
+					searched++;
+					activity(`Finding testable items — ${searched} of ${extractions.length} files`);
+					return result;
+				}),
+			),
+		);
+		const markers: string[] = [];
+		for (const result of found) {
+			for (const marker of result.markers) {
+				if (!markers.includes(marker)) markers.push(marker);
+			}
+		}
+		const extracted = {
+			candidates: found.flatMap((result) => result.candidates),
+			markers,
+			failures: found.flatMap((result) => result.failures),
+		};
 		throwIfAborted(deps.signal);
 
 		const unreadable = [

@@ -1059,26 +1059,63 @@ describe("runSweep", () => {
 		assert.equal(describeCalls, 1, "describe ran once in total for the file");
 	});
 
-	it("transcripts reach the extractor in folder (alphabetical rel) order", async () => {
+	it("each file is searched as soon as it is read, and its items reach the plan in folder (alphabetical rel) order", async () => {
 		write("b.txt", "beta material");
 		write("a.md", "alpha material");
 		write("c.md", "gamma material");
 		const record = testStore.create("Read order", folder);
-		const sources: string[] = [];
+		let merged: string[] = [];
 
 		const stages: Stages = {
 			extract: async (chunk) => {
 				const markersSeen = markersIn(chunk);
-				if (markersSeen[0]) sources.push(markersSeen[0]);
-				return { candidates: [], markersSeen };
+				// The first file's search finishes last: arrival order must not leak into the plan.
+				if (markersSeen[0] === "a.md") await new Promise((resolve) => setTimeout(resolve, 50));
+				return {
+					candidates: markersSeen.map((source) => ({ kind: "fact" as const, category: "c", text: source, source, evidence: "e" })),
+					markersSeen,
+				};
 			},
-			merge: async () => ({ sections: [], leftOut: [] }),
+			merge: async (input) => {
+				merged = input.candidates.map((candidate) => candidate.source);
+				return { sections: [], leftOut: [] };
+			},
 		};
 
 		const outcome = await runSweep(record.id, "initial", deps(stages));
 
 		assert.equal(outcome.ok, true);
-		assert.deepEqual(sources, ["a.md", "b.txt", "c.md"]);
+		assert.deepEqual(merged, ["a.md", "b.txt", "c.md"]);
+	});
+
+	it("a file searched while browsing is not searched again by the sweep, and keeps the sweep's name for it", async () => {
+		const pulled = path.join(folder, "pulled");
+		const abs = write("pulled/a.md", "alpha material");
+		const record = testStore.create("Shared search", pulled);
+		let searches = 0;
+		let merged: string[] = [];
+		const extract: ExtractFn = async (chunk) => {
+			searches++;
+			const markersSeen = markersIn(chunk);
+			return {
+				candidates: markersSeen.map((source) => ({ kind: "fact" as const, category: "c", text: source, source, evidence: "e" })),
+				markersSeen,
+			};
+		};
+
+		// The browse prefetch names the file from the test folder above it.
+		await prefetchTranscript(record.id, folder, abs, { engines: {}, describe: async () => "unused", stages: { extract } });
+		const outcome = await runSweep(record.id, "initial", deps({
+			extract,
+			merge: async (input) => {
+				merged = input.candidates.map((candidate) => candidate.source);
+				return { sections: [], leftOut: [] };
+			},
+		}));
+
+		assert.equal(outcome.ok, true);
+		assert.equal(searches, 1);
+		assert.deepEqual(merged, ["a.md"]);
 	});
 
 	it("prefetch ignores a file outside the materials folder without throwing", async () => {

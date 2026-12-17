@@ -346,6 +346,17 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	browser: "cheap",
 };
 
+/** The thinking a role runs at whatever its slot's level, so a test's plan
+ *  is ready within two minutes of the prompt. Reading and finding are listing
+ *  work; writing the plan keeps medium judgement. A level set on the role's
+ *  own override (Settings → Models) still wins. */
+export const ROLE_THINKING: Readonly<Partial<Record<ModelRole, ThinkingLevel>>> = {
+	sweepReader: "off",
+	sweepExtractor: "off",
+	sweepMerger: "medium",
+	browser: "low",
+};
+
 /** General settings — app-level behavior. Version DISPLAY and plans login
  *  live outside the record (package.json / auth.json) by owner decision. */
 export interface GeneralSettings {

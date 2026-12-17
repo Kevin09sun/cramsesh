@@ -1559,6 +1559,21 @@ test("a sign-in that stops on a Google password page is still refused, naming th
 	);
 });
 
+test("a chooser offering one account is answered without a model step; with two, the agent picks", async () => {
+	const connection = signInConnection();
+	const browser = await start(connection);
+	const outcome = await browser.open(SIGN_IN_URL);
+	assert.match(outcome, /^Opened .*\nSigned in with the only account offered \(kevinsun@school\.example\)\. Clicked "Kevin Sun kevinsun@school\.example"/);
+	assert.ok(connection.sentOf("Runtime.evaluate").some((entry) => String(entry.params.expression).includes("__cramseshAgentAllowSubmitOnce = true")), "the same sign-in click, through the same checks");
+
+	const two = signInConnection();
+	two.axNodes.splice(3, 0, ax("link", "Other Person other@school.example", { id: "acct2", parent: "root", backend: 404 }));
+	two.axNodes[0] = ax("RootWebArea", "Sign in", { id: "root", children: ["heading", "acct", "acct2", "other", "box"] });
+	const browserTwo = await start(two);
+	assert.doesNotMatch(await browserTwo.open(SIGN_IN_URL), /Signed in/, "two accounts: the agent chooses");
+	assertNoRuntimeEnable(connection);
+});
+
 test("the agent may open the account chooser, never a Google password challenge", async () => {
 	const connection = makeConnection();
 	const browser = await start(connection);

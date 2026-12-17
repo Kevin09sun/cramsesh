@@ -31,6 +31,7 @@ import {
 	FACTORY_SETTINGS,
 	MODEL_SLOTS,
 	ROLE_SLOT,
+	ROLE_THINKING,
 	type AgentSettings,
 	type BackgroundModelRole,
 	type FactorySettings,
@@ -147,7 +148,8 @@ export function resolveSlot(slot: ModelSlot | undefined): EffectiveSlot | null {
 
 /** Resolve one role's spec — the BYOK chain (owner 2026-09-22): role
  *  override → SLOT → NOTHING, each field independent (an override may
- *  borrow only the slot's model, or only its thinking budget — a level
+ *  borrow only the slot's model, or only its thinking budget; a role in
+ *  ROLE_THINKING runs at its own level instead of the slot's — a level
  *  with no model anywhere stays unset and the engine build resolves it
  *  from DEFAULT_THINKING_ORDER). undefined = no model resolved; the
  *  per-need refusal gates fire on exactly that. */
@@ -163,7 +165,7 @@ export function resolveModelSpec(
 	return {
 		provider: model.provider,
 		id: model.id,
-		thinkingLevel: override?.thinkingLevel ?? slot?.thinkingLevel,
+		thinkingLevel: override?.thinkingLevel ?? ROLE_THINKING[role] ?? slot?.thinkingLevel,
 	};
 }
 
