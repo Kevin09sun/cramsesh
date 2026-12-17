@@ -767,7 +767,6 @@ export function recoverStaleJobs(): void {
 	}
 }
 
-/** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
 /** Every chat's jobs in ONE read of the jobs folder (+ the same lazy
  *  recovery as listJobs), for views that span all chats. */
 export function listJobsByChat(): Map<string, JobRecord[]> {
@@ -775,6 +774,7 @@ export function listJobsByChat(): Map<string, JobRecord[]> {
 	return stores.jobStore.listJobsByChat();
 }
 
+/** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
 export function listJobs(chatId: string): JobRecord[] {
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
 	return stores.jobStore.listJobs(chatId);
