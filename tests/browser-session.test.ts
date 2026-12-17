@@ -385,7 +385,16 @@ test("input maps coordinates to the latest frame and key events to CDP", async (
 	);
 
 	driver.setController("agent");
+	// Watching while the agent drives: moving, scrolling, a stray release or key-up neither reach the page nor take over.
+	await driver.input({ kind: "mouse", type: "move", x: 0.5, y: 0.25, button: "none", clickCount: 0, modifiers: 0 });
+	await driver.input({ kind: "wheel", x: 0.5, y: 0.5, deltaX: 0, deltaY: 120, modifiers: 0 });
+	await driver.input({ kind: "mouse", type: "up", x: 0.5, y: 0.25, button: "left", clickCount: 1, modifiers: 0 });
+	await driver.input({ kind: "key", type: "up", key: "a", code: "KeyA", modifiers: 0 });
+	assert.equal(connection.sentOf("Input.dispatchMouseEvent").length + connection.sentOf("Input.dispatchKeyEvent").length, 0, "nothing reached the agent's page");
+	assert.equal((await driver.status()).controller, "agent", "hovering or scrolling over the live view does not take over");
+
 	await driver.input({ kind: "mouse", type: "down", x: 0.5, y: 0.25, button: "left", clickCount: 1, modifiers: 0 });
+	assert.equal((await driver.status()).controller, "owner", "a click takes over");
 	const mouse = connection.sentOf("Input.dispatchMouseEvent").at(-1);
 	assert.equal(mouse?.params.type, "mousePressed");
 	assert.equal(mouse?.params.x, 400);

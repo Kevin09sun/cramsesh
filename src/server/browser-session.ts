@@ -927,10 +927,15 @@ const realDriver: BrowserDriver = {
 		};
 	},
 
-	async input(event) {
-		const s = state();
-		const conn = s.conn;
+	async input(event) {
+		const s = state();
+		const conn = s.conn;
 		if (!conn?.connected) throw new Error("The browser is not open.");
+		// While the agent drives, only a press or a key takes over ("Click in
+		// the page to take over"); moving or scrolling over the live view only
+		// watches, and never reaches the agent's page.
+		const takesOver = event.kind === "text" || ((event.kind === "mouse" || event.kind === "key") && event.type === "down");
+		if (s.controller === "agent" && !takesOver) return;
 		const sessionId = await activeSession(conn);
 		switch (event.kind) {
 			case "mouse": {
