@@ -9,11 +9,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	applyAdditions,
+	coverageEntryName,
 	coverageLine,
 	MAX_PLAN_QUESTIONS,
 	mergeCoverage,
 	planSizeProblems,
 	promoteIntoDraft,
+	unreadWarning,
 	type LeftOutItem,
 	type PlanDraftSection,
 	type SweepCoverage,
@@ -133,6 +135,55 @@ describe("coverageLine", () => {
 			line.includes("book.pdf p. 1 (vision failed), book.pdf p. 2 (extraction failed)"),
 			line,
 		);
+	});
+
+	it("names files instead of their folder paths", () => {
+		const line = coverageLine(
+			coverage({
+				files: 1,
+				pages: 2,
+				unsupported: ["pulled/2026-12-16/notes.key"],
+				unreadable: ["pulled/2026-12-16/ch4.pdf p. 3 (encrypted)"],
+			}),
+		);
+
+		assert.ok(!line.includes("pulled/2026-12-16"), line);
+		assert.ok(line.includes("not read: notes.key"), line);
+		assert.ok(line.includes("couldn't read: ch4.pdf p. 3 (encrypted)"), line);
+	});
+
+	it("leaves the unread tail off when asked, for the on-screen warning", () => {
+		const line = coverageLine(coverage({ unsupported: ["notes.key"] }), { includeUnread: false });
+
+		assert.ok(!line.includes("not read"), line);
+	});
+});
+
+describe("unreadWarning — files the sweep cannot read (issue #83)", () => {
+	it("is null when every file was of a kind the sweep reads", () => {
+		assert.equal(unreadWarning(coverage({ files: 3 })), null);
+	});
+
+	it("names the file, says what it means for the plan, and what to do", () => {
+		const warning = unreadWarning(coverage({ unsupported: ["pulled/2026-12-16/SBI4U 4.0 Notes.doc"] }));
+
+		assert.equal(
+			warning,
+			"1 file wasn't read: SBI4U 4.0 Notes.doc. Cramsesh can't read that kind of file, so the plan may be " +
+				"missing topics from it. Save it as .docx or PDF in the same folder, then re-sweep.",
+		);
+	});
+
+	it("lists every unread file for several of them", () => {
+		const warning = unreadWarning(coverage({ unsupported: ["a/notes.key", "b/sheet.xlsx"] }));
+
+		assert.ok(warning?.startsWith("2 files weren't read: notes.key, sheet.xlsx."), warning ?? "");
+		assert.ok(warning?.includes("Save them as .docx or PDF"), warning ?? "");
+	});
+
+	it("coverageEntryName keeps a page entry's page and reason", () => {
+		assert.equal(coverageEntryName("pulled/ch4.pdf p. 3 (encrypted)"), "ch4.pdf p. 3 (encrypted)");
+		assert.equal(coverageEntryName("notes.doc"), "notes.doc");
 	});
 });
 

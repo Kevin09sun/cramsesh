@@ -81,6 +81,12 @@ describe("testprep prompt composition", () => {
 		assert.doesNotMatch(doctrine, /outline first/i);
 	});
 
+	it("does not sweep again after a browse — the browse starts the plan by itself (issue #81)", () => {
+		const doctrine = promptText("testprep/10-doctrine.md");
+		assert.match(doctrine, /a browse in this test's chat starts the plan by itself/i);
+		assert.match(doctrine, /do not call `sweep_materials` after it/i);
+	});
+
 	it("lists own fragments first, then exactly the six allowlisted shared files", () => {
 		assert.deepEqual(
 			listSourceSegments("testprep").map((segment) => segment.path),

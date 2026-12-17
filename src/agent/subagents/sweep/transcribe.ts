@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { walkFiles } from "../../tools/fs-shared.ts";
 import { getHeadless } from "../headless.ts";
 import { pdfExtract, pdfInfo, type PdfPageInfo } from "../pdf-ops.ts";
-import { docxContent, mimeForImage, odtContent, pptxSlides, type OfficeImage } from "./office.ts";
+import { docContent, docxContent, mimeForImage, odtContent, pptxSlides, type OfficeImage } from "./office.ts";
 import { withVisionSlot } from "./vision-slots.ts";
 
 /**
@@ -26,6 +26,7 @@ export const SWEEP_EXTENSIONS: ReadonlySet<string> = new Set([
 	".pdf",
 	".pptx",
 	".docx",
+	".doc",
 	".odt",
 	...TEXT_EXTENSIONS,
 	...IMAGE_EXTENSIONS,
@@ -465,6 +466,8 @@ export async function transcribeFile(file: SweepFile, deps: TranscribeDeps): Pro
 			return transcribePptx(file, deps);
 		case ".docx":
 			return transcribeDocument(file, deps, docxContent);
+		case ".doc":
+			return transcribeDocument(file, deps, docContent);
 		case ".odt":
 			return transcribeDocument(file, deps, odtContent);
 		default:

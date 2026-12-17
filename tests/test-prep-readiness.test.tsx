@@ -160,6 +160,7 @@ async function mount(
 		sessions?: ChatSummary[];
 		picker?: { status: number; paths?: string[] };
 		sweepLaunch?: { status: number; body?: unknown };
+		chatsFail?: boolean;
 	} = {},
 ) {
 	const seen: SeenRequest[] = [];
@@ -177,7 +178,10 @@ async function mount(
 			if (reply.status !== 200) return new Response(null, { status: reply.status });
 			return Response.json({ paths: reply.paths ?? [] });
 		}
-		if (url === "/api/chats" && method === "POST") return Response.json({ id: "chat_new", testId: "test_1" });
+		if (url === "/api/chats" && method === "POST") {
+			if (options.chatsFail) return new Response(null, { status: 500 });
+			return Response.json({ id: "chat_new", testId: "test_1" });
+		}
 		if (url === "/api/tests/test_1/plan" && method === "PUT") {
 			const draft = (body as { sections: TestRecord["sections"]; confirm: boolean });
 			// The real route answers a full record: every item carries a status
@@ -276,7 +280,7 @@ test("renders the overall count-based readiness and each section's solid/total",
 	assert.match(text, /2\/4/, "the section bar carries its counts");
 });
 
-test("an unconfirmed plan hides Continue and shows the review cue", async () => {
+test("an unconfirmed plan opens its sections and offers Confirm plan on the page", async () => {
 	await mount({ test: record({ planConfirmed: false }) });
 
 	assert.equal(
@@ -284,8 +288,54 @@ test("an unconfirmed plan hides Continue and shows the review cue", async () => 
 		false,
 		"no Continue before confirmation",
 	);
-	assert.match(document.body.textContent ?? "", /Plan awaiting review\. Confirm it in the chat\./);
+	const confirm = document.querySelector<HTMLButtonElement>('[data-testid="confirm-plan"]');
+	assert.ok(confirm, "the page can confirm the plan itself");
+	assert.match(confirm!.textContent ?? "", /Confirm plan/);
+	assert.equal(
+		document.querySelector<HTMLButtonElement>('[data-testid="readiness-section-section_1"]')!.getAttribute("aria-expanded"),
+		"true",
+		"the plan is open for review, not hidden behind a collapsed heading",
+	);
+	assert.ok(
+		(document.body.textContent ?? "").includes("Cell membrane structure"),
+		"the plan's points are on screen without a click",
+	);
 	assert.ok(document.querySelector('[data-testid="edit-plan"]'), "Edit plan stays available");
+});
+
+test("Confirm plan saves it and opens the first sitting with the plan card's message", async () => {
+	const { seen, navigated } = await mount({ test: record({ planConfirmed: false }) });
+
+	await act(async () =>
+		document.querySelector<HTMLButtonElement>('[data-testid="confirm-plan"]')!.click(),
+	);
+
+	const put = seen.find((request) => request.method === "PUT" && request.url === "/api/tests/test_1/plan");
+	assert.ok(put, "one plan PUT");
+	assert.equal((put!.body as { confirm: boolean }).confirm, true, "the write confirms the plan");
+	const post = seen.find((request) => request.method === "POST" && request.url === "/api/chats");
+	assert.ok(post, "confirming starts the first sitting");
+	assert.deepEqual(post!.body, {
+		title: "I've confirmed the plan.",
+		kind: "testprep",
+		testId: "test_1",
+	});
+	assert.deepEqual(navigated, ["/chat/chat_new"], "it lands on the new sitting");
+});
+
+test("a plan confirmed while the sitting fails to open says so and offers Continue", async () => {
+	const { navigated } = await mount({ test: record({ planConfirmed: false }), chatsFail: true });
+
+	await act(async () =>
+		document.querySelector<HTMLButtonElement>('[data-testid="confirm-plan"]')!.click(),
+	);
+
+	assert.deepEqual(navigated, [], "nothing was opened");
+	assert.match(
+		document.body.textContent ?? "",
+		/Your plan is confirmed, but the first sitting could not be opened\. Use Continue where I left off\./,
+	);
+	assert.ok(document.querySelector('[data-testid="continue-test"]'), "the plan is confirmed, so Continue is there");
 });
 
 test("a confirmed plan still shows Continue", async () => {
@@ -300,6 +350,7 @@ test("clicking a section expands its points with status badges", async () => {
 
 	const section = document.querySelector<HTMLButtonElement>('[data-testid="readiness-section-section_1"]');
 	assert.ok(section, "the section row is a toggle");
+	assert.ok(section!.querySelector("svg"), "the heading carries a visible arrow");
 	assert.equal(section!.getAttribute("aria-expanded"), "false");
 
 	await act(async () => section!.click());
@@ -492,7 +543,6 @@ test("a test with a stored folder offers Re-sweep folder, not Choose folder…",
 	assert.ok(document.querySelector('[data-testid="resweep-folder"]'));
 	assert.equal(document.querySelector('[data-testid="choose-folder"]'), null);
 	assert.ok(document.querySelector('[data-testid="change-folder"]'), "the folder can be changed");
-	assert.match(document.querySelector('[data-testid="test-folder"]')?.textContent ?? "", /Files: materials/);
 });
 
 test("changing the folder sends the new one and shows it", async () => {
@@ -504,7 +554,30 @@ test("changing the folder sends the new one and shows it", async () => {
 
 	const post = seen.find((request) => request.method === "POST" && request.url === "/api/tests/test_1/sweep");
 	assert.deepEqual(post?.body, { folder: "C:\School\HZT4U" });
-	assert.match(document.querySelector('[data-testid="test-folder"]')?.textContent ?? "", /HZT4U/);
+	assert.ok(
+		!(document.body.textContent ?? "").includes("C:\\School"),
+		"the folder's path never reaches the page",
+	);
+});
+
+test("the Files line names the materials, never their folder path", async () => {
+	await mount({
+		test: record({
+			folder: "C:\\Users\\kevin\\AppData\\Local\\test-materials\\test_1",
+			sweep: {
+				status: "done",
+				startedAt: "2026-12-16T12:00:00.000Z",
+				fileHashes: {
+					"pulled/2026-12-16/Photosynthesis Notes.docx": "a",
+					"Unit 4 review.pdf": "b",
+				},
+			},
+		}),
+	});
+
+	const line = document.querySelector('[data-testid="test-files"]');
+	assert.equal(line?.textContent, "Files: Photosynthesis Notes.docx, Unit 4 review.pdf");
+	assert.ok(!(document.body.textContent ?? "").includes("AppData"), "no folder path on the page");
 });
 
 test("the folder cannot change while new items await review", async () => {
@@ -755,6 +828,41 @@ test("the coverage line carries the last re-sweep's file count", async () => {
 	assert.ok(line, "the whole-folder coverage line renders");
 	assert.match(line!.textContent ?? "", /Read 3 files · 120 pages \(4 looked at by vision\)/);
 	assert.match(document.body.textContent ?? "", /Last re-sweep: \+4 files/);
+});
+
+test("files the sweep could not read get a plain warning, not a grey note", async () => {
+	await mount({
+		test: record({
+			folder: "materials",
+			sweep: {
+				status: "done",
+				startedAt: "2026-12-16T12:00:00.000Z",
+				finishedAt: "2026-12-16T12:05:00.000Z",
+				fileHashes: {},
+				coverage: {
+					files: 2,
+					pages: 4,
+					visionPages: 0,
+					unsupported: ["pulled/2026-12-16/SBI4U 4.0 Photosynthesis Notes.doc"],
+					unreadable: [],
+					empty: [],
+					removed: [],
+				},
+			},
+		}),
+	});
+
+	const warning = document.querySelector('[data-testid="coverage-warning"]');
+	assert.ok(warning, "the page warns about the unread file");
+	const text = warning!.textContent ?? "";
+	assert.match(text, /1 file wasn't read: SBI4U 4\.0 Photosynthesis Notes\.doc/, "it names the file");
+	assert.match(text, /The plan may be missing topics from it\.|the plan may be missing topics from it\./, "it says what that means");
+	assert.match(text, /\.docx or PDF/, "it says what to do");
+	assert.ok(!text.includes("pulled/2026-12-16"), "the folder path is not shown");
+	assert.ok(
+		!(document.querySelector('[data-testid="coverage-line"]')?.textContent ?? "").includes("SBI4U"),
+		"the small grey audit line does not repeat the warning",
+	);
 });
 
 // ─── checklist items ────────────────────────────────────────────────────────

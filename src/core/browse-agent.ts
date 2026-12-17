@@ -45,6 +45,21 @@ export interface BrowseLogEntry {
 	seconds: number;
 }
 
+/** How one file's save spent its time, for the run log. */
+export interface SaveTiming {
+	/** The whole save, in ms. */
+	ms: number;
+	/** Reading the page that named the file, in ms, and how that page was read. */
+	pageMs: number;
+	page: "html" | "rendered" | "none";
+	/** Fetching the file, in ms. */
+	fetchMs: number;
+	/** Waiting on the site's "too many requests" answers, in ms. */
+	waitMs: number;
+	/** Chrome's own download fallback, in ms. */
+	fallbackMs: number;
+}
+
 /** Something the agent saved during a run (browser agent stage 4). */
 export interface SavedItem {
 	kind: "file" | "problems";
@@ -54,6 +69,8 @@ export interface SavedItem {
 	path: string;
 	/** The page or link it came from. */
 	source: string;
+	/** Where its save's time went; the run log shows it per file. */
+	timing?: SaveTiming;
 }
 
 /** One folder on the page, read without opening it: what is inside, numbered
@@ -71,6 +88,8 @@ export interface FolderSave {
 	saved: SavedItem[];
 	/** One line per page or file that couldn't be read or saved, with why. */
 	failed: string[];
+	/** The walk's folder pages: how many were read from their HTML (quick), how many loaded, and how long. */
+	pages: { quick: number; loaded: number; ms: number };
 }
 
 /** The e-book pages on screen, captured for a copier (PNG, base64). */

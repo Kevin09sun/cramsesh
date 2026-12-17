@@ -330,6 +330,36 @@ test("shows the sweep's coverage line above the editor", async () => {
 	);
 });
 
+test("a file the sweep could not read gets the plain warning in the chat card too", async () => {
+	await mount(
+		record({
+			sweep: {
+				status: "done",
+				startedAt: "2026-11-10T12:00:00.000Z",
+				fileHashes: {},
+				coverage: {
+					files: 3,
+					pages: 120,
+					visionPages: 4,
+					unsupported: ["pulled/2026-12-16/SBI4U 4.0 Photosynthesis Notes.doc"],
+					unreadable: [],
+					empty: [],
+					removed: [],
+				},
+			},
+		}),
+	);
+
+	const warning = document.querySelector('[data-testid="coverage-warning"]');
+	assert.ok(warning, "the card warns about the unread file");
+	assert.match(warning!.textContent ?? "", /1 file wasn't read: SBI4U 4\.0 Photosynthesis Notes\.doc/);
+	assert.match(warning!.textContent ?? "", /\.docx or PDF/);
+	assert.ok(
+		!(document.querySelector('[data-testid="coverage-line"]')?.textContent ?? "").includes("SBI4U"),
+		"the grey audit line does not repeat the warning",
+	);
+});
+
 test("Left out is collapsed with its count", async () => {
 	await mount(record({ leftOut: LEFT_OUT }));
 

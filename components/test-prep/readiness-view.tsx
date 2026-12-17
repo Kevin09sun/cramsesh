@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -16,7 +17,7 @@ import { ResetProgressButton } from "@/components/test-prep/reset-progress-butto
 import { ResweepAdditionsCard } from "@/components/test-prep/resweep-additions-card";
 import { SweepStatusCard } from "@/components/test-prep/sweep-status";
 import { Button } from "@/components/ui/button";
-import { hasProgress, readiness, readinessPercent, formatStudySpan } from "@/src/core";
+import { coverageEntryName, hasProgress, readiness, readinessPercent, formatStudySpan } from "@/src/core";
 import type { ChatSummary, LeftOutItem, PlanDraftSection, PointStatus, TestRecord } from "@/src/core";
 
 /**
@@ -28,6 +29,11 @@ import type { ChatSummary, LeftOutItem, PlanDraftSection, PointStatus, TestRecor
  *
  * "Reset progress" (shown once any answer is recorded) puts every item back
  * to unchecked through POST /api/tests/[id]/reset after an inline confirm.
+ *
+ * While the plan awaits review (issue #83) its sections start open and the
+ * header offers "Confirm plan": one PUT (confirm:true), then the same learner
+ * message the chat's plan card sends ("I've confirmed the plan.") delivered
+ * through a fresh sitting, so confirming no longer means going back to chat.
  *
  * Two more actions live here. "Edit plan" reuses PlanEditor on the confirmed
  * plan: a save always confirms (confirm:true through PUT /api/tests/[id]/plan)
@@ -79,15 +85,45 @@ function errorText(reason: unknown, fallback: string): string {
 	return reason instanceof Error && reason.message !== "" ? reason.message : fallback;
 }
 
+/** The plan route's refusal in plain words: its list of problems when it
+ *  gave one, otherwise its error, otherwise the caller's fallback. */
+function planRefusal(payload: { problems?: unknown; error?: unknown } | null, fallback: string): string {
+	const problems = Array.isArray(payload?.problems)
+		? payload.problems.filter((problem): problem is string => typeof problem === "string")
+		: [];
+	if (problems.length > 0) return problems.join(" ");
+	return typeof payload?.error === "string" ? payload.error : fallback;
+}
+
+/** One write of the plan: the readiness page's edits and its Confirm both go
+ *  through PUT /api/tests/[id]/plan with confirm:true. */
+async function putPlan(testId: string, sections: PlanDraftSection[], fetchLike: typeof fetch): Promise<TestRecord> {
+	const response = await fetchLike(`/api/tests/${testId}/plan`, {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ sections, confirm: true }),
+	});
+	if (!response.ok) {
+		const payload = (await response.json().catch(() => null)) as {
+			problems?: unknown;
+			error?: unknown;
+		} | null;
+		throw new Error(planRefusal(payload, "The plan could not be saved."));
+	}
+	return (await response.json()) as TestRecord;
+}
+
 /** Create the next sitting for an existing test. The opening message is
  *  the ordinary first message ("Continue."), stashed and delivered by the
- *  chat page exactly like a Teach/Practice draft send. */
+ *  chat page exactly like a Teach/Practice draft send. Confirming from the
+ *  page opens the sitting with the plan card's own message instead. */
 export async function continueSession(
 	testId: string,
 	fetchLike: typeof fetch,
 	starter = new SessionStarter(),
+	opening = "Continue.",
 ): Promise<string> {
-	return starter.start({ title: "Continue.", kind: "testprep", testId }, fetchLike);
+	return starter.start({ title: opening, kind: "testprep", testId }, fetchLike);
 }
 
 export function ReadinessView({
@@ -107,10 +143,15 @@ export function ReadinessView({
 	onSessionsChanged?: () => void;
 }) {
 	const [test, setTest] = useState<TestRecord>(initialTest);
-	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+	// The plan awaits review: its sections start open so the learner can check
+	// it without guessing that the heading opens.
+	const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+		() => new Set(initialTest.planConfirmed ? [] : initialTest.sections.map((section) => section.id)),
+	);
 	const [editing, setEditing] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [starting, setStarting] = useState(false);
+	const [confirming, setConfirming] = useState(false);
 	const [accepting, setAccepting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	// The test prop only gains `folder` when the page reloads. A folder chosen
@@ -135,6 +176,10 @@ export function ReadinessView({
 	const sweep = test.sweep;
 	const pendingAdditions = test.pendingAdditions;
 	const sweepRunning = sweep?.status === "running";
+	// The materials' names, never the folder path (issue #83): the last
+	// sweep's file list is the record of what the plan was built from, and a
+	// raw local path both read as jargon and told the learner nothing.
+	const materialNames = sweep ? Object.keys(sweep.fileHashes).map(coverageEntryName) : [];
 	const folder = chosenFolder ?? test.folder;
 	const resweepDisabled = !folder || pendingAdditions !== undefined || sweepRunning;
 	// Re-sweep folder only renders once a folder is known, so the only
@@ -188,35 +233,38 @@ export function ReadinessView({
 		setSaving(true);
 		setError(null);
 		try {
-			const response = await fetch(`/api/tests/${test.id}/plan`, {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				// A readiness edit is always a confirmed plan: the learner is
-				// refining scope mid-course, never re-proposing from scratch.
-				body: JSON.stringify({ sections, confirm: true }),
-			});
-			if (!response.ok) {
-				const payload = (await response.json().catch(() => null)) as {
-					problems?: unknown;
-					error?: unknown;
-				} | null;
-				const problems = Array.isArray(payload?.problems)
-					? payload.problems.filter((problem): problem is string => typeof problem === "string")
-					: [];
-				throw new Error(
-					problems.length > 0
-						? problems.join(" ")
-						: typeof payload?.error === "string"
-							? payload.error
-							: "The plan could not be saved.",
-				);
-			}
-			setTest((await response.json()) as TestRecord);
+			// A readiness edit is always a confirmed plan: the learner is
+			// refining scope mid-course, never re-proposing from scratch.
+			setTest(await putPlan(test.id, sections, fetch));
 			setEditing(false);
 		} catch (reason) {
 			setError(errorText(reason, "The plan could not be saved."));
 		} finally {
 			setSaving(false);
+		}
+	}
+
+	/** Confirm the plan from the page: the chat plan card's one PUT plus its
+	 *  "I've confirmed the plan." learner message, carried into the first
+	 *  sitting so the tutor can move on. */
+	async function confirmPlan(): Promise<void> {
+		if (confirming) return;
+		setConfirming(true);
+		setError(null);
+		try {
+			setTest(await putPlan(test.id, toDraft(test.sections), fetch));
+		} catch (reason) {
+			setConfirming(false);
+			setError(errorText(reason, "The plan could not be saved."));
+			return;
+		}
+		try {
+			go(await continueSession(test.id, fetch, undefined, "I've confirmed the plan."));
+		} catch {
+			// The plan is saved; only the sitting failed to open. The page now
+			// offers Continue, so say plainly where to go.
+			setConfirming(false);
+			setError("Your plan is confirmed, but the first sitting could not be opened. Use Continue where I left off.");
 		}
 	}
 
@@ -475,15 +523,21 @@ export function ReadinessView({
 								{starting ? "Starting…" : "Continue where I left off"}
 							</Button>
 						) : (
-							<p className="self-center text-sm text-muted-foreground">
-								Plan awaiting review. Confirm it in the chat.
-							</p>
+							<Button
+								type="button"
+								size="sm"
+								data-testid="confirm-plan"
+								disabled={confirming}
+								onClick={() => void confirmPlan()}
+							>
+								{confirming ? "Confirming…" : "Confirm plan"}
+							</Button>
 						)}
 					</div>
 				</div>
-				{folder && (
-					<p data-testid="test-folder" className="break-all text-xs text-muted-foreground">
-						Files: {folder}
+				{materialNames.length > 0 && (
+					<p data-testid="test-files" className="break-words text-xs text-muted-foreground">
+						Files: {materialNames.join(", ")}
 					</p>
 				)}
 			</div>
@@ -553,7 +607,15 @@ export function ReadinessView({
 								onClick={() => toggleSection(section.id)}
 								className="flex w-full cursor-pointer items-center justify-between gap-3 text-left"
 							>
-								<span className="text-sm font-medium">{section.title}</span>
+								<span className="flex min-w-0 items-center gap-1.5">
+									{/* A visible arrow: a collapsed box with no marker read as
+									 *  an empty one (issue #83). */}
+									<ChevronRightIcon
+										aria-hidden="true"
+										className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
+									/>
+									<span className="text-sm font-medium">{section.title}</span>
+								</span>
 								<span className="shrink-0 text-xs tabular-nums text-muted-foreground">
 									{section.solid}/{section.total}
 								</span>

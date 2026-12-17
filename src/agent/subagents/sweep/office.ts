@@ -2,6 +2,7 @@ import * as path from "node:path";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import TurndownService from "turndown";
+import WordExtractor from "word-extractor";
 
 /**
  * Office-file plumbing for the test-material sweep (Task 4).
@@ -12,7 +13,10 @@ import TurndownService from "turndown";
  * HTML is converted to Markdown with turndown (already a dependency).
  * OpenDocument text (.odt) is the same ZIP + XML shape, read directly from
  * content.xml: headings, paragraphs, list items and tables, plus the
- * pictures they reference. No external install — nothing here shells out.
+ * pictures they reference. Legacy binary Word (.doc) goes through
+ * word-extractor (MIT), a pure-JS OLE reader — text only: the format's
+ * pictures are not pulled out, which the sweep accepts. No external install —
+ * nothing here shells out.
  */
 
 export interface OfficeImage {
@@ -296,4 +300,42 @@ export async function odtContent(bytes: Uint8Array): Promise<{ markdown: string;
 		if (data) images.push({ data, mime: mimeForImage(part) });
 	}
 	return { markdown, images };
+}
+// ─── Legacy binary Word (.doc) ─────────────────────────────────────────────
+
+/** The .doc text stream as Markdown. word-extractor has already turned a
+ *  paragraph mark into a newline and a table cell mark into a tab, so a line
+ *  with tabs is a table row: its tabs become column separators and adjacent
+ *  rows stay on consecutive lines. Every other line is a paragraph of its
+ *  own. Text only — the format's pictures are not extracted. */
+export function docMarkdown(body: string): string {
+	const lines = body.replace(/\r\n?/g, "\n").split("\n").map((raw) => {
+		const cells = raw.split("\t");
+		while (cells.length > 1 && cells[cells.length - 1]!.trim() === "") cells.pop();
+		return cells.map((cell) => cell.trim()).join(" | ");
+	});
+	const out: string[] = [];
+	let previousTable = false;
+	for (const line of lines) {
+		const table = line.includes(" | ");
+		if (!line) {
+			if (out.length && out[out.length - 1] !== "") out.push("");
+			previousTable = false;
+			continue;
+		}
+		// Table rows follow each other directly; anything else is its own
+		// paragraph with a blank line before it.
+		if (previousTable && table) out.push(line);
+		else {
+			if (out.length && out[out.length - 1] !== "") out.push("");
+			out.push(line);
+		}
+		previousTable = table;
+	}
+	return out.join("\n").trim();
+}
+
+export async function docContent(bytes: Uint8Array): Promise<{ markdown: string; images: OfficeImage[] }> {
+	const document = await new WordExtractor().extract(Buffer.from(bytes));
+	return { markdown: docMarkdown(document.getBody()), images: [] };
 }

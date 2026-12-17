@@ -328,6 +328,11 @@ export interface BrowseResult {
 	timing?: BrowseTiming;
 	/** Every action with its outcome and time, for finding what went wrong. */
 	log?: BrowseLogEntry[];
+	/** Tests mode, no plan yet (issue #81): the app started this test's
+	 *  materials sweep from the files this run saved (or found one already
+	 *  running), so the plan is on its way — the tutor must not call
+	 *  sweep_materials. */
+	sweepUnderway?: boolean;
 	/** A reading of each PDF it saved, made while the run went on. */
 	readings?: BrowseReading[];
 	/** Problems copied from e-book page pictures while the run went on. */
@@ -490,9 +495,12 @@ ${reading.brief}`;
 		const savedList = (r.saved ?? []).length > 0
 			? `Files the app saved (this list is complete; trust it over the report if they differ):\n${(r.saved ?? []).map((item) => `- ${item.name} — ${item.path}`).join("\n")}`
 			: "No files were saved.";
+		const sweep = r.sweepUnderway
+			? "The plan is already on its way: the app started this test's materials sweep from the files this run saved, so do not call sweep_materials. Say in one line that the materials are saved and the plan is being built, then end your turn — the plan arrives as a new message, saved for the learner to review."
+			: null;
 		return [`Browsing finished — the browsing agent's report follows. Use what it found, and give the learner the page links when you refer to them:
 
-${r.report}`, savedList, ...readings, ...copies, ...copyFailures].join("\n\n");
+${r.report}`, savedList, ...(sweep ? [sweep] : []), ...readings, ...copies, ...copyFailures].join("\n\n");
 	}
 	if (kind === "pdf")
 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;

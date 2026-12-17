@@ -30,6 +30,7 @@ import * as path from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { BrowseResult, DemoResult, JobUsage, PdfResult, ResearchResult, SubagentArtifactData, SteerMessage, VisualResult } from "../src/core/contracts.ts";
+import type { TestRecord } from "../src/core/test-prep.ts";
 import type { TurnRunner } from "../src/server/jobs.ts";
 import type { ModelSlotName } from "../src/core/settings.ts";
 import type { PiEngine } from "../src/agent/models.ts";
@@ -836,7 +837,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile(ref: number) { return [saves[ref - 1]!]; },
 			async readFile() { return []; },
-			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async saveFolder() { return { folder: "", saved: [], failed: [], pages: { quick: 0, loaded: 0, ms: 0 } }; },
 			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { return saves[1]!; },
@@ -897,7 +898,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async readFile() { return []; },
 			async saveFile() { return [{ kind: "file" as const, name: "Unit 4 notes.md", path: saved, source: "https://school.example/u4.md" }]; },
-			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async saveFolder() { return { folder: "", saved: [], failed: [], pages: { quick: 0, loaded: 0, ms: 0 } }; },
 			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { throw new Error("unused"); },
@@ -957,7 +958,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async readFile() { return []; },
 			async saveFile() { return [{ kind: "file" as const, name: "notes.md", path: saved, source: "https://school.example/a.md" }]; },
-			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async saveFolder() { return { folder: "", saved: [], failed: [], pages: { quick: 0, loaded: 0, ms: 0 } }; },
 			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { throw new Error("unused"); },
@@ -992,6 +993,160 @@ describe("pdf runner (sources v0)", () => {
 		assert.match(fs.readFileSync(path.join(cacheDir, cached[0]!), "utf8"), /"rel":"notes\.md"[\s\S]*integral rule/);
 	});
 
+	// ── issue #81: the first sweep starts with the browse, not on the tutor's turn ──
+
+	/** A Tests-mode browse run against a scripted test record and browser. */
+	function autoSweepFixture(title: string, initial: TestRecord) {
+		const chat = chatStore.createChat(title);
+		trackChat(chat.id);
+		const folder = fs.mkdtempSync(path.join(os.tmpdir(), "lh-auto-sweep-"));
+		const saved = path.join(folder, "notes.md");
+		fs.writeFileSync(saved, "# Chapter 3\n\nThe integral rule for powers.\n");
+		let record: TestRecord = { ...initial, folder: initial.folder ?? folder };
+		const toolCallId = `call-browse-auto-${chat.id}`;
+		chatStore.saveMessages(chat.id, nativeToolMessages("get the notes", "browse", toolCallId, { goal: "Get the notes" }));
+		const job = jobStore.createJob({ kind: "browse", chatId: chat.id, toolCallId });
+		trackJob(job.id);
+		const browseModel = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("save_file", { refs: [1] }, { id: "s1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("done", { report: "Saved the notes." }, { id: "d1" })], { stopReason: "toolUse" }),
+		]);
+		const snapshot = { title: "Chapter 3", url: "https://school.example/c3", text: "", elements: [], truncated: false };
+		const browser = {
+			async begin() {}, async end() {}, setActivity() {},
+			async snapshot() { return snapshot; },
+			async click() { return ""; }, async open() { return ""; }, async scroll() { return ""; }, async back() { return ""; },
+			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
+			async clickAt() { return ""; }, async typeIn() { return ""; },
+			async readFile() { return []; },
+			async saveFile() { return [{ kind: "file" as const, name: "notes.md", path: saved, source: "https://school.example/a.md" }]; },
+			async saveFolder() { return { folder: "", saved: [], failed: [], pages: { quick: 0, loaded: 0, ms: 0 } }; },
+			async peekFolders() { return []; },
+			async capturePages() { return { png: "", url: "", title: "" }; },
+			async saveProblems() { throw new Error("unused"); },
+		};
+		const store = {
+			get: (id: string) => (id === record.id ? record : null),
+			setFolder: (id: string, next: string) => (record = { ...record, folder: next }),
+			updateSweep: (id: string, patch: object) => (record = { ...record, sweep: { ...(record.sweep ?? {}), ...patch } } as TestRecord),
+			saveSweepPlan: () => record,
+			setPendingAdditions: () => record,
+		} as unknown as import("../src/agent/subagents/sweep/run-sweep.ts").SweepStore;
+		const delivery = fakeDeliver();
+		const afterRuns: string[] = [];
+		const runner = createJobRunner({
+			chatStore, jobStore, deliver: delivery.deliver,
+			engineFor: (role) => (role === "browser" ? browseModel : fauxEngine([])),
+			sweepStore: store,
+			browser: {
+				forRun: () => browser,
+				startingPlaces: () => [],
+				classMaps: () => [],
+				saveTargetFor: () => ({ dir: folder, sweep: { testId: record.id, folder } }),
+				afterRun: (_chatId, result) => { afterRuns.push(result.ok ? "ok" : "failed"); },
+			},
+		});
+		return { chat, job, folder, delivery, runner, afterRuns, record: () => record };
+	}
+
+	function newTestRecord(id: string, extra: Partial<TestRecord> = {}): TestRecord {
+		return {
+			id,
+			title: "Chapter 3 test",
+			createdAt: "2026-12-17T00:00:00.000Z",
+			updatedAt: "2026-12-17T00:00:00.000Z",
+			planConfirmed: false,
+			sections: [],
+			version: 1,
+			...extra,
+		};
+	}
+
+	it("a Tests-mode browse with no plan starts the initial sweep by itself, and the steer says the plan is on its way", async () => {
+		const fixture = autoSweepFixture("Test: browse starts the sweep", newTestRecord(`test_auto_sweep_${Date.now()}`));
+		const seen: Array<{ testId: string; mode: string; folder?: string }> = [];
+		sweepOverride.current = async (testId, mode, sweepDeps) => {
+			seen.push({ testId, mode, folder: sweepDeps.store.get(testId)?.folder });
+			return { ok: true, mode, points: 2, leftOut: 0, coverage: emptyCoverage() };
+		};
+		try {
+			await fixture.runner.runJob(fixture.job.id);
+			const sweepJobs = jobStore.listJobs(fixture.chat.id).filter((entry) => entry.kind === "sweep");
+			assert.equal(sweepJobs.length, 1, "one sweep job starts with no tutor tool call");
+			trackJob(sweepJobs[0]!.id);
+			const deadline = Date.now() + 10_000;
+			while (jobStore.getJob(sweepJobs[0]!.id)!.status === "running" && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		} finally {
+			sweepOverride.current = undefined;
+			fs.rmSync(fixture.folder, { recursive: true, force: true });
+		}
+
+		assert.deepEqual(seen, [{ testId: fixture.record().id, mode: "initial", folder: fixture.folder }]);
+		const result = jobStore.getJob(fixture.job.id)!.result as BrowseResult;
+		assert.equal(result.sweepUnderway, true, "the browse result says the plan is under way");
+		const browseSteer = fixture.delivery.steers.find((steer) => (steer.details as { kind: string }).kind === "browse")!;
+		assert.match(browseSteer.content, /The plan is already on its way/);
+		assert.match(browseSteer.content, /do not call sweep_materials/);
+		const sweepToolCalls = chatStore.getChat(fixture.chat.id)!.messages.flatMap((message) =>
+			Array.isArray(message.content)
+				? message.content.filter((block) => (block as { type?: string; name?: string }).type === "toolCall" && (block as { name?: string }).name === "sweep_materials")
+				: [],
+		);
+		assert.equal(sweepToolCalls.length, 0, "no tutor turn happened: the tutor never called sweep_materials");
+		assert.deepEqual(fixture.afterRuns, ["ok"], "afterRun still runs (it owns the plan-already-there re-sweep)");
+	});
+
+	it("does not start a second sweep when one is already running for the test", async () => {
+		const record = newTestRecord(`test_auto_sweep_busy_${Date.now()}`, {
+			sweep: { status: "running", startedAt: "2026-12-17T00:00:00.000Z", fileHashes: {} },
+		});
+		const fixture = autoSweepFixture("Test: no double sweep", record);
+		let sweepCalls = 0;
+		sweepOverride.current = async (_testId, mode) => {
+			sweepCalls++;
+			return { ok: true, mode, points: 0, leftOut: 0, coverage: emptyCoverage() };
+		};
+		try {
+			await fixture.runner.runJob(fixture.job.id);
+		} finally {
+			sweepOverride.current = undefined;
+			fs.rmSync(fixture.folder, { recursive: true, force: true });
+		}
+
+		assert.equal(sweepCalls, 0, "no second sweep runs");
+		assert.equal(jobStore.listJobs(fixture.chat.id).filter((entry) => entry.kind === "sweep").length, 0, "no second sweep job");
+		const result = jobStore.getJob(fixture.job.id)!.result as BrowseResult;
+		assert.equal(result.sweepUnderway, true);
+		const browseSteer = fixture.delivery.steers.find((steer) => (steer.details as { kind: string }).kind === "browse")!;
+		assert.match(browseSteer.content, /The plan is already on its way/);
+	});
+
+	it("a test that already has a plan starts no initial sweep — afterRun keeps the re-sweep", async () => {
+		const record = newTestRecord(`test_auto_sweep_planned_${Date.now()}`, {
+			sections: [{ id: "s1", title: "Question types", points: [] }],
+		});
+		const fixture = autoSweepFixture("Test: planned test", record);
+		let sweepCalls = 0;
+		sweepOverride.current = async (_testId, mode) => {
+			sweepCalls++;
+			return { ok: true, mode, points: 0, leftOut: 0, coverage: emptyCoverage() };
+		};
+		try {
+			await fixture.runner.runJob(fixture.job.id);
+		} finally {
+			sweepOverride.current = undefined;
+			fs.rmSync(fixture.folder, { recursive: true, force: true });
+		}
+
+		assert.equal(sweepCalls, 0);
+		assert.equal(jobStore.listJobs(fixture.chat.id).filter((entry) => entry.kind === "sweep").length, 0);
+		const result = jobStore.getJob(fixture.job.id)!.result as BrowseResult;
+		assert.equal(result.sweepUnderway, undefined, "no sweep note for a test that already has a plan");
+		assert.deepEqual(fixture.afterRuns, ["ok"], "afterRun still gets the finished run");
+	});
+
 	it("a browse job hands each captured e-book spread to a copier and brings the problems back with its report", async () => {
 		const chat = chatStore.createChat("Test: browse copies pages");
 		trackChat(chat.id);
@@ -1018,7 +1173,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile() { return []; },
 			async readFile() { return []; },
-			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async saveFolder() { return { folder: "", saved: [], failed: [], pages: { quick: 0, loaded: 0, ms: 0 } }; },
 			async peekFolders() { return []; },
 			async capturePages() { return capture; },
 			async saveProblems() { throw new Error("not used"); },
@@ -1145,6 +1300,9 @@ describe("sweep runner (test material sweep)", () => {
 	function stubSweepStore() {
 		return {
 			get: () => null,
+			setFolder: () => {
+				throw new Error("sweep store not used by the stub");
+			},
 			updateSweep: () => {
 				throw new Error("sweep store not used by the stub");
 			},
@@ -1161,6 +1319,7 @@ describe("sweep runner (test material sweep)", () => {
 	function inertSweepStore() {
 		return {
 			get: () => null,
+			setFolder: () => ({}) as never,
 			updateSweep: () => ({}) as never,
 			saveSweepPlan: () => ({}) as never,
 			setPendingAdditions: () => ({}) as never,

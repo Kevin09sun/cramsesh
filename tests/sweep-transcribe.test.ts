@@ -21,6 +21,7 @@ import {
 } from "../src/agent/subagents/sweep/transcribe.ts";
 import { pdfExtract, pdfInfo } from "../src/agent/subagents/pdf-ops.ts";
 import { VISION_SLOTS } from "../src/agent/subagents/sweep/vision-slots.ts";
+import { docMarkdown } from "../src/agent/subagents/sweep/office.ts";
 import { tinyPdf, type Run } from "./helpers/tiny-pdf.ts";
 
 const LONG_TEXT =
@@ -68,6 +69,9 @@ function pngBytes(width: number, height: number, tag = 0): Buffer {
 		chunk("IEND", Buffer.alloc(0)),
 	]);
 }
+
+/** A Word 97-SR2 document (see word-97-simple.LICENSE.txt beside it). */
+const DOC_FIXTURE = path.join(import.meta.dirname, "fixtures", "word-97-simple.doc");
 
 function fakeHeadless(overrides: Partial<HeadlessApi> = {}): HeadlessApi {
 	return {
@@ -324,12 +328,13 @@ describe("enumerateFolder", () => {
 		make("sub/ch1.txt", "chapter one");
 		make("image.png", ONE_PX_PNG);
 		make("outline.odt", await odtBytes());
+		make("chapter-notes.doc", fs.readFileSync(DOC_FIXTURE));
 		make("data.bin", Buffer.from([0, 1, 2, 3]));
 
 		const { files, unsupported, timedOut } = await enumerateFolder(root);
 		assert.deepEqual(
 			files.map((f) => f.rel),
-			["a.pdf", "image.png", "notes.md", "outline.odt", "sub/ch1.txt"],
+			["a.pdf", "chapter-notes.doc", "image.png", "notes.md", "outline.odt", "sub/ch1.txt"],
 		);
 		assert.deepEqual(unsupported, ["data.bin"]);
 		assert.equal(timedOut, false);
@@ -785,6 +790,39 @@ describe("transcribeFile — office", () => {
 		assert.match(transcript.markdown, /A labelled plant cell diagram\./);
 		assert.equal(transcript.pages, 1);
 		assert.deepEqual(transcript.unreadable, []);
+	});
+
+	it("legacy .doc text is transcribed under its file marker", async () => {
+		const doc = make("chapter-notes.doc", fs.readFileSync(DOC_FIXTURE));
+
+		const transcript = await transcribeFile(sweepFile(doc, root), { describe: async () => "unused" });
+
+		assert.match(transcript.markdown, /^<!-- source: chapter-notes\.doc -->/);
+		assert.match(transcript.markdown, /This is a simple file created with Word 97-SR2\./);
+		assert.equal(transcript.pages, 1);
+		assert.equal(transcript.visionPages, 0);
+		assert.deepEqual(transcript.unreadable, []);
+	});
+
+	it("doc table rows become pipe-separated lines; paragraphs get a blank line", () => {
+		// Word marks a paragraph end with \r and a table cell end with \x07;
+		// word-extractor maps those to a newline and a tab.
+		const body = "Chapter 1\rLight reactions\tChlorophyll\t\rCalvin cycle\tStroma\t\rSecond paragraph\r";
+
+		assert.equal(
+			docMarkdown(body),
+			"Chapter 1\n\nLight reactions | Chlorophyll\nCalvin cycle | Stroma\n\nSecond paragraph",
+		);
+	});
+
+	it("corrupt doc -> unreadable with reason, no throw", async () => {
+		const bad = make("broken.doc", Buffer.from("not a Word file"));
+
+		const transcript = await transcribeFile(sweepFile(bad, root), { describe: async () => "unused" });
+
+		assert.equal(transcript.markdown, "");
+		assert.equal(transcript.unreadable.length, 1);
+		assert.match(transcript.unreadable[0]!, /^broken\.doc \(.+\)$/);
 	});
 
 	it("corrupt pptx -> unreadable with reason, no throw", async () => {

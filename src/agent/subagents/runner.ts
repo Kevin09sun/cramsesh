@@ -748,6 +748,41 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	// ─── test material sweep (test prep, 2026-11-20) ─────────────────────────
 
+	/**
+	 * First sweep without a tutor turn (owner, issue #81 / Dec 16 speed test):
+	 * a browse that saved files into a test's folder with no plan yet starts
+	 * that test's initial sweep the moment it ends. True = a sweep for the
+	 * test is under way (started here, or already running), so the browse
+	 * report must tell the tutor not to call sweep_materials. A test that
+	 * already has a plan is left to afterRun (its re-sweep).
+	 */
+	function startInitialSweep(chatId: string, browseJobId: string, save: SaveTarget | null, savedCount: number): boolean {
+		const target = save?.sweep;
+		const store = deps.sweepStore;
+		if (!target || !store || savedCount === 0) return false;
+		let test = store.get(target.testId);
+		if (!test || test.sections.length > 0) return false;
+		// One initial sweep per test: a record (or a live job) still running
+		// means the plan is already being built.
+		if (test.sweep?.status === "running") return true;
+		for (const job of jobStore.listJobs(chatId)) {
+			const input = job.input as { testId?: unknown } | undefined;
+			if (job.kind === "sweep" && job.status === "running" && input?.testId === target.testId) return true;
+		}
+		// The folder picker was cancelled: the run saved into the app-data
+		// fallback, which only becomes the test's folder now (afterRun does
+		// the same for a test that already has a plan).
+		if (!test.folder) test = store.setFolder(target.testId, target.folder);
+		const toolCallId = `auto-sweep-${browseJobId}`;
+		if (jobStore.findJobByToolCallId(chatId, toolCallId)) return false;
+		const input: SweepToolInput = { testId: target.testId, folder: test.folder ?? target.folder };
+		const job = jobStore.createJob({ kind: "sweep", chatId, toolCallId, input });
+		void runJob(job.id, input).catch((error: unknown) => {
+			console.error(`[job ${job.id}] auto-sweep failed:`, error);
+		});
+		return true;
+	}
+
 	// ─── browse (browser agent stage 3) ────────────────────────────────────────
 
 	async function runBrowseJob(
@@ -813,9 +848,12 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			if (followUps.pending() > 0 && stillRunning(jobId)) jobStore.updateJob(jobId, { activity: "Reading the saved files" });
 			const done = await followUps.finish();
 			const saved = [...outcome.saved, ...done.copiedItems];
+			// Issue #81: the sweep starts here, not on the tutor's next turn.
+			const sweepUnderway = startInitialSweep(ctx.job.chatId, jobId, save, saved.length);
 			const result: BrowseResult = {
 				ok: true, goal, report: outcome.report, steps: outcome.steps,
 				...(saved.length > 0 ? { saved } : {}),
+				...(sweepUnderway ? { sweepUnderway } : {}),
 				...(outcome.proposedMaps.length > 0 ? { proposedMaps: outcome.proposedMaps } : {}),
 				timing: outcome.timing,
 				log: outcome.log,
@@ -1042,6 +1080,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		// dispatch card and activity dock show the live line.
 		const progressStore: SweepStore = {
 			get: (id) => store.get(id),
+			setFolder: (id, folder) => store.setFolder(id, folder),
 			updateSweep: (id, patch) => {
 				if (patch.activity !== undefined && stillRunning(jobId)) {
 					jobStore.updateJob(jobId, { activity: patch.activity });
