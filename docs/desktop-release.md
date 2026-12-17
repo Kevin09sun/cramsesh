@@ -51,12 +51,12 @@ npx electron-builder --linux --x64 --publish never # Linux
 
 ## CI and release modes
 
-[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux.
+[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Push and pull-request events start no workflows in this repository, so start CI by hand on a branch: `gh workflow run ci.yml --repo Kevin09sun/cramsesh --ref <branch>`.
 
-[Desktop release](../.github/workflows/release.yml) has two modes:
+[Desktop release](../.github/workflows/release.yml) is started by hand only, and the ref it runs on picks the mode:
 
-- **Manual dispatch:** unsigned rehearsal installers for Windows and Linux, retained as workflow artifacts for seven days. No release creation or publication, and no signing secrets.
-- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, Windows and Linux packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. **The workflow never publishes the draft.**
+- **On a branch** (`--ref main`): unsigned rehearsal installers for Windows and Linux, retained as workflow artifacts for seven days. No release creation or publication, and no signing secrets.
+- **On a `v<package.json version>` tag** (`--ref v<version>`): gates, one shared draft-preparation job, Windows and Linux packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. **The workflow never publishes the draft.**
 
 ### Draft verification
 
@@ -81,8 +81,8 @@ The verification job needs `contents: write` to list private drafts but performs
 
 ## Release runbook
 
-1. Agree scope/version and complete relevant gates and human functional acceptance. Use manual dispatch if rehearsal installers are useful.
-2. Update package/lockfile versions, check the intended source on main, and push the authorized matching tag.
+1. Agree scope/version and complete relevant gates and human functional acceptance. Run it on a branch if rehearsal installers are useful.
+2. Update package/lockfile versions, check the intended source on main, push the authorized matching tag, then start the release on it: `gh workflow run release.yml --repo Kevin09sun/cramsesh --ref v<version>`.
 3. Wait for **both OS jobs and Verify draft release**. Inspect the single draft's tag, notes, 6 assets, and feeds. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
 4. If editing draft metadata, include canonical **`tag_name: "v<version>"` in every metadata PATCH**, even for title/body changes; omission has reset tags before. Re-read tag, draft status, and assets afterward. A tag correction does not authorize deleting/recreating a release.
 5. The owner checks the packaged build as needed and explicitly publishes the complete draft. Confirm public installers and feeds; use a prior installed version for real update-path checks.

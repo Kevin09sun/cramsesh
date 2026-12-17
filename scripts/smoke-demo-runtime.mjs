@@ -20,10 +20,16 @@ export function probeEnv(env, home) {
 		!/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i.test(key) &&
 		!/^(AWS_|GOOGLE_|GCLOUD_|CLOUDSDK_|AZURE_|ANTHROPIC_|OPENAI_|OPENROUTER_|GEMINI_)/.test(key) &&
 		!["NODE_OPTIONS", "NODE_PATH", "LH_DEV_URL", "ELECTRON_RUN_AS_NODE"].includes(key)));
+	// A Windows profile's own shape: packaged Electron's browser-service
+	// hangs before its handshake when USERPROFILE has no AppData folders.
+	const roaming = path.join(home, "AppData", "Roaming");
+	const local = path.join(home, "AppData", "Local");
+	fs.mkdirSync(roaming, { recursive: true });
+	fs.mkdirSync(local, { recursive: true });
 	return {
 		...clean,
 		HOME: home, USERPROFILE: home,
-		APPDATA: path.join(home, "config"), LOCALAPPDATA: path.join(home, "local"),
+		APPDATA: roaming, LOCALAPPDATA: local,
 		XDG_CONFIG_HOME: path.join(home, "config"), XDG_CACHE_HOME: path.join(home, "cache"),
 		LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"),
 		LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "production",
