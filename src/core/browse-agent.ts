@@ -148,6 +148,9 @@ export interface AgentBrowser {
 	 *  opens a page holding its files (a Schoology or Canvas file page) saves those files.
 	 *  BrowseRefusal when not allowed. */
 	saveFile(ref: number): Promise<SavedItem[]>;
+	/** Fetch the file `ref` links to (as saveFile does) into a scratch folder removed when the run
+	 *  ends, so its text can be read without it joining the saved material. */
+	readFile(ref: number): Promise<SavedItem[]>;
 	/** Save every file in the folder `ref` links to (or the page now open), subfolders included. */
 	saveFolder(ref?: number): Promise<FolderSave>;
 	/** Read the folders the latest snapshot links to, without opening them, and number what is

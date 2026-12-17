@@ -24,7 +24,7 @@ import { tinyPdf, type Run } from "./helpers/tiny-pdf.ts";
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sweep-run-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
-const { runSweep, prefetchTranscript, timingLogPath } = await import("../src/agent/subagents/sweep/run-sweep.ts");
+const { runSweep, prefetchTranscript, timingLogPath, outlineText } = await import("../src/agent/subagents/sweep/run-sweep.ts");
 const { testStore } = await import("../src/store/tests.ts");
 const { headlessOverride } = await import("../src/agent/subagents/headless.ts");
 const { enumerateFolder } = await import("../src/agent/subagents/sweep/transcribe.ts");
@@ -680,6 +680,28 @@ describe("runSweep", () => {
 		assert.equal(strong.ok, false);
 		assert.equal(strong.error, "models not configured: strong");
 		assert.equal(testStore.get(record.id)!.sweep!.error, "models not configured: strong");
+	});
+
+	it("every outline file reaches the plan writer, each named, with the learner's request; a review sheet stands in only when no file is named an outline", async () => {
+		write("Chapter 3 Test Outline.md", "Cellular respiration test: glycolysis, Krebs cycle");
+		write("Photosynthesis Test Outline.md", "Photosynthesis test: light reactions, Calvin cycle");
+		write("Photosynthesis Review Package.md", "Review questions on photosynthesis");
+		const record = testStore.create("Two outlines", folder);
+		const captured: MergeInput[] = [];
+		const outcome = await runSweep(record.id, "initial", deps({
+			extract: extractStub([{ kind: "fact", category: "definition", text: "Calvin cycle", source: "Photosynthesis Test Outline.md", evidence: "Calvin" }]),
+			merge: mergeStub([{ sections: [section("Question types", [["Calvin cycle", "Photosynthesis Test Outline.md"]])], leftOut: [] }], captured),
+		}, { request: "get the stuff for the photosynthesis test" }));
+		assert.equal(outcome.ok, true);
+		const outline = captured[0]!.outline;
+		assert.match(outline, /--- Outline file: Chapter 3 Test Outline\.md ---\n[^]*glycolysis/);
+		assert.match(outline, /--- Outline file: Photosynthesis Test Outline\.md ---\n[^]*Calvin cycle/);
+		assert.doesNotMatch(outline, /Review questions/, "files named an outline win over a review sheet");
+		assert.equal(captured[0]!.request, "get the stuff for the photosynthesis test");
+
+		const transcript = (rel: string, markdown: string) => ({ rel, markdown }) as Parameters<typeof outlineText>[0][number];
+		assert.equal(outlineText([transcript("notes.md", "n"), transcript("Unit Review.md", "review text")]), "review text", "one guide: its text, as before");
+		assert.equal(outlineText([transcript("notes.md", "n")]), "");
 	});
 
 	it("resweep passes the existing section titles as outline headings", async () => {

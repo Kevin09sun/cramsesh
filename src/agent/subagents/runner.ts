@@ -84,6 +84,8 @@ export const pdfModelOverride: { current?: PiEngine } = {};
 export const apIndexModelOverride: { current?: PiEngine } = {};
 /** Test seam for the whole sweep orchestrator (like the model overrides):
  *  job tests script an outcome without touching a folder or a model. */
+/** Most of the learner's own words a sweep gets to pick the right outline. */
+const LEARNER_REQUEST_CHARS = 1_500;
 export const sweepOverride: { current?: typeof runSweep } = {};
 
 /** The dispatch-time tool input (from src/agent/tools/jobs.ts schemas). */
@@ -968,6 +970,22 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		};
 	}
 
+	/** What the learner has asked for in the test's chat, in their own words (newest kept). */
+	function learnerRequest(chatId: string): string {
+		const messages = chatStore.getChat(chatId)?.messages ?? [];
+		const said = messages.flatMap((message) => {
+			if (message.role !== "user") return [];
+			const content: unknown = message.content;
+			if (typeof content === "string") return [content];
+			if (!Array.isArray(content)) return [];
+			return content.flatMap((part: unknown) => {
+				const text = (part as { type?: unknown; text?: unknown } | null);
+				return text?.type === "text" && typeof text.text === "string" ? [text.text] : [];
+			});
+		});
+		return said.join("\n\n").trim().slice(-LEARNER_REQUEST_CHARS);
+	}
+
 	async function runSweepJob(
 		jobId: string,
 		model: PiEngine | undefined,
@@ -1048,6 +1066,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				},
 				signal: loop.abortSignal,
 				onUsage: (_role, usage) => loop.onUsage(piUsageToStep(usage)),
+				request: learnerRequest(ctx.chatId),
 			});
 			if (!outcome.ok && stillRunning(jobId)) jobStore.updateJob(jobId, { error: outcome.error });
 			await finishJob(jobId, outcome);

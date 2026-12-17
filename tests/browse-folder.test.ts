@@ -357,6 +357,28 @@ test("pages that come whole in their HTML are read without loading them: two fol
 	}
 });
 
+test("a file read without saving lands outside the save folder and is gone when the run ends", async () => {
+	const fake = chapter();
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(fake, dir);
+	let readPath = "";
+	try {
+		const snap = await browser.snapshot();
+		await browser.peekFolders();
+		const first = Math.max(...snap.elements.map((element) => element.ref)) + 1;
+		const read = await browser.readFile(first);
+		assert.deepEqual(read.map((item) => item.name), ["f201.pdf"]);
+		readPath = read[0]!.path;
+		assert.ok(fs.existsSync(readPath), "the copy is there to read");
+		assert.ok(!path.resolve(readPath).startsWith(path.resolve(dir)), "never in the save folder");
+		assert.deepEqual(fs.readdirSync(dir), [], "nothing saved");
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+	assert.ok(!fs.existsSync(readPath), "the run's scratch copies are removed when it ends");
+});
+
 test("contentLinksFromHtml reads a page's content links, never its menus, toolbars, dropdowns or templates", () => {
 	const html = `<html><head><title> Unit 2 | School </title></head><body>
 		<header><a href="/home">Home</a></header>
