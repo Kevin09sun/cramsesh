@@ -161,6 +161,30 @@ function logOutcome(output: ToolOutput): string {
 	return shorten(text.split("\n\n")[0]!.trim(), LOG_OUTCOME_CHARS);
 }
 
+/** Seconds to one decimal, as the log shows them. */
+function secondsText(ms: number): string {
+	return (Math.round(ms / 100) / 10).toFixed(1);
+}
+
+/** Parts under this share of a second are not worth naming. */
+const TIMING_PART_MS = 100;
+
+/**
+ * A saved file's time as one log line: the whole save and where it went —
+ * reading the page that named the file, fetching it, waiting on the site's
+ * "too many requests" answers, Chrome's own download fallback.
+ */
+function saveTimingLine(item: SavedItem): string {
+	const timing = item.timing;
+	if (!timing) return "";
+	const parts: string[] = [];
+	if (timing.pageMs >= TIMING_PART_MS) parts.push(`page read ${secondsText(timing.pageMs)} s ${timing.page === "html" ? "from its HTML" : "by loading it"}`);
+	if (timing.fetchMs >= TIMING_PART_MS) parts.push(`file fetched ${secondsText(timing.fetchMs)} s`);
+	if (timing.waitMs >= TIMING_PART_MS) parts.push(`waited ${secondsText(timing.waitMs)} s`);
+	if (timing.fallbackMs >= TIMING_PART_MS) parts.push(`Chrome download ${secondsText(timing.fallbackMs)} s`);
+	return `Saved in ${secondsText(timing.ms)} s${parts.length > 0 ? ` — ${parts.join(", ")}` : ""}`;
+}
+
 /** Whole page views kept in the transcript; older ones are reduced to their outcome line. */
 export const PAGES_KEPT = 2;
 const DROPPED_PAGE = "(An earlier page view, removed to save room — take a snapshot if you need it again.)";
@@ -303,6 +327,18 @@ export function createBrowseTools(
 			seconds: Math.round(ms / 100) / 10,
 		});
 	};
+	/** One row per saved file, placed where its save started, so a slow file shows where its time went. */
+	const logSave = (tool: string, item: SavedItem): void => {
+		const timing = item.timing;
+		if (!timing) return;
+		state.log.push({
+			at: Math.round((Date.now() - timing.ms - state.startedAt) / 100) / 10,
+			tool,
+			input: shorten(JSON.stringify(item.name), LOG_INPUT_CHARS),
+			outcome: shorten(saveTimingLine(item), LOG_OUTCOME_CHARS),
+			seconds: Math.round(timing.ms / 100) / 10,
+		});
+	};
 	/** Take one step from the run's allowance; false when it is used up. */
 	const takeStep = (): boolean => {
 		if (state.steps >= BROWSE_STEP_LIMIT) return false;
@@ -419,6 +455,7 @@ export function createBrowseTools(
 			const lines: string[] = [];
 			for (const item of await browser.saveFile(ref)) {
 				record(item);
+				logSave("save_file", item);
 				lines.push(`Saved "${item.name}" to ${item.path}`);
 			}
 			return lines;
@@ -438,7 +475,25 @@ export function createBrowseTools(
 		});
 	const saveFolder = async (ref?: number): Promise<string> => {
 		const result = await browser.saveFolder(ref);
-		for (const item of result.saved) record(item);
+		// The walk's pages, before the files they named: a rendered page is the
+		// usual reason a folder save is slow.
+		if (result.pages.quick + result.pages.loaded > 0) {
+			const count = result.pages.quick + result.pages.loaded;
+			const how = result.pages.loaded === 0
+				? "all from their own HTML"
+				: result.pages.quick === 0 ? "all loaded" : `${result.pages.quick} from their own HTML, ${result.pages.loaded} loaded`;
+			state.log.push({
+				at: Math.round((Date.now() - result.pages.ms - state.startedAt) / 100) / 10,
+				tool: "save_folder",
+				input: shorten(JSON.stringify(result.folder), LOG_INPUT_CHARS),
+				outcome: shorten(`Read ${count} folder page${count === 1 ? "" : "s"} in ${secondsText(result.pages.ms)} s — ${how}`, LOG_OUTCOME_CHARS),
+				seconds: Math.round(result.pages.ms / 100) / 10,
+			});
+		}
+		for (const item of result.saved) {
+			record(item);
+			logSave("save_folder", item);
+		}
 		const lines = [`Saved ${result.saved.length} file${result.saved.length === 1 ? "" : "s"} from "${result.folder}".`];
 		for (const item of result.saved) lines.push(`Saved "${item.name}" to ${item.path}`);
 		if (result.failed.length > 0) lines.push("Couldn't save:", ...result.failed.map((line) => `- ${line}`));

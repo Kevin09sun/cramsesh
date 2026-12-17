@@ -143,14 +143,88 @@ export function isFileAddress(url: URL | string): boolean {
 	// A Schoology attachment, but not its viewer page (/attachment/<id>/docviewer),
 	// which an item page embeds next to the file's own link.
 	if (/\/attachment\/\d+\//.test(parsed.pathname)) return !/\/attachment\/\d+\/docviewer\/?$/i.test(parsed.pathname);
+	return ALLOWED_FILE_EXTENSIONS.has(extensionOfAddress(parsed));
+}
+
+/** A link's last path segment, decoded when it can be. */
+function extensionOfAddress(url: URL): string {
+	let last = "";
+	try {
+		last = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+	} catch {
+		last = url.pathname.split("/").pop() ?? "";
+	}
+	return last.includes(".") ? last.split(".").pop()!.toLowerCase() : "";
+}
+
+/** Whether an address is a page that holds one class item (a Schoology material, a Canvas file page). */
+export function isItemPage(url: URL | string): boolean {
+	const parsed = typeof url === "string" ? parseHttp(url) : url;
+	if (!parsed) return false;
+	return ITEM_PAGE.some((pattern) => pattern.test(parsed.pathname));
+}
+
+/** Extensions of pictures the agent may save. */
+const PICTURE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+
+/** A file address that is a picture. */
+export function isPictureAddress(url: URL | string): boolean {
+	const parsed = typeof url === "string" ? parseHttp(url) : url;
+	return parsed !== null && PICTURE_EXTENSIONS.has(extensionOfAddress(parsed));
+}
+
+/**
+ * Name parts that mark a site's small copy of a picture: Schoology's image
+ * item offers the real picture and, beside it, one saved as
+ * "lightbox_preview.jpg" (seen live 2026-12-16).
+ */
+const PREVIEW_PICTURE = /(?:^|[._-])(?:lightbox[._-]?)?(?:preview|thumb(?:nail)?)(?:[._-]|$)/i;
+
+/** Whether a picture's address names a site's small preview of it. */
+export function isPreviewPicture(url: string): boolean {
+	const parsed = parseHttp(url);
+	if (!parsed || !isPictureAddress(parsed)) return false;
 	let last = "";
 	try {
 		last = decodeURIComponent(parsed.pathname.split("/").pop() ?? "");
 	} catch {
 		last = parsed.pathname.split("/").pop() ?? "";
 	}
-	const ext = last.includes(".") ? last.split(".").pop()!.toLowerCase() : "";
-	return ALLOWED_FILE_EXTENSIONS.has(ext);
+	return PREVIEW_PICTURE.test(last.replace(/\.[^.]+$/, ""));
+}
+
+/** One file link on a page: its address and the text that names it. */
+export interface FileLink {
+	href: string;
+	text: string;
+}
+
+/**
+ * The files a page gives up for a save. When the page links its file outright,
+ * that link is the file. When it links no real file but shows a picture — an
+ * image item shows its own picture — the picture is the file, and the site's
+ * small preview of it is left out. Only a preview-named picture gives way; a
+ * page that has nothing else still gives that up.
+ */
+export function filesOnPage(links: FileLink[], pictures: FileLink[] = []): FileLink[] {
+	const anchors: FileLink[] = [];
+	const seen = new Set<string>();
+	for (const link of links) {
+		const href = withoutFragment(link.href);
+		if (!isFileAddress(href) || seen.has(href)) continue;
+		seen.add(href);
+		anchors.push({ href, text: link.text });
+	}
+	if (anchors.some((link) => !isPreviewPicture(link.href))) return anchors;
+	const found = [...anchors];
+	for (const picture of pictures) {
+		const href = withoutFragment(picture.href);
+		if (!isFileAddress(href) || seen.has(href)) continue;
+		seen.add(href);
+		found.push({ href, text: picture.text });
+	}
+	const real = found.filter((link) => isPictureAddress(link.href) && !isPreviewPicture(link.href));
+	return real.length > 0 ? found.filter((link) => !isPreviewPicture(link.href)) : found;
 }
 
 /** The address that downloads a file link: Google exports, Canvas ".../download". */

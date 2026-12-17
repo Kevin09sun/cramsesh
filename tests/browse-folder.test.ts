@@ -15,12 +15,13 @@ const testData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-data-")
 process.env.LH_DATA_DIR = testData;
 after(() => fs.rmSync(testData, { recursive: true, force: true }));
 
-const { agentBrowser, contentLinksFromHtml, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
-const { folderLinkKind, isFileAddress, fileDownloadUrl, withoutFragment } = await import("../src/server/browse-save.ts");
+const { agentBrowser, contentFilesFromHtml, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
+const { folderLinkKind, isFileAddress, fileDownloadUrl, withoutFragment, filesOnPage, isPreviewPicture } = await import("../src/server/browse-save.ts");
 const { setBrowserDriverForTests, setBrowserConnectionForTests, resetBrowserForTests } = await import("../src/server/browser-session.ts");
 const { BrowseRefusal } = await import("../src/core/browse-agent.ts");
 
 const PDF = Buffer.from("%PDF-1.4\n% fake\n");
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const SITE = "https://school.example";
 
 // ─── Link rules ─────────────────────────────────────────────────────────────
@@ -62,6 +63,19 @@ test("file addresses: by extension, attachments, Google; pages are not files", (
 	assert.equal(withoutFragment(`${SITE}/a/b#comments`), `${SITE}/a/b`);
 });
 
+test("an image item gives up its real picture, not the site's lightbox preview", () => {
+	const preview = { href: `${SITE}/attachment/700/lightbox_preview.jpg`, text: "Open the picture" };
+	const picture = { href: `${SITE}/attachment/700/source/board.jpg`, text: "The board" };
+	const pdf = { href: `${SITE}/attachment/701/source/notes.pdf`, text: "Notes" };
+	assert.ok(isPreviewPicture(preview.href));
+	assert.ok(!isPreviewPicture(picture.href));
+	assert.deepEqual(filesOnPage([preview], [picture]).map((link) => link.href), [picture.href], "the real picture wins over the preview");
+	assert.deepEqual(filesOnPage([preview]).map((link) => link.href), [preview.href], "a page with only the preview still gives it up");
+	assert.deepEqual(filesOnPage([pdf], [picture]).map((link) => link.href), [pdf.href], "a page that links its file outright keeps to that link");
+	assert.deepEqual(filesOnPage([pdf, preview]).map((link) => link.href), [pdf.href, preview.href], "a preview is left out only when a real picture is there too");
+	assert.deepEqual(filesOnPage([pdf, { href: `${SITE}/attachment/701/source/notes.pdf`, text: "Notes again" }]).map((link) => link.href), [pdf.href], "one file is listed once");
+});
+
 // ─── A fake browser with hidden tabs, pages and files ───────────────────────
 
 interface FakeLink {
@@ -71,10 +85,16 @@ interface FakeLink {
 	inside?: "nav" | "breadcrumb" | "toolbar";
 }
 
+/** A picture a page shows (an image item's own picture), from its HTML. */
+interface FakeImage {
+	src: string;
+	alt: string;
+}
+
 class FolderFake implements CdpConnection {
 	connected = true;
 	sent: Array<{ method: string; params: CdpParams; sessionId?: string }> = [];
-	pages = new Map<string, { title: string; links: FakeLink[] }>();
+	pages = new Map<string, { title: string; links: FakeLink[]; images?: FakeImage[] }>();
 	files = new Map<string, Buffer>();
 	/** How many more times a file answers 429 (too many requests) before it is served. */
 	busy = new Map<string, number>();
@@ -131,7 +151,7 @@ class FolderFake implements CdpConnection {
 						frameId,
 						request: { url, method: "GET" },
 						responseStatusCode: busy > 0 ? 429 : file || page ? 200 : 404,
-						responseHeaders: [{ name: "content-type", value: file ? "application/pdf" : "text/html" }],
+						responseHeaders: [{ name: "content-type", value: file ? (/\.jpe?g$/i.test(url) ? "image/jpeg" : "application/pdf") : "text/html" }],
 					}, sessionId), 0);
 				} else {
 					setTimeout(() => this.emit("Fetch.requestPaused", { requestId, frameId, request: { url, method: "GET" } }, sessionId), 0);
@@ -177,7 +197,8 @@ class FolderFake implements CdpConnection {
 	htmlFor(url: string): string {
 		const page = this.pages.get(url) ?? { title: "", links: [] };
 		const anchors = (where?: FakeLink["inside"]) => page.links.filter((link) => link.inside === where).map((link) => `<a href="${link.href}">${link.text}</a>`).join("");
-		return `<!DOCTYPE html><html><head><title>${page.title}</title></head><body><nav>${anchors("nav")}</nav><div class="folder-breadcrumbs">${anchors("breadcrumb")}</div><div class="course-material-navigator"><div class="navigator-buttons">${anchors("toolbar")}</div></div><div id="main">${anchors(undefined)}</div></body></html>`;
+		const pictures = (page.images ?? []).map((image) => `<img src="${image.src}" alt="${image.alt}">`).join("");
+		return `<!DOCTYPE html><html><head><title>${page.title}</title></head><body><nav>${anchors("nav")}</nav><div class="folder-breadcrumbs">${anchors("breadcrumb")}</div><div class="course-material-navigator"><div class="navigator-buttons">${anchors("toolbar")}</div></div><div id="main">${anchors(undefined)}${pictures}</div></body></html>`;
 	}
 
 	private documentFor(url: string): Record<string, unknown> {
@@ -357,6 +378,39 @@ test("pages that come whole in their HTML are read without loading them: two fol
 	}
 });
 
+test("an image item saves its own picture through the page's HTML, not the lightbox preview, without loading the page", async () => {
+	const site = chapter();
+	site.serveHtml = true;
+	const itemUrl = `${SITE}/course/2/materials/gp/700`;
+	const preview = `${SITE}/attachment/700/lightbox_preview.jpg`;
+	const picture = `${SITE}/attachment/700/source/board.jpg`;
+	site.pages.get(`${SITE}/course/1/materials?f=10`)!.links.push({ href: itemUrl, text: "Photo of the board" });
+	// A Schoology image item: the content links the site's small preview, and the
+	// HTML shows the real picture (seen live 2026-12-16: saves came out as lightbox_preview.jpg).
+	site.pages.set(itemUrl, {
+		title: "Photo of the board",
+		links: [{ href: preview, text: "Open the picture" }],
+		images: [{ src: picture, alt: "The board" }],
+	});
+	site.files.set(preview, JPEG);
+	site.files.set(picture, JPEG);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(site, dir);
+	try {
+		const result = await browser.saveFolder();
+		assert.deepEqual(result.failed, []);
+		const names = result.saved.map((item) => item.name).sort();
+		assert.deepEqual(names, ["board.jpg", "f200.pdf", "f201.pdf", "f203.pdf", "f300.pdf"], "the real picture, not its preview");
+		assert.ok(!site.pagesRead.includes(itemUrl), "the image item page was never loaded in a hidden tab");
+		assert.equal(result.pages.loaded, 0, "every page came from its own HTML");
+		const image = result.saved.find((item) => item.name === "board.jpg")!;
+		assert.equal(image.timing?.page, "html", "the picture's save says its page came from the HTML");
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("a file read without saving lands outside the save folder and is gone when the run ends", async () => {
 	const fake = chapter();
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
@@ -379,20 +433,21 @@ test("a file read without saving lands outside the save folder and is gone when 
 	assert.ok(!fs.existsSync(readPath), "the run's scratch copies are removed when it ends");
 });
 
-test("contentLinksFromHtml reads a page's content links, never its menus, toolbars, dropdowns or templates", () => {
+test("contentFilesFromHtml reads a page's content links and pictures, never its menus, toolbars, dropdowns or templates", () => {
 	const html = `<html><head><title> Unit 2 | School </title></head><body>
-		<header><a href="/home">Home</a></header>
+		<header><a href="/home">Home</a><img src="/logo.png" alt="Logo"></header>
 		<div class="dropdown-view course-materials-folders"><a href="/course/1/materials?f=7">Unit 3</a></div>
 		<span id="toolbar-folder-up"><a href="/course/1/materials">Up</a></span>
-		<template><a href="/course/1/materials?f=9">Drawn later</a></template>
-		<div id="main"><a href="/course/1/materials?f=8">Test   Outline</a><a href="gp/5">Notes.docx</a></div>
+		<template><a href="/course/1/materials?f=9">Drawn later</a><img src="/late.jpg" alt="Late"></template>
+		<div id="main"><a href="/course/1/materials?f=8">Test   Outline</a><a href="gp/5">Notes.docx</a><img src="/course/1/photo.jpg" alt=" The board "></div>
 	</body></html>`;
-	const read = contentLinksFromHtml(html, `${SITE}/course/1/materials?f=2`);
+	const read = contentFilesFromHtml(html, `${SITE}/course/1/materials?f=2`);
 	assert.equal(read.title, "Unit 2 | School");
 	assert.deepEqual(read.links, [
 		{ href: `${SITE}/course/1/materials?f=8`, text: "Test Outline" },
 		{ href: `${SITE}/course/1/gp/5`, text: "Notes.docx" },
 	]);
+	assert.deepEqual(read.pictures, [{ href: `${SITE}/course/1/photo.jpg`, text: "The board" }], "only pictures in the page's content count");
 });
 
 test("saveFolder refuses to start on an off-limits page and reports pages it couldn't read", async () => {

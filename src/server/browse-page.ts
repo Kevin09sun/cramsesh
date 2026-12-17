@@ -33,21 +33,25 @@ import {
 	type ProblemInput,
 	type SaveTarget,
 	type SavedItem,
+	type SaveTiming,
 } from "./browse-page.contract.ts";
 import {
 	FOLDER_DEPTH,
 	MAX_DOWNLOAD_BYTES,
 	classifyResponseFile,
 	fileDownloadUrl,
+	filesOnPage,
 	folderLinkKind,
 	headerValue,
 	isFileAddress,
+	isItemPage,
 	withoutFragment,
 	looksLikeHtml,
 	problemsFilename,
 	sanitizeWindowsFilename,
 	uniqueFilename,
 	validateDownloadedFile,
+	type FileLink,
 } from "./browse-save.ts";
 import type { CdpConnection, CdpResult } from "./cdp-client.ts";
 import {
@@ -162,9 +166,9 @@ interface DomTreeNode {
  * Prev/Next/Up) and dropdowns (its list of every folder) are left out: they
  * lead around the site, not into the folder.
  */
-function linksFromTree(root: DomTreeNode | undefined, url: string): { title: string; links: Array<{ href: string; text: string }> } {
+function linksFromTree(root: DomTreeNode | undefined, url: string, pictures?: FileLink[]): { title: string; links: FileLink[] } {
 	let title = "";
-	const links: Array<{ href: string; text: string }> = [];
+	const links: FileLink[] = [];
 	const attrs = (node: DomTreeNode): Record<string, string> => {
 		const out: Record<string, string> = {};
 		const list = node.attributes ?? [];
@@ -184,6 +188,18 @@ function linksFromTree(root: DomTreeNode | undefined, url: string): { title: str
 				links.push({ href: new URL(a.href, base).href, text: textOf(node).replace(/\s+/g, " ").trim().slice(0, 200) });
 			} catch {
 				/* not an address */
+			}
+		}
+		// A picture can be the page's own material (an image item); `data-src`
+		// is where a lazy-loaded picture keeps its real address.
+		if (pictures && tag === "img" && !chrome) {
+			for (const address of [a["data-src"], a.src]) {
+				if (!address) continue;
+				try {
+					pictures.push({ href: new URL(address, base).href, text: (a.alt ?? "").replace(/\s+/g, " ").trim().slice(0, 200) });
+				} catch {
+					/* not an address */
+				}
 			}
 		}
 		for (const child of node.children ?? []) walk(child, base, chrome);
@@ -213,14 +229,18 @@ function htmlTree(node: Node): DomTreeNode {
 }
 
 /**
- * The content links in a page's HTML as the server sent it. Pages a site
- * draws on the server (Schoology's folders and file pages) list everything
- * here, read in well under a second; pages drawn by scripts list nothing,
- * and the caller loads those in a hidden tab instead.
+ * The content links and pictures in a page's HTML as the server sent it.
+ * Pages a site draws on the server (Schoology's folders and file pages) list
+ * everything here, read in well under a second; pages drawn by scripts list
+ * nothing, and the caller loads those in a hidden tab instead. A save reads
+ * an image item's own picture from here: often only the site's small preview
+ * is a link.
  */
-export function contentLinksFromHtml(html: string, url: string): { title: string; links: Array<{ href: string; text: string }> } {
+export function contentFilesFromHtml(html: string, url: string): { title: string; links: FileLink[]; pictures: FileLink[] } {
 	const { document } = parseHTML(html);
-	return linksFromTree(htmlTree(document.documentElement as unknown as Node), url);
+	const pictures: FileLink[] = [];
+	const read = linksFromTree(htmlTree(document.documentElement as unknown as Node), url, pictures);
+	return { ...read, pictures };
 }
 
 /** Most HTML a page read keeps (Schoology's pages are about 0.2–0.3 MB). */
@@ -1323,7 +1343,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	/** Items inside the latest snapshot's folders (no element on the page) → their folder's name. */
 	const insideRefs = new Map<number, string>();
 	/** Folder pages read for the view this run, by address: a revisit costs nothing. */
-	const folderReads = new Map<string, Promise<PageLinks | null>>();
+	const folderReads = new Map<string, Promise<SavePage | null>>();
+	/** Pages read this run for saves, by address: the view and every save share one read. */
+	const pageReads = new Map<string, Promise<SavePage>>();
 	let peeksRunning = 0;
 	const peekQueue: Array<() => void> = [];
 	/** The page the latest snapshot read (for rules that depend on the page). */
@@ -1788,6 +1810,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			saveTarget = save;
 			stagingDir = null;
 			folderReads.clear();
+			pageReads.clear();
 			await browserDriver().open();
 			browserDriver().setController("agent");
 			setAgentState({ chatId, goal, activity: "Starting", waitingFor: null });
@@ -2184,6 +2207,39 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return run;
 	}
 
+	/** Where one save's time goes, filled in as it runs (the run log shows it per file). */
+	interface SaveClock {
+		started: number;
+		pageMs: number;
+		page: SaveTiming["page"];
+		fetchMs: number;
+		waitMs: number;
+		fallbackMs: number;
+	}
+
+	/** A fresh clock, told how long the page that named the file took to read. */
+	function saveClock(page?: Pick<SavePage, "readMs" | "readBy">): SaveClock {
+		return { started: Date.now(), pageMs: page?.readMs ?? 0, page: page?.readBy ?? "none", fetchMs: 0, waitMs: 0, fallbackMs: 0 };
+	}
+
+	/** A clock for one of several files named by the same page: the page's read belongs to each. */
+	function childClock(clock: SaveClock): SaveClock {
+		return { started: Date.now(), pageMs: clock.pageMs, page: clock.page, fetchMs: 0, waitMs: 0, fallbackMs: 0 };
+	}
+
+	/** The saved items with the clock's timing on each. */
+	function timedItems(items: SavedItem[], clock: SaveClock): SavedItem[] {
+		const timing: SaveTiming = {
+			ms: Date.now() - clock.started,
+			pageMs: clock.pageMs,
+			page: clock.page,
+			fetchMs: clock.fetchMs,
+			waitMs: clock.waitMs,
+			fallbackMs: clock.fallbackMs,
+		};
+		return items.map((item) => ({ ...item, timing }));
+	}
+
 	/** The file link `ref` names on the latest snapshot (or in its folder view), with the page it sits on. */
 	async function fileLinkAt(ref: number): Promise<{ href: string; name: string; pageTitle: string }> {
 		const element = byRef.get(ref);
@@ -2224,7 +2280,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	 * otherwise a page is refused. Several saves may run at once: each has its
 	 * own staging folder, and Chrome downloads take turns.
 	 */
-	async function saveLink(href: string, nameHint: string, pageTitle: string, followPage: boolean, target: SaveTarget = requireSaveTarget()): Promise<SavedItem[]> {
+	async function saveLink(href: string, nameHint: string, pageTitle: string, followPage: boolean, target: SaveTarget = requireSaveTarget(), clock: SaveClock = saveClock()): Promise<SavedItem[]> {
 		if (isGoogleSignInPage(href)) throw new BrowseRefusal("That link opens a sign-in page, not a file.");
 		const hrefReason = agentNavigationReason(href);
 		if (hrefReason) throw new BrowseRefusal(hrefReason);
@@ -2240,51 +2296,68 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			// Chrome's viewer, so the download manager never sees it. Schoology
 			// answers 429 when several saves run at once (seen live 2026-12-14):
 			// wait as it asks and try again.
-			let fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, pageTitle);
+			const fetch = async (): Promise<FetchSaveOutcome> => {
+				const started = Date.now();
+				const outcome = await saveViaFetch(tab.conn, downloadUrl, staging, target, pageTitle);
+				clock.fetchMs += Date.now() - started;
+				return outcome;
+			};
+			let fetched = await fetch();
 			for (let attempt = 1; fetched.kind === "busy" && attempt < BUSY_ATTEMPTS; attempt++) {
-				await new Promise((resolve) => setTimeout(resolve, Math.min(fetched.kind === "busy" ? fetched.waitMs : 0, BUSY_WAIT_CAP_MS) * attempt));
+				const waitMs = Math.min(fetched.kind === "busy" ? fetched.waitMs : 0, BUSY_WAIT_CAP_MS) * attempt;
+				const waiting = Date.now();
+				await new Promise((resolve) => setTimeout(resolve, waitMs));
+				clock.waitMs += Date.now() - waiting;
 				const stop = stoppedReason();
 				if (stop) throw stop;
-				fetched = await saveViaFetch(tab.conn, downloadUrl, staging, target, pageTitle);
+				fetched = await fetch();
 			}
 			if (fetched.kind === "busy") throw new BrowseRefusal("The site is busy (too many requests); try this file again in a moment.");
 			if (fetched.kind === "saved") {
-				return [{ kind: "file", name: fetched.name, path: fetched.path, source: href }];
+				return timedItems([{ kind: "file", name: fetched.name, path: fetched.path, source: href }], clock);
 			}
 			if (fetched.kind === "page") {
 				// A link that lands on a Google editor: save its export.
 				const landed = withoutFragment(fetched.url);
-				if (isFileAddress(landed) && fileDownloadUrl(landed) !== downloadUrl) return await saveLink(landed, nameHint, pageTitle, false, target);
+				if (isFileAddress(landed) && fileDownloadUrl(landed) !== downloadUrl) return await saveLink(landed, nameHint, pageTitle, false, target, clock);
 				const notAFile = "That link opened a page, not a file. If it needs a sign-in, ask the learner.";
 				if (!followPage) throw new BrowseRefusal(notAFile);
 				let page: PageLinks | null = null;
-				// A page drawn on the server (a Schoology file page) names its file
-				// in the HTML already fetched: no hidden tab to load.
+				let pictures: FileLink[] = [];
+				// A page drawn on the server (a Schoology file page, an image item)
+				// names its file in the HTML already fetched: no hidden tab to load.
 				if (fetched.html !== undefined) {
-					const quick = contentLinksFromHtml(fetched.html, fetched.url);
-					if (quick.links.some((link) => isFileAddress(withoutFragment(link.href)))) page = { url: fetched.url, ...quick };
+					const quick = contentFilesFromHtml(fetched.html, fetched.url);
+					if (namesSaveItems(quick.links, quick.pictures, fetched.url)) {
+						page = { url: fetched.url, ...quick };
+						pictures = quick.pictures;
+						if (clock.page === "none") clock.page = "html";
+					}
 				}
 				if (!page) {
+					const started = Date.now();
 					try {
 						page = await readPageLinks(fetched.url);
 					} catch (error) {
 						if (error instanceof BrowseRefusal) throw new BrowseRefusal(notAFile);
 						throw error;
 					}
+					clock.pageMs += Date.now() - started;
+					clock.page = "rendered";
 				}
 				// An item page that heads straight to a Google Doc is that Doc.
 				const pageUrl = withoutFragment(page.url);
-				if (isFileAddress(pageUrl) && fileDownloadUrl(pageUrl) !== downloadUrl) return await saveLink(pageUrl, nameHint || page.title, pageTitle, false, target);
-				const files = [...new Set(page.links.filter((link) => isFileAddress(link.href)).map((link) => withoutFragment(link.href)))];
+				if (isFileAddress(pageUrl) && fileDownloadUrl(pageUrl) !== downloadUrl) return await saveLink(pageUrl, nameHint || page.title, pageTitle, false, target, clock);
+				const files = filesOnPage(page.links, pictures);
 				if (files.length === 0) throw new BrowseRefusal(notAFile);
-				const names = new Map(page.links.map((link) => [withoutFragment(link.href), link.text]));
+				const names = new Map(files.map((link) => [link.href, link.text]));
 				// One link that turns out not to be a file must not lose the
 				// page's real files: save what saves, fail only if nothing did.
 				const saved: SavedItem[] = [];
 				let firstFailure: unknown = null;
 				for (const file of files) {
 					try {
-						saved.push(...await saveLink(file, names.get(file) ?? "", page.title, false, target));
+						saved.push(...await saveLink(file.href, names.get(file.href) ?? "", page.title, false, target, childClock(clock)));
 					} catch (error) {
 						if (error instanceof BrowseStopped) throw error;
 						firstFailure ??= error;
@@ -2295,6 +2368,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			}
 
 			// Fallback: the URL started a download rather than a document.
+			const fallbackStarted = Date.now();
 			const outcome = await oneDownloadAtATime(async () => {
 				try {
 					await tab.conn.send("Browser.setDownloadBehavior", {
@@ -2312,6 +2386,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					}
 				}
 			});
+			clock.fallbackMs += Date.now() - fallbackStarted;
 			if (outcome.kind === "refused") throw new BrowseRefusal(outcome.reason);
 
 			let size = 0;
@@ -2342,7 +2417,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			const finalName = uniqueFilename(target.dir, cleanName);
 			const finalPath = path.join(target.dir, finalName);
 			moveFile(outcome.path, finalPath);
-			return [{ kind: "file", name: finalName, path: finalPath, source: href }];
+			return timedItems([{ kind: "file", name: finalName, path: finalPath, source: href }], clock);
 		} finally {
 			fs.rmSync(staging, { recursive: true, force: true });
 		}
@@ -2353,7 +2428,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		url: string;
 		title: string;
 		/** Links in the page's content (menus, headers, footers and breadcrumbs left out). */
-		links: Array<{ href: string; text: string }>;
+		links: FileLink[];
 	}
 
 	/**
@@ -2434,6 +2509,55 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			if (sessionId) await conn.send("Fetch.disable", {}, sessionId).catch(() => {});
 			if (targetId) await conn.send("Target.closeTarget", { targetId }).catch(() => {});
 		}
+	}
+
+	/** A page read for a save: what the page holds, how it was read and what the read cost. */
+	interface SavePage extends PageLinks {
+		/** Pictures in the page's content, from its HTML (an image item shows its own picture). */
+		pictures: FileLink[];
+		/** "html" when the page named its items in its own HTML, "rendered" when it had to load in a hidden tab. */
+		readBy: "html" | "rendered";
+		/** How long the read took, in ms. */
+		readMs: number;
+	}
+
+	/** Whether a page's HTML names things a save can use: its files, folders or items, or an image item's picture. */
+	function namesSaveItems(links: FileLink[], pictures: FileLink[], pageUrl: string): boolean {
+		const base = withoutFragment(pageUrl);
+		if (links.some((link) => folderLinkKind(withoutFragment(link.href), base) !== null)) return true;
+		// A picture only counts on an item page: elsewhere it is decoration.
+		return isItemPage(base) && pictures.some((picture) => isFileAddress(picture.href));
+	}
+
+	/** A page's HTML read at the network layer, when it names things a save can use; null otherwise. */
+	async function readPageHtmlForSave(url: string): Promise<SavePage | null> {
+		const started = Date.now();
+		const quick = await fetchPageHtml(url).catch(() => null);
+		if (!quick) return null;
+		const parsed = contentFilesFromHtml(quick.html, quick.url);
+		if (!namesSaveItems(parsed.links, parsed.pictures, quick.url)) return null;
+		return { url: quick.url, ...parsed, readBy: "html", readMs: Date.now() - started };
+	}
+
+	/**
+	 * A page read once per run for saves: from its HTML when the site draws it
+	 * there (a Schoology folder or file page, well under a second), else loaded
+	 * in a hidden tab (4–7 s). The view and every save share the one read.
+	 */
+	function readPageForSave(url: string): Promise<SavePage> {
+		const known = pageReads.get(url);
+		if (known) return known;
+		const read = (async (): Promise<SavePage> => {
+			const started = Date.now();
+			const quick = await readPageHtmlForSave(url);
+			if (quick) return quick;
+			const page = await readPageLinks(url);
+			return { ...page, pictures: [], readBy: "rendered", readMs: Date.now() - started };
+		})();
+		pageReads.set(url, read);
+		// A failed read may be tried again by a later save.
+		read.catch(() => pageReads.delete(url));
+		return read;
 	}
 
 	/**
@@ -2544,24 +2668,21 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 
 	/**
 	 * One folder page read for the view, at most PARALLEL_PEEKS at a time, once
-	 * per run. A page drawn on the server is read from its HTML (well under a
-	 * second); otherwise it loads in a hidden tab (4–7 s), unless `quickOnly`.
+	 * per run: the same read a save uses. A page drawn on the server is read
+	 * from its HTML (well under a second); otherwise it loads in a hidden tab
+	 * (4–7 s), unless `quickOnly`.
 	 */
-	function readFolderOnce(url: string, quickOnly = false): Promise<PageLinks | null> {
+	function readFolderOnce(url: string, quickOnly = false): Promise<SavePage | null> {
 		const known = folderReads.get(url);
 		if (known) return known;
-		const read = (async () => {
+		const read = (async (): Promise<SavePage | null> => {
 			if (peeksRunning >= PARALLEL_PEEKS) await new Promise<void>((resolve) => peekQueue.push(resolve));
 			peeksRunning++;
 			try {
-				const quick = await fetchPageHtml(url).catch(() => null);
-				if (quick) {
-					const parsed = contentLinksFromHtml(quick.html, quick.url);
-					const base = withoutFragment(quick.url);
-					if (parsed.links.some((link) => folderLinkKind(withoutFragment(link.href), base) !== null)) return { url: quick.url, ...parsed };
-				}
-				if (quickOnly) return null;
-				return await readPageLinks(url);
+				const cached = pageReads.get(url);
+				if (cached) return await cached;
+				if (quickOnly) return await readPageHtmlForSave(url);
+				return await readPageForSave(url);
 			} catch {
 				return null;
 			} finally {
@@ -2571,7 +2692,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		})();
 		folderReads.set(url, read);
 		// A failed read may be tried again by a later view.
-		void read.then((links) => { if (!links) folderReads.delete(url); });
+		void read.then((page) => { if (!page) folderReads.delete(url); });
 		return read;
 	}
 
@@ -2708,22 +2829,30 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			if (error instanceof BrowseStopped) throw error;
 			failed.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
 		};
-		const files = new Map<string, { text: string; title: string }>();
+		const files = new Map<string, { text: string; title: string; page?: SavePage }>();
 		const items = new Map<string, string>();
 		const visited = new Set<string>();
+		const pages = { quick: 0, loaded: 0, ms: 0 };
+		const countPage = (page: SavePage): void => {
+			if (page.readBy === "html") pages.quick++;
+			else pages.loaded++;
+			pages.ms += page.readMs;
+		};
 		let level = [withoutFragment(start)];
 		let folderTitle = "";
 		for (let depth = 0; depth <= FOLDER_DEPTH && level.length > 0; depth++) {
 			const next: string[] = [];
-			const pages = await mapLimit(level, PARALLEL_PAGES, async (folderUrl) => {
+			const reads = await mapLimit(level, PARALLEL_PAGES, async (folderUrl) => {
 				try {
-					return await readPageLinks(folderUrl);
+					const page = await readPageForSave(folderUrl);
+					countPage(page);
+					return page;
 				} catch (error) {
 					failure(folderUrl, error);
 					return null;
 				}
 			});
-			for (const page of pages) {
+			for (const page of reads) {
 				if (!page) continue;
 				if (!folderTitle) folderTitle = page.title;
 				visited.add(withoutFragment(page.url));
@@ -2741,30 +2870,30 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 
 		await mapLimit([...items], PARALLEL_PAGES, async ([itemUrl, text]) => {
 			try {
-				const page = await readPageLinks(itemUrl);
+				const page = await readPageForSave(itemUrl);
 				// A link material may land straight on a Google Doc.
 				if (isFileAddress(page.url)) {
 					const href = withoutFragment(page.url);
-					if (!files.has(href)) files.set(href, { text: text || page.title, title: page.title });
+					if (!files.has(href)) files.set(href, { text: text || page.title, title: page.title, page });
 				}
-				for (const link of page.links) {
-					const href = withoutFragment(link.href);
-					if (isFileAddress(href) && !files.has(href)) files.set(href, { text: link.text, title: page.title });
+				// An image item gives its own picture, not the site's small preview of it.
+				for (const file of filesOnPage(page.links, page.pictures)) {
+					if (!files.has(file.href)) files.set(file.href, { text: file.text, title: page.title, page });
 				}
 			} catch (error) {
 				failure(text || itemUrl, error);
 			}
 		});
 
-		const results = await mapLimit([...files], PARALLEL_SAVES, async ([href, { text, title }]) => {
+		const results = await mapLimit([...files], PARALLEL_SAVES, async ([href, { text, title, page }]) => {
 			try {
-				return await saveLink(href, text, title, false);
+				return await saveLink(href, text, title, false, requireSaveTarget(), saveClock(page));
 			} catch (error) {
 				failure(text || href, error);
 				return [];
 			}
 		});
-		return { folder: folderTitle || start, saved: results.flat(), failed };
+		return { folder: folderTitle || start, saved: results.flat(), failed, pages };
 	}
 
 	interface NormalizedProblem {

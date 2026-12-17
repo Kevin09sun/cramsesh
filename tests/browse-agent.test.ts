@@ -50,7 +50,7 @@ function fakeBrowser(overrides: Partial<AgentBrowser> = {}) {
 		async readFile(ref) { calls.push(`read-file ${ref}`); return []; },
 		async saveFile(ref) { calls.push(`save-file ${ref}`); return [{ kind: "file", name: "Unit 4 Study Guide.pdf", path: "C:\files\Unit 4 Study Guide.pdf", source: "https://canvas.example/files/9/download" }]; },
 		async capturePages() { calls.push("capture-pages"); return { png: "UE5H", url: SNAP.url, title: "Physics 12" }; },
-		async saveFolder(ref) { calls.push(`save-folder ${ref ?? "here"}`); return { folder: "Chapter 3", saved: [{ kind: "file", name: "3.1.pdf", path: "C:/files/3.1.pdf", source: "https://school.example/a/1/source/x.pdf" }], failed: [] }; },
+		async saveFolder(ref) { calls.push(`save-folder ${ref ?? "here"}`); return { folder: "Chapter 3", saved: [{ kind: "file", name: "3.1.pdf", path: "C:/files/3.1.pdf", source: "https://school.example/a/1/source/x.pdf" }], failed: [], pages: { quick: 0, loaded: 0, ms: 0 } }; },
 		async peekFolders() { return []; },
 		async saveProblems(problems) { calls.push(`save-problems ${problems.length}`); return { kind: "problems", name: "problems-modules.md", path: "C:\files\problems-modules.md", source: SNAP.url }; },
 		...overrides,
@@ -483,6 +483,7 @@ describe("speed: a whole folder in one save_folder", () => {
 						{ kind: "file", name: "3.2.pdf", path: "C:\\files\\3.2.pdf", source: "https://school.example/attachment/2/source/b.pdf" },
 					],
 					failed: ["Locked: That page is off-limits."],
+					pages: { quick: 1, loaded: 0, ms: 400 },
 				};
 			},
 		});
@@ -493,6 +494,36 @@ describe("speed: a whole folder in one save_folder", () => {
 		assert.deepEqual(state.saved.map((item) => item.name), ["3.1.pdf", "3.2.pdf"]);
 		assert.match(result, /^Saved 2 files from "Chapter 3"\./);
 		assert.match(result, /Couldn't save:\n- Locked: That page is off-limits\./);
+		const pages = state.log.filter((entry) => entry.tool === "save_folder" && entry.input === JSON.stringify("Chapter 3"));
+		assert.equal(pages.length, 1, "the folder's page read is a row of its own");
+		assert.match(pages[0]!.outcome, /^Read 1 folder page in 0\.4 s — all from their own HTML$/);
+	});
+
+	it("gives each saved file a row of its own saying where its time went", async () => {
+		const started = { ms: 4_200, pageMs: 3_200, page: "rendered" as const, fetchMs: 900, waitMs: 2_000, fallbackMs: 0 };
+		const { browser } = fakeBrowser({
+			async saveFolder() {
+				return {
+					folder: "Chapter 3",
+					saved: [{ kind: "file", name: "Slow.pdf", path: "C:\\files\\Slow.pdf", source: "https://school.example/attachment/1/source/a.pdf", timing: started }],
+					failed: [],
+					pages: { quick: 2, loaded: 1, ms: 5_000 },
+				};
+			},
+		});
+		const state = runState();
+		await tool(createBrowseTools(browser, state, { canSeeImages: false }), "save_folder").execute("a", {});
+		const file = state.log.find((entry) => entry.input === JSON.stringify("Slow.pdf"));
+		assert.ok(file);
+		assert.equal(file.tool, "save_folder");
+		assert.equal(file.seconds, 4.2);
+		assert.equal(
+			file.outcome,
+			"Saved in 4.2 s — page read 3.2 s by loading it, file fetched 0.9 s, waited 2.0 s",
+		);
+		assert.equal(state.toolTime.save_folder?.count, 1, "a file's own row adds no tool time");
+		const pages = state.log.find((entry) => entry.input === JSON.stringify("Chapter 3"));
+		assert.equal(pages?.outcome, "Read 3 folder pages in 5.0 s — 2 from their own HTML, 1 loaded");
 	});
 });
 
