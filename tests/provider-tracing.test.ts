@@ -1,6 +1,8 @@
 /** JS matcher + config-policy regressions; native Turbopack needs the real payload gate. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, posix } from "node:path";
 import { describe, it } from "node:test";
 import nextConfig from "../next.config.ts";
 
@@ -51,7 +53,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			"node_modules/@silvia-odwyer/photon-node/**/*",
 			"node_modules/@resvg/resvg-js-*/**/*",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/**/*",
-			"node_modules/@earendil-works/pi-ai/dist/auth/oauth/{load,github-copilot,xai,device-code}.js",
+			"node_modules/@earendil-works/pi-ai/dist/auth/oauth/{load,github-copilot,xai,device-code,trusted-url}.js",
 			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
 			"node_modules/@earendil-works/pi-agent-core/dist/**/*.json",
 			"node_modules/gcp-metadata/**/*",
@@ -64,5 +66,32 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 		const included = picomatch(closure, { dot: true });
 		for (const file of ["node_modules/gcp-metadata/build/src/index.js", "node_modules/json-bigint/lib/parse.js", "node_modules/bignumber.js/bignumber.js"]) assert.equal(included(file), true, file);
 		for (const file of ["data/private.json", "nested/data/private.json", "auth.json", ".env.local", "node_modules/unrelated/runtime.js", "node_modules/gcp-metadata-lookalike/index.js"]) assert.equal(included(file), false, file);
+	});
+});
+
+describe("the sign-in flows the build lists by hand", () => {
+	it("bring every file they import from their own folders", () => {
+		// The SDK loads these flows through variable imports, so the tracer
+		// never follows them: a library update that adds an import here ships
+		// a desktop app whose sign-in crashes (ERR_MODULE_NOT_FOUND).
+		const includes = nextConfig.outputFileTracingIncludes!["*"]!;
+		const included = picomatch(includes, { dot: true });
+		const flows = includes.find((pattern) => pattern.includes("/pi-ai/dist/auth/oauth/"));
+		assert.ok(flows, "the hand-listed sign-in flows");
+		const names = /\{([^}]+)\}\.js$/.exec(flows)![1]!.split(",");
+		const seen = new Set<string>();
+		const queue = names.map((name) => `${dirname(flows)}/${name}.js`);
+		while (queue.length > 0) {
+			const file = queue.pop()!;
+			if (seen.has(file)) continue;
+			seen.add(file);
+			for (const match of readFileSync(file, "utf8").matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) {
+				queue.push(posix.join(posix.dirname(file), match[1]!));
+			}
+		}
+		const blind = [...seen].filter((file) => /\/pi-ai\/dist\/(auth\/oauth|utils)\//.test(file));
+		for (const file of blind) {
+			assert.equal(included(file), true, `${file} is imported by a hand-listed sign-in flow: add it to outputFileTracingIncludes in next.config.ts (and this test's expected list).`);
+		}
 	});
 });

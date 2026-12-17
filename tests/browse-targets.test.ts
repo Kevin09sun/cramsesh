@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 
-process.env.LH_CHAT_FILES_DIR = join("X:", "local", "chat-files");
-process.env.LH_TEST_MATERIALS_DIR = join("X:", "local", "test-materials");
-process.env.LH_AP_PULLED_DIR = join("X:", "local", "ap-pulled");
+// An absolute folder on every OS ("X:/…" is relative on Linux).
+const LOCAL = resolve("/", "local");
+process.env.LH_CHAT_FILES_DIR = join(LOCAL, "chat-files");
+process.env.LH_TEST_MATERIALS_DIR = join(LOCAL, "test-materials");
+process.env.LH_AP_PULLED_DIR = join(LOCAL, "ap-pulled");
 const { afterBrowseRun, browseRunEnded, browseSaveTarget, browseSavingInto, dayStamp, PICK_FOLDER_ACTIVITY } = await import("../src/server/browse-targets.ts");
 import type { BrowseTargetDeps } from "../src/server/browse-targets.ts";
 import type { BrowseResult } from "../src/core/contracts.ts";
@@ -42,9 +44,9 @@ test("where a run saves: test folder/pulled/<day>, a local folder for tests with
 		{ t1: { folder: join("D:", "School", "Chem") }, t2: {} },
 	);
 	assert.deepEqual(await browseSaveTarget("c1", d), { dir: join("D:", "School", "Chem", "pulled", "2026-11-29"), sweep: { testId: "t1", folder: join("D:", "School", "Chem") } });
-	assert.deepEqual(await browseSaveTarget("c2", d), { dir: join("X:", "local", "test-materials", "t2"), sweep: { testId: "t2", folder: join("X:", "local", "test-materials", "t2") } });
-	assert.deepEqual(await browseSaveTarget("c3", d), { dir: join("X:", "local", "chat-files", "c3") });
-	assert.deepEqual(await browseSaveTarget("unknown-chat", d), { dir: join("X:", "local", "chat-files", "unknown-chat") });
+	assert.deepEqual(await browseSaveTarget("c2", d), { dir: join(LOCAL, "test-materials", "t2"), sweep: { testId: "t2", folder: join(LOCAL, "test-materials", "t2") } });
+	assert.deepEqual(await browseSaveTarget("c3", d), { dir: join(LOCAL, "chat-files", "c3") });
+	assert.deepEqual(await browseSaveTarget("unknown-chat", d), { dir: join(LOCAL, "chat-files", "unknown-chat") });
 });
 
 test("after a run: a test with a plan re-sweeps by itself; one without a plan waits for the tutor", () => {
@@ -61,14 +63,14 @@ test("after a run: nothing saved, a failed run, or a plan without a folder (gets
 	afterBrowseRun("c1", { ...saved, ok: false }, d);
 	assert.deepEqual(calls, []);
 	afterBrowseRun("c1", saved, d);
-	assert.deepEqual(calls, [`setFolder t1 ${join("X:", "local", "test-materials", "t1")}`, "resweep t1"]);
+	assert.deepEqual(calls, [`setFolder t1 ${join(LOCAL, "test-materials", "t1")}`, "resweep t1"]);
 });
 
 test("AP chats save per course and unit; an unknown or missing unit files under general", async () => {
 	const { d } = deps({ a1: { apCourseId: "ap1" } }, {});
-	assert.deepEqual(await browseSaveTarget("a1", d, "u2"), { dir: join("X:", "local", "ap-pulled", "ap1", "u2") });
-	assert.deepEqual(await browseSaveTarget("a1", d, "u9"), { dir: join("X:", "local", "ap-pulled", "ap1", "general") });
-	assert.deepEqual(await browseSaveTarget("a1", d), { dir: join("X:", "local", "ap-pulled", "ap1", "general") });
+	assert.deepEqual(await browseSaveTarget("a1", d, "u2"), { dir: join(LOCAL, "ap-pulled", "ap1", "u2") });
+	assert.deepEqual(await browseSaveTarget("a1", d, "u9"), { dir: join(LOCAL, "ap-pulled", "ap1", "general") });
+	assert.deepEqual(await browseSaveTarget("a1", d), { dir: join(LOCAL, "ap-pulled", "ap1", "general") });
 });
 
 test("a test with no folder asks for one first; the picked folder is stored and the run saves into it", async () => {

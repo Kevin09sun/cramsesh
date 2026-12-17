@@ -65,10 +65,10 @@ test("off by default; enabling persists before probing and reveals the version/a
 	assert(calls.indexOf("PUT /api/settings/claudeCode") < calls.indexOf("GET /api/claude-code"));
 	assert.notEqual(toggle().parentElement, button().parentElement);
 	assert.equal(document.querySelector('[role="status"]')?.parentElement, button().parentElement);
-	assert.match(document.body.textContent ?? "", /no background process required/);
+	assert.match(document.body.textContent ?? "", /no background process is required/);
 	assert.match(document.body.textContent ?? "", /not authentication, model access, or quota/);
 	assert.match(document.body.textContent ?? "", /Claude Code controls billing/);
-	assert.match(document.body.textContent ?? "", /Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated\./);
+	assert.match(document.body.textContent ?? "", /Verify AI claims independently; they may be inaccurate, incomplete, misleading, or outdated\./);
 	assert(document.querySelector("strong")?.textContent?.includes("Install and authenticate"));
 	assert.equal(document.querySelector("a")?.getAttribute("href"), "https://code.claude.com/docs/en/setup");
 	await act(async () => toggle().click());
