@@ -8,7 +8,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fs from "node:fs";
+import fsModule from "node:fs";
 import * as path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
@@ -101,5 +103,30 @@ test("activityFeed: contextLimit is the server's live-catalog join (owner amendm
 		for (const id of createdJobs) {
 			fs.unlinkSync(path.join(jobsDir, `${id}.json`));
 		}
+	}
+});
+
+test("activityFeed reads the jobs folder once, however many sessions there are", () => {
+	// A per-session read made the dock's fetch cost sessions × jobs file reads
+	// (48 × 123 on the owner's data: ~2 s with the server blocked meanwhile).
+	const chats = [1, 2, 3].map((n) => chatStore.createChat(`feed read-count ${n}`));
+	const createdJobs = chats.map((chat) => jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "tc_count" }).id);
+	const jobsDir = path.join(PATHS.data, "jobs");
+	const realReaddir = fsModule.readdirSync;
+	let jobsReads = 0;
+	try {
+		fsModule.readdirSync = ((dir: fs.PathLike, ...rest: unknown[]) => {
+			if (path.resolve(String(dir)) === path.resolve(jobsDir)) jobsReads++;
+			return (realReaddir as (...args: unknown[]) => unknown)(dir, ...rest);
+		}) as typeof fs.readdirSync;
+		syncBuiltinESMExports();
+		const feed = activityFeed();
+		assert.equal(feed.jobs.filter((job) => createdJobs.includes(job.id)).length, 3);
+		assert.equal(jobsReads, 1, "one read of the jobs folder for every session");
+	} finally {
+		fsModule.readdirSync = realReaddir;
+		syncBuiltinESMExports();
+		for (const id of createdJobs) fs.unlinkSync(path.join(jobsDir, `${id}.json`));
+		for (const chat of chats) chatStore.deleteChat(chat.id);
 	}
 });

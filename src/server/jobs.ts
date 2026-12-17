@@ -739,9 +739,15 @@ export function recoverStaleJobs(): void {
 	if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;
 	s.lastSweepAt = now;
 	try {
+		// One read of the jobs folder for every chat (not one per chat): a
+		// per-chat listJobs re-reads every job file, chats × jobs reads.
+		const jobsByChat = stores.jobStore.listJobsByChat();
 		for (const chat of stores.chatStore.listChats()) {
-			for (const job of stores.jobStore.listJobs(chat.id)) {
+			for (const job of jobsByChat.get(chat.id) ?? []) {
 				if (isJobLive(job.id)) continue; // never re-run beside live computation
+				// Only a running job or a pending delivery can owe anything; skip
+				// the rest before reading the chat's whole record.
+				if (job.status !== "running" && job.delivery?.status !== "pending") continue;
 				if (!stores.chatStore.getChat(job.chatId)) continue;
 				if (isTurnRunning(job.chatId)) continue;
 				const recovered = normalizeLegacyResult(job);
@@ -759,6 +765,13 @@ export function recoverStaleJobs(): void {
 	} catch (err) {
 		console.error("[jobs] stale-job recovery sweep failed:", err);
 	}
+}
+
+/** Every chat's jobs in ONE read of the jobs folder (+ the same lazy
+ *  recovery as listJobs), for views that span all chats. */
+export function listJobsByChat(): Map<string, JobRecord[]> {
+	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
+	return stores.jobStore.listJobsByChat();
 }
 
 /** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
