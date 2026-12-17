@@ -80,17 +80,17 @@ function answeredApMcq(overrides: Partial<QuestionAnswerData> = {}): QuestionAns
 }
 
 describe("AP: the live ap_mcq dock", () => {
-	it("is quiz-shaped, labelled AP · generated, with a reasoning field and no confidence slider", () => {
+	it("is quiz-shaped, labelled AP, generated, with a reasoning field and no confidence slider", () => {
 		const html = renderDock();
 		for (const option of apMcqInput.options) assert.ok(html.includes(option.label), `option ${option.label} renders`);
-		assert.match(html, /AP · generated/);
+		assert.match(html, /AP, generated/);
 		assert.match(html, /Your reasoning \(optional\)/);
 		assert.match(html, /I don(?:&#x27;|'|’)t know/);
 		assert.ok(!html.includes('data-testid="confidence-slider"'), "no confidence slider on an AP question");
 		assert.ok(!html.includes('data-testid="confidence-track"'), "no confidence rail on an AP question");
 	});
 
-	it("labels the collapsed bar AP · generated", () => {
+	it("labels the collapsed bar AP, generated", () => {
 		const html = renderToStaticMarkup(
 			<QuestionDock
 				toolName="ap_mcq"
@@ -102,7 +102,7 @@ describe("AP: the live ap_mcq dock", () => {
 			/>,
 		);
 		assert.ok(html.includes('data-testid="question-dock-bar"'), "the collapsed bar renders");
-		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?AP · generated/);
+		assert.match(html, /data-testid="question-dock-bar"[\s\S]*?AP, generated/);
 	});
 
 	it("renders the call's details", () => {
