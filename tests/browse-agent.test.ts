@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, validateToolArguments } from "@earendil-works/pi-ai";
 import {
 	BROWSE_STEP_LIMIT,
 	browseInstructions,
@@ -407,6 +407,15 @@ describe("stage 4: saving and class maps", () => {
 		assert.equal(state.proposedMaps[0]?.entries[0]?.what, "Files");
 		assert.match(text(await tool(tools, "propose_map").execute("c", { class: "Bio", entries: [{ site: "Canvas", page: "javascript:x", what: "x" }] })), /isn't complete/);
 		assert.equal(state.steps, 0);
+	});
+
+	it("propose_map declares the map's length limits, so a long description is refused by name", () => {
+		const { browser } = fakeBrowser();
+		const proposeMap = tool(createBrowseTools(browser, runState(), { canSeeImages: false }), "propose_map");
+		const entry = { site: "Canvas", page: "https://canvas.example/courses/1/modules", what: "x".repeat(200) };
+		const call = (what: string) => ({ type: "toolCall" as const, id: "m", name: "propose_map", arguments: { class: "Bio", entries: [{ ...entry, what }] } });
+		assert.doesNotThrow(() => validateToolArguments(proposeMap, call(entry.what)));
+		assert.throws(() => validateToolArguments(proposeMap, call("x".repeat(201))), /entries\.0\.what: .*200/);
 	});
 
 	it("confirmed classes come before the starting places in the instructions", () => {

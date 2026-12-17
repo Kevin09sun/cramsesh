@@ -15,7 +15,7 @@ import { Type, type TSchema, type Static } from "typebox";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseLogEntry, type BrowseTiming, type FolderPeek, type PageCapture, type PageElement, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
-import { parseClassMapInput, type ClassMap, type ClassMapEntry, type StartingPlace } from "../../core/browser.ts";
+import { BROWSER_URL_MAX, CLASS_MAP_ENTRIES_MAX, CLASS_MAP_TEXT_MAX, parseClassMapInput, type ClassMap, type ClassMapEntry, type StartingPlace } from "../../core/browser.ts";
 import type { PiEngine } from "../models.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { runSubagent } from "./pi-run.ts";
@@ -686,18 +686,20 @@ export function createBrowseTools(
 				})]
 			: []),
 		tool("propose_map", "Record where this class's materials live — the site, the Google account, and the pages that matter — so later runs can go straight there. The learner confirms or fixes it.",
+			// The limits parseClassMapInput enforces, declared so the model sees them and a field
+			// over its limit is refused by name instead of as an "incomplete" map.
 			Type.Object({
-				class: Type.String({ minLength: 1, description: "The class's name as the learner's sites show it." }),
+				class: Type.String({ minLength: 1, maxLength: CLASS_MAP_TEXT_MAX, description: "The class's name as the learner's sites show it." }),
 				entries: Type.Array(Type.Object({
-					site: Type.String({ description: "The site, e.g. Canvas, Google Classroom, Nelson." }),
-					account: Type.Optional(Type.String({ description: "The account it's signed in with, when you can see it." })),
-					page: Type.String({ description: "The page's address." }),
-					what: Type.String({ description: "What is there, e.g. 'Modules → Unit 4'." }),
-				}), { minItems: 1, maxItems: 12 }),
+					site: Type.String({ maxLength: CLASS_MAP_TEXT_MAX, description: "The site, e.g. Canvas, Google Classroom, Nelson." }),
+					account: Type.Optional(Type.String({ maxLength: CLASS_MAP_TEXT_MAX, description: "The account it's signed in with, when you can see it." })),
+					page: Type.String({ maxLength: BROWSER_URL_MAX, description: "The page's address." }),
+					what: Type.String({ maxLength: CLASS_MAP_TEXT_MAX, description: "What is there, e.g. 'Modules → Unit 4'." }),
+				}), { minItems: 1, maxItems: CLASS_MAP_ENTRIES_MAX }),
 			}),
 			async (input) => {
 				const parsed = parseClassMapInput({ name: input.class, entries: input.entries });
-				if (!parsed) return "That map isn't complete: every entry needs a site, a web address and what is there.";
+				if (!parsed) return `That map isn't complete: every entry needs a site, an http or https web address and what is there, each in at most ${CLASS_MAP_TEXT_MAX} characters.`;
 				const existing = state.proposedMaps.findIndex((m) => m.name.toLowerCase() === parsed.name.toLowerCase());
 				if (existing >= 0) state.proposedMaps[existing] = parsed;
 				else state.proposedMaps.push(parsed);
