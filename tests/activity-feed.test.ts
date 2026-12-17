@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fs from "node:fs";
+import fsModule from "node:fs";
 import * as path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 
@@ -111,10 +112,10 @@ test("activityFeed reads the jobs folder once, however many sessions there are",
 	const chats = [1, 2, 3].map((n) => chatStore.createChat(`feed read-count ${n}`));
 	const createdJobs = chats.map((chat) => jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "tc_count" }).id);
 	const jobsDir = path.join(PATHS.data, "jobs");
-	const realReaddir = fs.default.readdirSync;
+	const realReaddir = fsModule.readdirSync;
 	let jobsReads = 0;
 	try {
-		fs.default.readdirSync = ((dir: fs.PathLike, ...rest: unknown[]) => {
+		fsModule.readdirSync = ((dir: fs.PathLike, ...rest: unknown[]) => {
 			if (path.resolve(String(dir)) === path.resolve(jobsDir)) jobsReads++;
 			return (realReaddir as (...args: unknown[]) => unknown)(dir, ...rest);
 		}) as typeof fs.readdirSync;
@@ -123,7 +124,7 @@ test("activityFeed reads the jobs folder once, however many sessions there are",
 		assert.equal(feed.jobs.filter((job) => createdJobs.includes(job.id)).length, 3);
 		assert.equal(jobsReads, 1, "one read of the jobs folder for every session");
 	} finally {
-		fs.default.readdirSync = realReaddir;
+		fsModule.readdirSync = realReaddir;
 		syncBuiltinESMExports();
 		for (const id of createdJobs) fs.unlinkSync(path.join(jobsDir, `${id}.json`));
 		for (const chat of chats) chatStore.deleteChat(chat.id);
