@@ -295,18 +295,26 @@ async function transcribeDocument(
 		const content = await read(await fs.readFile(file.abs));
 		const parts = [marker(file.rel)];
 		if (content.markdown) parts.push(content.markdown);
-		let described = 0;
-		for (const image of content.images) {
+		// Pictures are described a few at a time (a picture-heavy notes file
+		// took over two minutes one by one); they stay in document order.
+		const descriptions = await mapLimit(content.images, CONCURRENCY, async (image) => {
 			throwIfAborted(deps.signal);
 			try {
-				const description = await deps.describe([{ png: image.data, mime: image.mime }], VISION_HINT);
-				parts.push(`${marker(file.rel)}\n\n${description}`);
-				described++;
+				return await deps.describe([{ png: image.data, mime: image.mime }], VISION_HINT);
 			} catch (error) {
 				if (deps.signal?.aborted) throw error;
+				return null;
+			}
+		});
+		let described = 0;
+		for (const description of descriptions) {
+			if (description === null) {
 				const entry = `${file.rel} (vision failed)`;
 				if (!unreadable.includes(entry)) unreadable.push(entry);
+				continue;
 			}
+			parts.push(`${marker(file.rel)}\n\n${description}`);
+			described++;
 		}
 		return {
 			rel: file.rel,

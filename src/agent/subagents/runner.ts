@@ -856,6 +856,9 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const sweepReader = save?.sweep ? deps.engineFor?.("sweepReader") : undefined;
 		const sweepReaderUsable =
 			sweepReader !== undefined && (deps.providerKeyMissing?.(sweepReader.model.provider, ROLE_SLOT.sweepReader) ?? null) === null;
+		const sweepExtractor = save?.sweep ? deps.engineFor?.("sweepExtractor") : undefined;
+		const sweepExtractorUsable =
+			sweepExtractor !== undefined && (deps.providerKeyMissing?.(sweepExtractor.model.provider, ROLE_SLOT.sweepExtractor) ?? null) === null;
 		const saveCopy = deps.browser?.saveCopiedPages;
 		const canCopy = usable && save !== null && saveCopy !== undefined && (engine?.model.input.includes("image") ?? false);
 		const controller = new AbortController();
@@ -887,11 +890,14 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				if (item.kind !== "file") return;
 				const sweep = save?.sweep;
 				if (sweep) {
-					// The sweep reads every file in the folder: read it now, once.
-					// The report doesn't wait — a sweep that starts first joins
-					// any read still running.
+					// The sweep reads every file in the folder: read it now, once,
+					// and start finding its test items. The report doesn't wait —
+					// a sweep that starts first joins any read or search still running.
 					void readTurn(() => prefetchTranscript(sweep.testId, sweep.folder, item.path, {
-						engines: { reader: sweepReaderUsable ? sweepReader : undefined },
+						engines: {
+							reader: sweepReaderUsable ? sweepReader : undefined,
+							extractor: sweepExtractorUsable ? sweepExtractor : undefined,
+						},
 						signal: controller.signal,
 						onUsage: (_role, usage) => onUsage(usage),
 					}));

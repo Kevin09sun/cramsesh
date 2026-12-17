@@ -18,6 +18,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseHTML } from "linkedom";
 import type { BrowserTab } from "../core/browser.ts";
 import { agentNavigationReason, classifyClick, isGoogleSignInPage, type ClickTarget } from "../core/browse-safety.ts";
 import {
@@ -99,6 +100,8 @@ const BLOCKER_FLAG = "__cramseshAgentBlocker";
 const ALLOWANCE_FLAG = "__cramseshAgentAllowSubmitOnce";
 const ANSWER_BOX_REFUSAL = "That box looks like it takes an answer or a message; typing there isn't allowed.";
 /** What the agent sees instead of a Google sign-in page's text and picture. */
+/** Google's account chooser (the list of signed-in accounts). */
+const ACCOUNT_CHOOSER = /^https:\/\/accounts\.google\.com\/[^?#]*accountchooser/i;
 const SIGN_IN_PAGE_TEXT = "(Google sign-in page — its text and picture are hidden. Pick the account already signed in here, or Continue.)";
 /** Words that mark a box as taking an answer or a message, in its own names. */
 const ANSWER_WORDS = /\b(answers?|responses?|solutions?|your work|reply|replies|comments?|explain|messages?|chat|feedback|essay)\b/i;
@@ -130,7 +133,10 @@ const PARALLEL_PAGES = 3;
 const PEEK_FOLDERS = 12;
 const PARALLEL_PEEKS = 4;
 const PEEK_WAIT_MS = 8_000;
-const PEEK_ITEMS = 120;
+const PEEK_ITEMS = 300;
+/** Folders inside those folders, listed too when their pages come whole in
+ *  their HTML (Schoology's do): how many at most. */
+const PEEK_SUBFOLDERS = 40;
 const PARALLEL_SAVES = 3;
 /** Page parts whose links are site navigation, not content. */
 const CHROME_TAGS = new Set(["nav", "header", "footer", "aside"]);
@@ -151,14 +157,12 @@ interface DomTreeNode {
 }
 
 /**
- * A loaded page's address, title and content links, read from the DOM (no
- * page script runs). Links inside menus, headers, footers, side panels,
- * breadcrumbs, toolbars (Schoology's Prev/Next/Up) and dropdowns (its list of
- * every folder) are left out: they lead around the site, not into the folder.
+ * A page's title and content links, from its DOM tree. Links inside menus,
+ * headers, footers, side panels, breadcrumbs, toolbars (Schoology's
+ * Prev/Next/Up) and dropdowns (its list of every folder) are left out: they
+ * lead around the site, not into the folder.
  */
-async function readContentLinks(conn: CdpConnection, sessionId: string): Promise<{ url: string; title: string; links: Array<{ href: string; text: string }> }> {
-	const { root } = await conn.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId) as { root?: DomTreeNode };
-	const url = root?.documentURL ?? "";
+function linksFromTree(root: DomTreeNode | undefined, url: string): { title: string; links: Array<{ href: string; text: string }> } {
 	let title = "";
 	const links: Array<{ href: string; text: string }> = [];
 	const attrs = (node: DomTreeNode): Record<string, string> => {
@@ -187,7 +191,53 @@ async function readContentLinks(conn: CdpConnection, sessionId: string): Promise
 		if (node.contentDocument) walk(node.contentDocument, node.contentDocument.documentURL || base, chrome);
 	};
 	if (root) walk(root, url, false);
-	return { url, title, links };
+	return { title, links };
+}
+
+/** A loaded page's address, title and content links, read from the DOM (no page script runs). */
+async function readContentLinks(conn: CdpConnection, sessionId: string): Promise<{ url: string; title: string; links: Array<{ href: string; text: string }> }> {
+	const { root } = await conn.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId) as { root?: DomTreeNode };
+	const url = root?.documentURL ?? "";
+	return { url, ...linksFromTree(root, url) };
+}
+
+/** Parsed HTML as the DOM tree shape CDP gives (no script runs, nothing loads). */
+function htmlTree(node: Node): DomTreeNode {
+	if (node.nodeType === 3) return { nodeType: 3, nodeName: "#text", nodeValue: node.nodeValue ?? "" };
+	const element = node as Element;
+	const attributes: string[] = [];
+	for (const attribute of Array.from(element.attributes ?? [])) attributes.push(attribute.name, attribute.value);
+	// A template's content is not on the page until a script puts it there.
+	const children = (node.nodeName ?? "").toLowerCase() === "template" ? [] : Array.from(node.childNodes ?? []).map(htmlTree);
+	return { nodeType: node.nodeType, nodeName: node.nodeName, attributes, children };
+}
+
+/**
+ * The content links in a page's HTML as the server sent it. Pages a site
+ * draws on the server (Schoology's folders and file pages) list everything
+ * here, read in well under a second; pages drawn by scripts list nothing,
+ * and the caller loads those in a hidden tab instead.
+ */
+export function contentLinksFromHtml(html: string, url: string): { title: string; links: Array<{ href: string; text: string }> } {
+	const { document } = parseHTML(html);
+	return linksFromTree(htmlTree(document.documentElement as unknown as Node), url);
+}
+
+/** Most HTML a page read keeps (Schoology's pages are about 0.2–0.3 MB). */
+const PAGE_HTML_CAP = 5 * 1024 * 1024;
+/** How long a page's HTML may take at the network layer. */
+const PAGE_FETCH_MS = 8_000;
+
+/** A paused response's body as HTML text, or null when it can't be read or is too big. */
+async function pausedHtml(conn: CdpConnection, sessionId: string, requestId: string): Promise<string | null> {
+	try {
+		const body = await conn.send("Fetch.getResponseBody", { requestId }, sessionId);
+		const encoded = typeof body.body === "string" ? body.body : "";
+		const bytes = body.base64Encoded === true ? Buffer.from(encoded, "base64") : Buffer.from(encoded, "utf-8");
+		return bytes.length > 0 && bytes.length <= PAGE_HTML_CAP ? bytes.toString("utf8") : null;
+	} catch {
+		return null;
+	}
 }
 
 // Saving (stage 4): one download at a time through Chrome, then move the
@@ -1503,7 +1553,26 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const after = await browserDriver().status();
 		const openedTab = after.tabs.some((openTab) => !knownTabs.has(openTab.id));
 		const label = element.name.trim() || element.role;
-		return `Clicked "${label}" — now on ${named(location.title)} — ${location.url}${openedTab ? " (opened a new tab)" : ""}`;
+		const outcome = `Clicked "${label}" — now on ${named(location.title)} — ${location.url}${openedTab ? " (opened a new tab)" : ""}`;
+		return signInPage ? outcome : pickOnlyAccount(outcome, location.url);
+	}
+
+	/**
+	 * Google's account chooser offering exactly one account is answered
+	 * without a model step: that account is clicked (the same click, with the
+	 * same checks, the agent would make). With several accounts the agent picks.
+	 */
+	async function pickOnlyAccount(outcome: string, url: string): Promise<string> {
+		if (!ACCOUNT_CHOOSER.test(url)) return outcome;
+		const snap = await snapshot();
+		const accounts = new Map<string, number>();
+		for (const element of snap.elements) {
+			const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(element.name)?.[0]?.toLowerCase();
+			if (email && !accounts.has(email)) accounts.set(email, element.ref);
+		}
+		if (accounts.size !== 1) return outcome;
+		const [email, ref] = [...accounts][0]!;
+		return `${outcome}\nSigned in with the only account offered (${email}). ${await click(ref)}`;
 	}
 
 	/** Every click ends here: on Google's sign-in page Google's own hops finish
@@ -1634,7 +1703,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		await waitForNavigation(tab.conn, tab.sessionId, () => tab.conn.send("Page.navigate", { url }, tab.sessionId), tab.targetId);
 		await enforceOffLimits();
 		const location = await activeLocation();
-		return `Opened ${named(location.title)} — ${location.url}`;
+		return pickOnlyAccount(`Opened ${named(location.title)} — ${location.url}`, location.url);
 	}
 
 	async function scroll(direction: "up" | "down"): Promise<string> {
@@ -1894,8 +1963,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	type FetchSaveOutcome =
 		| { kind: "saved"; name: string; path: string }
 		| { kind: "fallback" }
-		/** The link opened a web page (an item page that holds the file). */
-		| { kind: "page"; url: string }
+		/** The link opened a web page (an item page that holds the file), with its HTML when it was read. */
+		| { kind: "page"; url: string; html?: string }
 		/** The site answered 429 (too many requests): try again after `waitMs`. */
 		| { kind: "busy"; waitMs: number };
 
@@ -1944,6 +2013,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				};
 				const abort = (requestId: string): Promise<unknown> =>
 					conn.send("Fetch.failRequest", { requestId, errorReason: "Aborted" }, sessionId).catch(() => {});
+				const responseHtml = (requestId: string): Promise<string | null> => pausedHtml(conn, sessionId, requestId);
 
 				const handlePaused = async (params: CdpResult): Promise<void> => {
 					if (settled) return;
@@ -2000,8 +2070,9 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					const disposition = headerValue(headers, "content-disposition");
 					const info = classifyResponseFile(requestUrl, contentType, disposition, pageTitle);
 					if (info.kind === "html") {
+						const html = await responseHtml(requestId);
 						await abort(requestId);
-						settle({ kind: "page", url: requestUrl });
+						settle({ kind: "page", url: requestUrl, ...(html !== null ? { html } : {}) });
 						return;
 					}
 					if (info.kind === "other") {
@@ -2040,7 +2111,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 					}
 					if (looksLikeHtml(bytes)) {
 						await abort(requestId);
-						settle({ kind: "page", url: requestUrl });
+						settle({ kind: "page", url: requestUrl, ...(bytes.length <= PAGE_HTML_CAP ? { html: bytes.toString("utf8") } : {}) });
 						return;
 					}
 
@@ -2169,12 +2240,20 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				if (isFileAddress(landed) && fileDownloadUrl(landed) !== downloadUrl) return await saveLink(landed, nameHint, pageTitle, false);
 				const notAFile = "That link opened a page, not a file. If it needs a sign-in, ask the learner.";
 				if (!followPage) throw new BrowseRefusal(notAFile);
-				let page: PageLinks;
-				try {
-					page = await readPageLinks(fetched.url);
-				} catch (error) {
-					if (error instanceof BrowseRefusal) throw new BrowseRefusal(notAFile);
-					throw error;
+				let page: PageLinks | null = null;
+				// A page drawn on the server (a Schoology file page) names its file
+				// in the HTML already fetched: no hidden tab to load.
+				if (fetched.html !== undefined) {
+					const quick = contentLinksFromHtml(fetched.html, fetched.url);
+					if (quick.links.some((link) => isFileAddress(withoutFragment(link.href)))) page = { url: fetched.url, ...quick };
+				}
+				if (!page) {
+					try {
+						page = await readPageLinks(fetched.url);
+					} catch (error) {
+						if (error instanceof BrowseRefusal) throw new BrowseRefusal(notAFile);
+						throw error;
+					}
 				}
 				// An item page that heads straight to a Google Doc is that Doc.
 				const pageUrl = withoutFragment(page.url);
@@ -2258,6 +2337,86 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		title: string;
 		/** Links in the page's content (menus, headers, footers and breadcrumbs left out). */
 		links: Array<{ href: string; text: string }>;
+	}
+
+	/**
+	 * A page's HTML read at the network layer under the same checks as a save:
+	 * every request and redirect must pass the agent's address rules, and a
+	 * sign-in page, an error or anything but HTML gives null. Nothing renders
+	 * and no page script runs.
+	 */
+	async function fetchPageHtml(url: string): Promise<{ url: string; html: string } | null> {
+		if (isGoogleSignInPage(url) || agentNavigationReason(url)) return null;
+		const { conn } = await requireSession();
+		let targetId = "";
+		let sessionId = "";
+		try {
+			const created = await conn.send("Target.createTarget", { url: "about:blank", background: true });
+			targetId = typeof created.targetId === "string" ? created.targetId : "";
+			if (!targetId) return null;
+			const attached = await conn.send("Target.attachToTarget", { targetId, flatten: true });
+			sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
+			if (!sessionId) return null;
+			await conn.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }] }, sessionId);
+			return await new Promise<{ url: string; html: string } | null>((resolve) => {
+				let settled = false;
+				let unsubscribe = (): void => {};
+				const timer = setTimeout(() => settle(null), PAGE_FETCH_MS);
+				timer.unref?.();
+				function settle(value: { url: string; html: string } | null): void {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					unsubscribe();
+					resolve(value);
+				}
+				const handle = async (params: CdpResult): Promise<void> => {
+					if (settled) return;
+					const requestId = typeof params.requestId === "string" ? params.requestId : "";
+					if (!requestId) return;
+					const request = asRecord(params.request);
+					const requestUrl = typeof request?.url === "string" && request.url ? request.url : url;
+					const abort = (): Promise<unknown> => conn.send("Fetch.failRequest", { requestId, errorReason: "Aborted" }, sessionId).catch(() => {});
+					if (agentNavigationReason(requestUrl) || isGoogleSignInPage(requestUrl)) {
+						await abort();
+						settle(null);
+						return;
+					}
+					const status = typeof params.responseStatusCode === "number" ? params.responseStatusCode : 0;
+					if (status >= 300 && status < 400) {
+						const location = headerValue(params.responseHeaders, "location");
+						let next = location;
+						try {
+							next = new URL(location, requestUrl).href;
+						} catch {
+							/* keep the raw value: the rules below judge it */
+						}
+						if (location && (agentNavigationReason(next) || isGoogleSignInPage(next))) {
+							await abort();
+							settle(null);
+							return;
+						}
+						await conn.send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
+						return;
+					}
+					if (status < 200 || status >= 300 || !/text\/html|application\/xhtml/i.test(headerValue(params.responseHeaders, "content-type"))) {
+						await abort();
+						settle(null);
+						return;
+					}
+					const html = await pausedHtml(conn, sessionId, requestId);
+					await abort();
+					settle(html === null ? null : { url: requestUrl, html });
+				};
+				unsubscribe = conn.on("Fetch.requestPaused", (params) => {
+					void handle(params).catch(() => settle(null));
+				}, sessionId);
+				conn.send("Page.navigate", { url }, sessionId).catch(() => settle(null));
+			});
+		} finally {
+			if (sessionId) await conn.send("Fetch.disable", {}, sessionId).catch(() => {});
+			if (targetId) await conn.send("Target.closeTarget", { targetId }).catch(() => {});
+		}
 	}
 
 	/**
@@ -2366,14 +2525,25 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		}
 	}
 
-	/** One folder page read for the view, at most PARALLEL_PEEKS at a time, once per run. */
-	function readFolderOnce(url: string): Promise<PageLinks | null> {
+	/**
+	 * One folder page read for the view, at most PARALLEL_PEEKS at a time, once
+	 * per run. A page drawn on the server is read from its HTML (well under a
+	 * second); otherwise it loads in a hidden tab (4–7 s), unless `quickOnly`.
+	 */
+	function readFolderOnce(url: string, quickOnly = false): Promise<PageLinks | null> {
 		const known = folderReads.get(url);
 		if (known) return known;
 		const read = (async () => {
 			if (peeksRunning >= PARALLEL_PEEKS) await new Promise<void>((resolve) => peekQueue.push(resolve));
 			peeksRunning++;
 			try {
+				const quick = await fetchPageHtml(url).catch(() => null);
+				if (quick) {
+					const parsed = contentLinksFromHtml(quick.html, quick.url);
+					const base = withoutFragment(quick.url);
+					if (parsed.links.some((link) => folderLinkKind(withoutFragment(link.href), base) !== null)) return { url: quick.url, ...parsed };
+				}
+				if (quickOnly) return null;
 				return await readPageLinks(url);
 			} catch {
 				return null;
@@ -2391,7 +2561,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	/**
 	 * What is inside the folders the latest snapshot's page links to, read in
 	 * hidden tabs (each read passes the same checks as the agent's own
-	 * navigation). Only the page's content links count, never its menu or
+	 * navigation), and inside their folders too when those pages come whole in
+	 * their HTML. Only the page's content links count, never its menu or
 	 * breadcrumbs. Items get numbers after the page's own; a folder not read
 	 * within PEEK_WAIT_MS is listed as unread and finishes for a later view.
 	 */
@@ -2413,14 +2584,38 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		const wanted = [...folders].slice(0, PEEK_FOLDERS);
 		if (wanted.length === 0) return [];
 
+		const deadline = Date.now() + PEEK_WAIT_MS;
 		const settled = new Map<string, PageLinks | null>();
-		const reads = wanted.map(([href]) => readFolderOnce(href).then((links) => { settled.set(href, links); }));
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		await Promise.race([
-			Promise.all(reads),
-			new Promise<void>((resolve) => { timer = setTimeout(resolve, PEEK_WAIT_MS); }),
-		]);
-		clearTimeout(timer);
+		const waitFor = async (reads: Array<Promise<void>>): Promise<void> => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([
+				Promise.all(reads),
+				new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now())); }),
+			]);
+			clearTimeout(timer);
+		};
+		await waitFor(wanted.map(([href]) => readFolderOnce(href).then((links) => { settled.set(href, links); })));
+
+		/** A folder's own subfolders, from its read. */
+		const subfoldersOf = (links: PageLinks): Array<[string, string]> => {
+			const base = withoutFragment(links.url);
+			const out: Array<[string, string]> = [];
+			for (const link of links.links) {
+				const href = withoutFragment(link.href);
+				if (href !== pageUrl && href !== base && !folders.has(href) && !out.some(([known]) => known === href) && folderLinkKind(href, base) === "subfolder") out.push([href, link.text.trim()]);
+			}
+			return out;
+		};
+		const inner = new Map<string, Array<[string, string]>>();
+		let innerCount = 0;
+		for (const [href] of wanted) {
+			const links = settled.get(href);
+			if (!links) continue;
+			const subs = subfoldersOf(links).slice(0, Math.max(0, PEEK_SUBFOLDERS - innerCount));
+			innerCount += subs.length;
+			if (subs.length > 0) inner.set(href, subs);
+		}
+		await waitFor([...inner.values()].flat().map(([href]) => readFolderOnce(href, true).then((links) => { settled.set(href, links); })));
 		const stop = stoppedReason();
 		if (stop) throw stop;
 		// A snapshot taken meanwhile renumbered the page: these numbers would be stale.
@@ -2428,21 +2623,15 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 
 		let nextRef = Math.max(0, ...byRef.keys()) + 1;
 		let listed = 0;
-		const peeks: FolderPeek[] = [];
-		for (const [href, name] of wanted) {
-			const folderName = name || href;
-			const links = settled.get(href);
-			if (!links) {
-				peeks.push({ folder: folderName, items: [], unread: true });
-				continue;
-			}
+		const shown = new Set<string>([pageUrl, ...folders.keys()]);
+		const listFolder = (folderName: string, links: PageLinks): FolderPeek => {
 			const items: PageElement[] = [];
 			const seen = new Set<string>();
 			for (const link of links.links) {
 				if (listed >= PEEK_ITEMS) break;
 				const target = withoutFragment(link.href);
 				const kind = folderLinkKind(target, withoutFragment(links.url));
-				if (!kind || seen.has(target) || target === pageUrl || folders.has(target)) continue;
+				if (!kind || seen.has(target) || shown.has(target)) continue;
 				seen.add(target);
 				const element: PageElement = {
 					ref: nextRef++,
@@ -2456,7 +2645,22 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				items.push(element);
 				listed++;
 			}
-			peeks.push({ folder: folderName, items });
+			return { folder: folderName, items };
+		};
+		const peeks: FolderPeek[] = [];
+		for (const [href, name] of wanted) {
+			const folderName = name || href;
+			const links = settled.get(href);
+			if (!links) {
+				peeks.push({ folder: folderName, items: [], unread: true });
+				continue;
+			}
+			peeks.push(listFolder(folderName, links));
+			// Its folders' contents, where they were read; one not read stays a folder to click.
+			for (const [subHref, subName] of inner.get(href) ?? []) {
+				const subLinks = settled.get(subHref);
+				if (subLinks) peeks.push(listFolder(`${folderName} › ${subName || subHref}`, subLinks));
+			}
 		}
 		return peeks;
 	}

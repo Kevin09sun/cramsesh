@@ -542,7 +542,7 @@ test("an HTML response (sign-in or viewer page) is refused with the sign-in hint
 			browser.saveFile(1),
 			(error: unknown) => error instanceof BrowseRefusal && error.message === "That link opened a page, not a file. If it needs a sign-in, ask the learner.",
 		);
-		assert.equal(connection.fetchBodies, 0, "an HTML page is not read as a file");
+		assert.equal(connection.fetchBodies, 1, "an HTML page is read once, only for its links, never saved as a file");
 		assert.equal(connection.fetchFailed, "Aborted");
 		assert.deepEqual(fs.readdirSync(dir), []);
 	} finally {

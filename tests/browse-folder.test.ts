@@ -15,7 +15,7 @@ const testData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-data-")
 process.env.LH_DATA_DIR = testData;
 after(() => fs.rmSync(testData, { recursive: true, force: true }));
 
-const { agentBrowser, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
+const { agentBrowser, contentLinksFromHtml, resetBrowserRunQueueForTests } = await import("../src/server/browse-page.ts");
 const { folderLinkKind, isFileAddress, fileDownloadUrl, withoutFragment } = await import("../src/server/browse-save.ts");
 const { setBrowserDriverForTests, setBrowserConnectionForTests, resetBrowserForTests } = await import("../src/server/browser-session.ts");
 const { BrowseRefusal } = await import("../src/core/browse-agent.ts");
@@ -80,6 +80,8 @@ class FolderFake implements CdpConnection {
 	busy = new Map<string, number>();
 	/** Addresses opened in hidden tabs to read their links. */
 	pagesRead: string[] = [];
+	/** Pages come whole in their HTML, as a server-drawn site's do (Schoology). */
+	serveHtml = false;
 	mainUrl: string;
 	private nextId = 0;
 	private handlers: Array<{ method: string; sessionId?: string; handler: (params: CdpResult, sessionId?: string) => void }> = [];
@@ -123,6 +125,7 @@ class FolderFake implements CdpConnection {
 					const busy = this.busy.get(url) ?? 0;
 					if (busy > 0) this.busy.set(url, busy - 1);
 					if (file) this.body.set(requestId, file);
+					else if (page && this.serveHtml) this.body.set(requestId, Buffer.from(this.htmlFor(url)));
 					setTimeout(() => this.emit("Fetch.requestPaused", {
 						requestId,
 						frameId,
@@ -168,6 +171,13 @@ class FolderFake implements CdpConnection {
 			default:
 				return {};
 		}
+	}
+
+	/** The page as its server sends it: the same parts as its DOM. */
+	htmlFor(url: string): string {
+		const page = this.pages.get(url) ?? { title: "", links: [] };
+		const anchors = (where?: FakeLink["inside"]) => page.links.filter((link) => link.inside === where).map((link) => `<a href="${link.href}">${link.text}</a>`).join("");
+		return `<!DOCTYPE html><html><head><title>${page.title}</title></head><body><nav>${anchors("nav")}</nav><div class="folder-breadcrumbs">${anchors("breadcrumb")}</div><div class="course-material-navigator"><div class="navigator-buttons">${anchors("toolbar")}</div></div><div id="main">${anchors(undefined)}</div></body></html>`;
 	}
 
 	private documentFor(url: string): Record<string, unknown> {
@@ -305,7 +315,7 @@ test("a folder page's view lists what is inside its folders, numbered after the 
 		assert.deepEqual(items.map((item) => [item.role, item.name]), [["link", "3.1 answers"], ["folder", "Extra"]], "the breadcrumb back up is left out");
 		const first = Math.max(...snap.elements.map((element) => element.ref)) + 1;
 		assert.deepEqual(items.map((item) => item.ref), [first, first + 1]);
-		assert.ok(!fake.pagesRead.some((url) => url.endsWith("f=13")), "one level down only");
+		assert.ok(!fake.pagesRead.some((url) => url.endsWith("f=13")), "one level down only when the pages are drawn by scripts");
 
 		const saved = await browser.saveFile(first);
 		assert.deepEqual(saved.map((item) => item.name), ["f201.pdf"], "a listed item is saved without opening its folder");
@@ -322,6 +332,45 @@ test("a folder page's view lists what is inside its folders, numbered after the 
 		await browser.end();
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("pages that come whole in their HTML are read without loading them: two folder levels listed, a file page saved directly", async () => {
+	const fake = chapter();
+	fake.serveHtml = true;
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browse-folder-"));
+	const browser = await start(fake, dir);
+	try {
+		const snap = await browser.snapshot();
+		const peeks = await browser.peekFolders();
+		assert.deepEqual(peeks.map((peek) => peek.folder), ["3.1", "3.1 › Extra"], "a folder's own folders are listed too, under it");
+		assert.deepEqual(peeks[1]!.items.map((item) => [item.role, item.name]), [["link", "Extra practice"], ["folder", "Deeper"]]);
+		const first = Math.max(...snap.elements.map((element) => element.ref)) + 1;
+		assert.deepEqual(peeks.flatMap((peek) => peek.items.map((item) => item.ref)), [first, first + 1, first + 2, first + 3], "numbered after the page, in order");
+		assert.ok(!fake.pagesRead.some((url) => url.endsWith("f=14")), "two levels only");
+
+		const saved = await browser.saveFile(first + 2);
+		assert.deepEqual(saved.map((item) => item.name), ["f203.pdf"], "an item two levels down is saved from the list");
+		assert.deepEqual(fake.pagesRead, [], "no page was loaded in a hidden tab");
+	} finally {
+		await browser.end();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("contentLinksFromHtml reads a page's content links, never its menus, toolbars, dropdowns or templates", () => {
+	const html = `<html><head><title> Unit 2 | School </title></head><body>
+		<header><a href="/home">Home</a></header>
+		<div class="dropdown-view course-materials-folders"><a href="/course/1/materials?f=7">Unit 3</a></div>
+		<span id="toolbar-folder-up"><a href="/course/1/materials">Up</a></span>
+		<template><a href="/course/1/materials?f=9">Drawn later</a></template>
+		<div id="main"><a href="/course/1/materials?f=8">Test   Outline</a><a href="gp/5">Notes.docx</a></div>
+	</body></html>`;
+	const read = contentLinksFromHtml(html, `${SITE}/course/1/materials?f=2`);
+	assert.equal(read.title, "Unit 2 | School");
+	assert.deepEqual(read.links, [
+		{ href: `${SITE}/course/1/materials?f=8`, text: "Test Outline" },
+		{ href: `${SITE}/course/1/gp/5`, text: "Notes.docx" },
+	]);
 });
 
 test("saveFolder refuses to start on an off-limits page and reports pages it couldn't read", async () => {
