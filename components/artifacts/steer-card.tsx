@@ -3,12 +3,13 @@
 import { CheckIcon, CircleX } from "lucide-react";
 import type { ApIndexResult, BrowseResult, PdfResult, ResearchResult, SubagentArtifactData, SweepResult } from "@/src/core";
 import type { LhViewMessage } from "@/src/core";
-import { coverageLine, isSubagentFailure } from "@/src/core";
+import { isSubagentFailure } from "@/src/core";
 import { DemoOutputCard } from "@/components/artifacts/demo-card";
 import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { BrowserMapCard } from "@/components/browser-map-card";
+import { CoverageLine } from "@/components/test-prep/coverage-line";
 
 /**
  * The sub-agent result delivery card (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -261,7 +262,9 @@ function SweepSteerCard({ result }: { result: SweepResult }) {
 			<div className="text-sm">
 				{result.points} points proposed · {result.leftOut} left out
 			</div>
-			<div className="mt-1 text-xs text-muted-foreground">{coverageLine(result.coverage)}</div>
+			<div className="mt-1">
+				<CoverageLine coverage={result.coverage} className="" />
+			</div>
 		</div>
 	);
 }

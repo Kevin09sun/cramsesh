@@ -830,21 +830,56 @@ function collapsePages(entries: string[]): string {
 		.join(", ");
 }
 
+/** One coverage entry as a learner should read it (issue #83): the file's
+ *  name, never its folder path. A page entry keeps its page and reason.
+ *  "pulled/2026-12-16/notes.doc" → "notes.doc";
+ *  "pulled/ch4.pdf p. 3 (encrypted)" → "ch4.pdf p. 3 (encrypted)". */
+export function coverageEntryName(entry: string): string {
+	const match = /^(.*?)( p\. \d+.*)$/.exec(entry);
+	const rel = match ? match[1]! : entry;
+	const rest = match ? match[2]! : "";
+	return `${rel.split(/[\\/]/).pop() ?? rel}${rest}`;
+}
+
+/**
+ * The plain warning about files the sweep has no reader for (issue #83):
+ * which files, what that means for the plan, and what to do about it. Null
+ * when every file in the folder was of a kind the sweep reads.
+ *
+ * A file it cannot read is not merely an audit note: the plan built from the
+ * folder may be missing whole topics from it, so the learner has to be told
+ * in those words and given the re-save-then-re-sweep route.
+ */
+export function unreadWarning(c: SweepCoverage): string | null {
+	if (c.unsupported.length === 0) return null;
+	const names = c.unsupported.map(coverageEntryName).join(", ");
+	if (c.unsupported.length === 1) {
+		return `1 file wasn't read: ${names}. Cramsesh can't read that kind of file, so the plan may be missing topics from it. Save it as .docx or PDF in the same folder, then re-sweep.`;
+	}
+	return `${c.unsupported.length} files weren't read: ${names}. Cramsesh can't read those kinds of files, so the plan may be missing topics from them. Save them as .docx or PDF in the same folder, then re-sweep.`;
+}
+
 /**
  * The audit line under the plan, e.g.
  * "Read 14 files · 312 pages (41 looked at by vision) · nothing found: ch4.pdf p. 88–90 · couldn't read: old.pdf (encrypted) · not read: notes.key".
- * Sections with empty lists are omitted.
+ * Sections with empty lists are omitted. Entries name files, not paths.
+ *
+ * `includeUnread: false` drops the "not read" tail: an on-screen
+ * CoverageLine shows unreadWarning() instead, so the same names are not said
+ * twice in one place.
  */
-export function coverageLine(c: SweepCoverage): string {
+export function coverageLine(c: SweepCoverage, options: { includeUnread?: boolean } = {}): string {
 	const files = `${c.files} ${c.files === 1 ? "file" : "files"}`;
 	const pages = `${c.pages} ${c.pages === 1 ? "page" : "pages"}`;
 	const vision = c.visionPages > 0 ? ` (${c.visionPages} looked at by vision)` : "";
 
 	const parts = [`Read ${files} · ${pages}${vision}`];
-	if (c.empty.length > 0) parts.push(`nothing found: ${collapsePages(c.empty)}`);
-	if (c.unreadable.length > 0) parts.push(`couldn't read: ${collapsePages(c.unreadable)}`);
-	if (c.unsupported.length > 0) parts.push(`not read: ${c.unsupported.join(", ")}`);
-	if (c.removed.length > 0) parts.push(`removed: ${c.removed.join(", ")}`);
+	if (c.empty.length > 0) parts.push(`nothing found: ${collapsePages(c.empty.map(coverageEntryName))}`);
+	if (c.unreadable.length > 0) parts.push(`couldn't read: ${collapsePages(c.unreadable.map(coverageEntryName))}`);
+	if (options.includeUnread !== false && c.unsupported.length > 0) {
+		parts.push(`not read: ${c.unsupported.map(coverageEntryName).join(", ")}`);
+	}
+	if (c.removed.length > 0) parts.push(`removed: ${c.removed.map(coverageEntryName).join(", ")}`);
 
 	return parts.join(" · ");
 }
