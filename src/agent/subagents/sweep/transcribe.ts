@@ -5,6 +5,7 @@ import { walkFiles } from "../../tools/fs-shared.ts";
 import { getHeadless } from "../headless.ts";
 import { pdfExtract, pdfInfo, type PdfPageInfo } from "../pdf-ops.ts";
 import { docContent, docxContent, mimeForImage, odtContent, pptxSlides, type OfficeImage } from "./office.ts";
+import { withVisionSlot } from "./vision-slots.ts";
 
 /**
  * Test-material sweep, stage 1 (Task 4): enumerate a learner's materials
@@ -76,10 +77,94 @@ const VISION_HINT =
 	"If it is a scanned page, transcribe the text instead of summarizing it.";
 
 const DPI = 150;
-const CONCURRENCY = 4;
 /** Pages per renderPdfPages call: one Skia render pass per batch, not per
- *  page — a 300-page PDF means ~38 renders, not 300. */
+ *  page — a 300-page PDF means ~38 renders, not 300. Descriptions themselves
+ *  are bounded process-wide by the shared vision pool (vision-slots.ts), not
+ *  per batch or per file. */
 const VISION_BATCH = 8;
+/** A picture smaller than 64×64 cannot carry test content (an icon, emoji or
+ *  a decorative rule); its description is not worth a model call. */
+const ICON_AREA = 64 * 64;
+
+interface PixelSize {
+	width: number;
+	height: number;
+}
+
+/** Width/height from an image header, or null when the format does not say
+ *  (EMF/WMF/SVG and friends): only a size we can read is evidence of a
+ *  decorative picture, so unknown formats are always described. */
+function pixelSize(bytes: Buffer): PixelSize | null {
+	// PNG: 8-byte signature, then IHDR's width/height at 16/20.
+	if (bytes.length >= 24 && bytes.readUInt32BE(0) === 0x89504e47) {
+		return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+	}
+	// GIF: logical screen descriptor.
+	if (bytes.length >= 10 && bytes.toString("ascii", 0, 3) === "GIF") {
+		return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
+	}
+	// BMP: 32-bit width/height (a negative height is a top-down bitmap).
+	if (bytes.length >= 26 && bytes.toString("ascii", 0, 2) === "BM") {
+		return { width: Math.abs(bytes.readInt32LE(18)), height: Math.abs(bytes.readInt32LE(22)) };
+	}
+	// WEBP: VP8X says the canvas, VP8/VP8L say the frame.
+	if (bytes.length >= 30 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+		const chunk = bytes.toString("ascii", 12, 16);
+		if (chunk === "VP8X") {
+			return { width: 1 + bytes.readUIntLE(24, 3), height: 1 + bytes.readUIntLE(27, 3) };
+		}
+		if (chunk === "VP8L" && bytes[20] === 0x2f) {
+			const bits = bytes.readUInt32LE(21);
+			return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) };
+		}
+		if (chunk === "VP8 " && bytes.length >= 30 && bytes.readUIntBE(23, 3) === 0x9d012a) {
+			return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff };
+		}
+	}
+	// JPEG: walk the marker segments to the first frame header (SOF).
+	if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+		let offset = 2;
+		while (offset + 9 < bytes.length) {
+			if (bytes[offset] !== 0xff) {
+				offset++;
+				continue;
+			}
+			let marker = bytes[offset + 1]!;
+			while (marker === 0xff && offset + 2 < bytes.length) marker = bytes[++offset + 1]!;
+			// Standalone markers carry no length.
+			if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+				offset += 2;
+				continue;
+			}
+			const length = bytes.readUInt16BE(offset + 2);
+			if (length < 2) return null;
+			const isFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+			if (isFrame) {
+				if (offset + 9 >= bytes.length) return null;
+				return { height: bytes.readUInt16BE(offset + 5), width: bytes.readUInt16BE(offset + 7) };
+			}
+			offset += 2 + length;
+		}
+	}
+	return null;
+}
+
+/** The pictures in a document worth a vision call: exact repeats of an image
+ *  already sent are dropped (a header logo repeated on every page costs one
+ *  description, not twenty) and icon-sized pictures are skipped. `seen`
+ *  carries across a deck's slides; pass a fresh set per document. */
+export function contentPictures(images: readonly OfficeImage[], seen: Set<string> = new Set()): OfficeImage[] {
+	const kept: OfficeImage[] = [];
+	for (const image of images) {
+		const hash = createHash("sha256").update(image.data).digest("hex");
+		if (seen.has(hash)) continue;
+		seen.add(hash);
+		const size = pixelSize(image.data);
+		if (size && size.width * size.height < ICON_AREA) continue;
+		kept.push(image);
+	}
+	return kept;
+}
 
 function marker(rel: string, unit?: string): string {
 	return unit ? `<!-- source: ${rel} ${unit} -->` : `<!-- source: ${rel} -->`;
@@ -109,22 +194,6 @@ function failed(file: SweepFile, error: unknown, signal?: AbortSignal): Transcri
 	};
 }
 
-async function mapLimit<T, R>(
-	items: readonly T[],
-	limit: number,
-	fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-	const results = new Array<R>(items.length);
-	let next = 0;
-	const worker = async (): Promise<void> => {
-		while (next < items.length) {
-			const index = next++;
-			results[index] = await fn(items[index]!);
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-	return results;
-}
 
 /** pdfExtract prefixes each page with `--- Page N ---`; split one full-document
  *  extraction back into page texts (I5: one parse per file, not one per page). */
@@ -166,7 +235,9 @@ async function describeVisionPages(
 			continue;
 		}
 		const byPage = new Map(rendered.map((entry) => [entry.page, entry.png]));
-		const batchOutcomes = await mapLimit(batch, CONCURRENCY, async (page) => {
+		// Descriptions of one batch all start together; the shared vision pool
+		// decides how many reach the provider at once, and outcomes keep page order.
+		const batchOutcomes = await Promise.all(batch.map(async (page) => {
 			throwIfAborted(deps.signal);
 			try {
 				const png = byPage.get(page.page);
@@ -174,13 +245,15 @@ async function describeVisionPages(
 				deps.onActivity?.(`Describing ${file.rel} — page ${page.page}/${totalPages}`);
 				return {
 					page: page.page,
-					description: await deps.describe([{ png, mime: "image/png" }], VISION_HINT),
+					description: await withVisionSlot(deps.signal, () =>
+						deps.describe([{ png, mime: "image/png" }], VISION_HINT),
+					),
 				};
 			} catch (error) {
 				if (deps.signal?.aborted) throw error;
 				return { page: page.page, description: null };
 			}
-		});
+		}));
 		outcomes.push(...batchOutcomes);
 	}
 	return outcomes;
@@ -239,24 +312,31 @@ async function transcribePptx(file: SweepFile, deps: TranscribeDeps): Promise<Tr
 	try {
 		const slides = await pptxSlides(await fs.readFile(file.abs));
 		const descriptions = new Map<number, string>();
-		const imageSlides = slides.filter((slide) => slide.images.length > 0);
-		// Same bounded pool as PDF pages; assembly below keeps slide order.
-		const outcomes = await mapLimit(imageSlides, CONCURRENCY, async (slide) => {
+		// A logo repeated on every slide (or an icon) costs no second call.
+		const seen = new Set<string>();
+		const imageSlides = slides
+			.map((slide) => ({ ...slide, images: contentPictures(slide.images, seen) }))
+			.filter((slide) => slide.images.length > 0);
+		// Slides describe side by side; the shared vision pool bounds the calls
+		// and assembly below keeps slide order.
+		const outcomes = await Promise.all(imageSlides.map(async (slide) => {
 			throwIfAborted(deps.signal);
 			deps.onActivity?.(`Describing ${file.rel} — slide ${slide.slide}/${slides.length}`);
 			try {
 				return {
 					slide: slide.slide,
-					description: await deps.describe(
-						slide.images.map((image) => ({ png: image.data, mime: image.mime })),
-						VISION_HINT,
+					description: await withVisionSlot(deps.signal, () =>
+						deps.describe(
+							slide.images.map((image) => ({ png: image.data, mime: image.mime })),
+							VISION_HINT,
+						),
 					),
 				};
 			} catch (error) {
 				if (deps.signal?.aborted) throw error;
 				return { slide: slide.slide, description: null };
 			}
-		});
+		}));
 		for (const outcome of outcomes) {
 			if (outcome.description === null) unreadable.push(`${file.rel} slide ${outcome.slide} (vision failed)`);
 			else descriptions.set(outcome.slide, outcome.description);
@@ -296,17 +376,21 @@ async function transcribeDocument(
 		const content = await read(await fs.readFile(file.abs));
 		const parts = [marker(file.rel)];
 		if (content.markdown) parts.push(content.markdown);
-		// Pictures are described a few at a time (a picture-heavy notes file
-		// took over two minutes one by one); they stay in document order.
-		const descriptions = await mapLimit(content.images, CONCURRENCY, async (image) => {
+		// Icons and repeated pictures (a header logo on every page) are not
+		// content; everything else is described side by side under the shared
+		// vision pool, and descriptions stay in document order.
+		const pictures = contentPictures(content.images);
+		const descriptions = await Promise.all(pictures.map(async (image) => {
 			throwIfAborted(deps.signal);
 			try {
-				return await deps.describe([{ png: image.data, mime: image.mime }], VISION_HINT);
+				return await withVisionSlot(deps.signal, () =>
+					deps.describe([{ png: image.data, mime: image.mime }], VISION_HINT),
+				);
 			} catch (error) {
 				if (deps.signal?.aborted) throw error;
 				return null;
 			}
-		});
+		}));
 		let described = 0;
 		for (const description of descriptions) {
 			if (description === null) {
@@ -333,7 +417,9 @@ async function transcribeImage(file: SweepFile, deps: TranscribeDeps): Promise<T
 	try {
 		const data = await fs.readFile(file.abs);
 		try {
-			const description = await deps.describe([{ png: data, mime: mimeForImage(file.abs) }], VISION_HINT);
+			const description = await withVisionSlot(deps.signal, () =>
+				deps.describe([{ png: data, mime: mimeForImage(file.abs) }], VISION_HINT),
+			);
 			return {
 				rel: file.rel,
 				markdown: `${marker(file.rel)}\n\n${description}`,

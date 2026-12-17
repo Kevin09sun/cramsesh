@@ -99,9 +99,10 @@ export interface SweepOutcome {
 const CHUNK_BUDGET = 4096;
 /** Bounded extractor concurrency across chunks. */
 const EXTRACT_CONCURRENCY = 12;
-/** Bounded file-read concurrency across changed files (vision inside one file
- *  keeps its own bound). */
-const TRANSCRIBE_FILE_CONCURRENCY = 3;
+/** Files read at once. Descriptions inside them are bounded by the shared
+ *  vision pool (12 process-wide, see vision-slots.ts), so picture-heavy files
+ *  read side by side instead of queueing three at a time. */
+const TRANSCRIBE_FILE_CONCURRENCY = 8;
 const FOLDER_TIMEOUT_ENTRY = "(folder listing timed out — some files may be missing)";
 /** Files named as an outline; when there are none, the next best guides. */
 const OUTLINE_FILE = /outline/i;
@@ -438,6 +439,31 @@ export async function prefetchTranscript(
 
 // ─── default reader (describe) ──────────────────────────────────────────────
 
+/** Provider errors that mean "too many at once" rather than "this picture is
+ *  broken": worth a short wait and another try now that descriptions run in
+ *  parallel. */
+const RATE_LIMIT = /\b429\b|rate.?limit|too many requests|overload|temporarily unavailable/i;
+/** Waits before the second and third attempt of one description. */
+const RATE_LIMIT_WAITS_MS = [600, 1_500];
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(signal.reason ?? Object.assign(new Error("Aborted"), { name: "AbortError" }));
+			return;
+		}
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		const onAbort = (): void => {
+			clearTimeout(timer);
+			reject(signal?.reason ?? Object.assign(new Error("Aborted"), { name: "AbortError" }));
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
 function readerDescribe(deps: Pick<SweepDeps, "engines" | "signal" | "onUsage">): Describe {
 	return async (images, hint) => {
 		const engine = deps.engines.reader;
@@ -457,16 +483,26 @@ function readerDescribe(deps: Pick<SweepDeps, "engines" | "signal" | "onUsage">)
 			}
 		}
 		const message: UserMessage = { role: "user", content, timestamp: Date.now() };
-		const result = await runSubagent([], {
-			role: "sweepReader",
-			engine,
-			systemPrompt: READER_SYSTEM,
-			messages: [message],
-			maxTurns: 1,
-			abortSignal: deps.signal,
-			onUsage: (usage) => deps.onUsage?.("sweepReader", usage),
-		});
-		return result.text;
+		for (let attempt = 0; ; attempt++) {
+			try {
+				const result = await runSubagent([], {
+					role: "sweepReader",
+					engine,
+					systemPrompt: READER_SYSTEM,
+					messages: [message],
+					maxTurns: 1,
+					abortSignal: deps.signal,
+					onUsage: (usage) => deps.onUsage?.("sweepReader", usage),
+				});
+				return result.text;
+			} catch (error) {
+				// A provider rate limit is not this picture's failure: wait and try
+				// again. A real failure still ends as "(vision failed)".
+				const wait = RATE_LIMIT_WAITS_MS[attempt];
+				if (wait === undefined || deps.signal?.aborted || !RATE_LIMIT.test(reasonOf(error))) throw error;
+				await abortableSleep(wait, deps.signal);
+			}
+		}
 	};
 }
 

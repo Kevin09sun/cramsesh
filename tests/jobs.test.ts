@@ -1020,7 +1020,7 @@ describe("pdf runner (sources v0)", () => {
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async readFile() { return []; },
 			async saveFile() { return [{ kind: "file" as const, name: "notes.md", path: saved, source: "https://school.example/a.md" }]; },
-			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
+			async saveFolder() { return { folder: "", saved: [], failed: [], pages: { quick: 0, loaded: 0, ms: 0 } }; },
 			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
 			async saveProblems() { throw new Error("unused"); },
