@@ -266,6 +266,7 @@ function createConfiguredChat(title: string) {
 const createdChats: string[] = [];
 after(() => {
 	for (const id of createdChats) {
+		jobStore.deleteJobsForChat(id);
 		try {
 			fs.unlinkSync(path.join(PATHS.chats, `${id}.json`));
 		} catch {
