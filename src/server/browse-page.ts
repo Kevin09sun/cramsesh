@@ -2184,9 +2184,8 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return run;
 	}
 
-	async function saveFile(ref: number): Promise<SavedItem[]> {
-		await waitForWheel();
-		requireSaveTarget();
+	/** The file link `ref` names on the latest snapshot (or in its folder view), with the page it sits on. */
+	async function fileLinkAt(ref: number): Promise<{ href: string; name: string; pageTitle: string }> {
 		const element = byRef.get(ref);
 		const folder = insideRefs.get(ref);
 		if (element === undefined || (refs.get(ref) === undefined && folder === undefined)) {
@@ -2194,10 +2193,29 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		}
 		const href = element.href;
 		if (!href) throw new BrowseRefusal("That item isn't a file link.");
-		if (folder !== undefined) return saveLink(href, element.name, folder, true);
+		if (folder !== undefined) return { href, name: element.name, pageTitle: folder };
 		const tab = await requireSession();
 		const sourceLocation = await readLocation(tab.conn, tab.sessionId);
-		return saveLink(href, element.name, sourceLocation.title, true);
+		return { href, name: element.name, pageTitle: sourceLocation.title };
+	}
+
+	async function saveFile(ref: number): Promise<SavedItem[]> {
+		await waitForWheel();
+		const target = requireSaveTarget();
+		const link = await fileLinkAt(ref);
+		return saveLink(link.href, link.name, link.pageTitle, true, target);
+	}
+
+	/**
+	 * Fetch a file to read it without keeping it: the same rules and checks
+	 * as a save, but it lands in the run's staging folder (removed when the
+	 * run ends), never in the save folder, so it is not part of the material.
+	 */
+	async function readFile(ref: number): Promise<SavedItem[]> {
+		await waitForWheel();
+		const link = await fileLinkAt(ref);
+		const scratch: SaveTarget = { dir: fs.mkdtempSync(path.join(ensureStagingDir(), "read-")) };
+		return saveLink(link.href, link.name, link.pageTitle, true, scratch);
 	}
 
 	/**
@@ -2206,8 +2224,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 	 * otherwise a page is refused. Several saves may run at once: each has its
 	 * own staging folder, and Chrome downloads take turns.
 	 */
-	async function saveLink(href: string, nameHint: string, pageTitle: string, followPage: boolean): Promise<SavedItem[]> {
-		const target = requireSaveTarget();
+	async function saveLink(href: string, nameHint: string, pageTitle: string, followPage: boolean, target: SaveTarget = requireSaveTarget()): Promise<SavedItem[]> {
 		if (isGoogleSignInPage(href)) throw new BrowseRefusal("That link opens a sign-in page, not a file.");
 		const hrefReason = agentNavigationReason(href);
 		if (hrefReason) throw new BrowseRefusal(hrefReason);
@@ -2237,7 +2254,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 			if (fetched.kind === "page") {
 				// A link that lands on a Google editor: save its export.
 				const landed = withoutFragment(fetched.url);
-				if (isFileAddress(landed) && fileDownloadUrl(landed) !== downloadUrl) return await saveLink(landed, nameHint, pageTitle, false);
+				if (isFileAddress(landed) && fileDownloadUrl(landed) !== downloadUrl) return await saveLink(landed, nameHint, pageTitle, false, target);
 				const notAFile = "That link opened a page, not a file. If it needs a sign-in, ask the learner.";
 				if (!followPage) throw new BrowseRefusal(notAFile);
 				let page: PageLinks | null = null;
@@ -2257,7 +2274,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				}
 				// An item page that heads straight to a Google Doc is that Doc.
 				const pageUrl = withoutFragment(page.url);
-				if (isFileAddress(pageUrl) && fileDownloadUrl(pageUrl) !== downloadUrl) return await saveLink(pageUrl, nameHint || page.title, pageTitle, false);
+				if (isFileAddress(pageUrl) && fileDownloadUrl(pageUrl) !== downloadUrl) return await saveLink(pageUrl, nameHint || page.title, pageTitle, false, target);
 				const files = [...new Set(page.links.filter((link) => isFileAddress(link.href)).map((link) => withoutFragment(link.href)))];
 				if (files.length === 0) throw new BrowseRefusal(notAFile);
 				const names = new Map(page.links.map((link) => [withoutFragment(link.href), link.text]));
@@ -2267,7 +2284,7 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 				let firstFailure: unknown = null;
 				for (const file of files) {
 					try {
-						saved.push(...await saveLink(file, names.get(file) ?? "", page.title, false));
+						saved.push(...await saveLink(file, names.get(file) ?? "", page.title, false, target));
 					} catch (error) {
 						if (error instanceof BrowseStopped) throw error;
 						firstFailure ??= error;
@@ -2912,5 +2929,5 @@ export function agentBrowser(signal: AbortSignal, options: AgentBrowserOptions =
 		return { kind: "problems", name: finalName, path: mdPath, source: location.url };
 	}
 
-	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, saveFolder, peekFolders, capturePages, saveProblems };
+	return { begin, end, setActivity, snapshot, click, open, scroll, back, tabs, switchTab, askLearner, clickAt, typeIn, saveFile, readFile, saveFolder, peekFolders, capturePages, saveProblems };
 }

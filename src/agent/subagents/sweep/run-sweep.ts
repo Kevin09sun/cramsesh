@@ -75,6 +75,8 @@ export interface SweepDeps {
 	describe?: Describe;
 	signal?: AbortSignal;
 	onUsage?: (role: ModelRole, usage: Usage) => void;
+	/** What the learner asked for, in their own words: picks the outline when there are several. */
+	request?: string;
 	/** Tests replace the model-backed extractor/merger (and enumerate) here. */
 	stages?: SweepStageOverrides;
 }
@@ -98,7 +100,11 @@ const EXTRACT_CONCURRENCY = 12;
  *  keeps its own bound). */
 const TRANSCRIBE_FILE_CONCURRENCY = 3;
 const FOLDER_TIMEOUT_ENTRY = "(folder listing timed out — some files may be missing)";
-const OUTLINE_FILE = /outline|syllabus|study guide|review/i;
+/** Files named as an outline; when there are none, the next best guides. */
+const OUTLINE_FILE = /outline/i;
+const GUIDE_FILE = /syllabus|study guide|review/i;
+/** Most outline text one plan writer gets (an outline is a page or two). */
+const OUTLINE_CHARS = 40_000;
 const CACHE_META = /^<!-- sweep-cache: (\{.*\}) -->\n/;
 
 const READER_SYSTEM = `You are a vision reader for a test-prep study app. Describe the supplied image(s) faithfully so a
@@ -194,11 +200,26 @@ function unreadableCovers(marker: string, unreadable: string[]): boolean {
 	});
 }
 
-/** The detected outline/review-sheet file's full transcript, or "". */
-function outlineText(transcripts: Transcript[]): string {
-	const outline = transcripts.find((transcript) => OUTLINE_FILE.test(path.basename(transcript.rel)));
-	if (!outline) return "";
-	return outline.markdown.replace(/^<!-- sweep-cache: .* -->\r?\n/, "");
+/**
+ * The outline files' full text, or "". Files named as an outline win; when
+ * there are none, a syllabus, study guide or review sheet stands in. Several
+ * (an old outline saved beside this test's) all go to the plan writer, each
+ * headed by its name, and it follows the one for the learner's request.
+ */
+export function outlineText(transcripts: Transcript[]): string {
+	const named = (pattern: RegExp) => transcripts.filter((transcript) => pattern.test(path.basename(transcript.rel)));
+	const outlines = named(OUTLINE_FILE).length > 0 ? named(OUTLINE_FILE) : named(GUIDE_FILE);
+	const text = (transcript: Transcript): string => transcript.markdown.replace(/^<!-- sweep-cache: .* -->\r?\n/, "");
+	if (outlines.length <= 1) return outlines[0] ? text(outlines[0]).slice(0, OUTLINE_CHARS) : "";
+	const parts: string[] = [];
+	let room = OUTLINE_CHARS;
+	for (const transcript of outlines) {
+		if (room <= 0) break;
+		const part = `--- Outline file: ${path.basename(transcript.rel)} ---\n${text(transcript)}`.slice(0, room);
+		parts.push(part);
+		room -= part.length;
+	}
+	return parts.join("\n\n");
 }
 
 /** Each existing point followed by its checklist items (one per line), so a
@@ -830,6 +851,7 @@ export async function runSweep(
 				mode === "resweep"
 					? record.sections.map((section) => section.title).join("\n")
 					: outlineText(transcripts),
+			request: deps.request ?? "",
 			existingPoints: existingPointSizes(record),
 			existingLeftOut: (record.leftOut ?? []).map((item) => item.text),
 		};

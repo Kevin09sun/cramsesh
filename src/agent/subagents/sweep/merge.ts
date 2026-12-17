@@ -28,8 +28,10 @@ import { SWEEP_MERGER_SYSTEM, SWEEP_RECONCILE_SYSTEM } from "./prompts.ts";
 
 export interface MergeInput {
 	candidates: Candidate[];
-	/** The full outline/review-sheet transcript, or "" when none is given. */
+	/** The full outline/review-sheet transcript (several, each headed by its file name), or "" when none is given. */
 	outline: string;
+	/** What the learner asked for, in their own words, or "" when unknown. */
+	request: string;
 	/** The plan's existing points with their checklist items (re-sweep). */
 	existingPoints: ExistingPointSize[];
 	existingLeftOut: string[];
@@ -131,6 +133,9 @@ function mergePrompt(input: MergeInput): string {
 	return [
 		"=== CANDIDATES ===",
 		...candidateLines(input.candidates),
+		"",
+		"=== WHAT THE LEARNER ASKED FOR ===",
+		input.request.trim() === "" ? "(not given)" : input.request.trim(),
 		"",
 		"=== TEST OUTLINE / REVIEW SHEET (full text) ===",
 		input.outline.trim() === ""
@@ -322,8 +327,8 @@ function withUnplaced(bucket: Candidate[], output: MergeOutput): MergeOutput {
 	return dropped.length === 0 ? output : { sections: output.sections, leftOut: [...output.leftOut, ...dropped] };
 }
 
-function reconcilePrompt(outputs: MergeOutput[]): string {
-	const lines = ["=== PARTIAL PLANS (reconcile into ONE plan) ==="];
+function reconcilePrompt(outputs: MergeOutput[], request: string): string {
+	const lines = ["=== WHAT THE LEARNER ASKED FOR ===", request.trim() === "" ? "(not given)" : request.trim(), "", "=== PARTIAL PLANS (reconcile into ONE plan) ==="];
 	outputs.forEach((output, index) => {
 		lines.push(`Plan ${index + 1}:`);
 		if (output.sections.length === 0) lines.push("  (no sections)");
@@ -372,7 +377,7 @@ async function reconcileOutputs(
 		parameters: planSchema,
 		fill: fillPlan,
 		systemPrompt: SWEEP_RECONCILE_SYSTEM,
-		prompt: reconcilePrompt(outputs),
+		prompt: reconcilePrompt(outputs, input.request),
 		engine: opts.engine,
 		signal: opts.signal,
 		onStep: (usage) => opts.onUsage(usage),

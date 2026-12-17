@@ -182,7 +182,7 @@ describe("sweep stages", () => {
 		const engine = fauxEngine([submit("submit_plan", plan, "plan-1")]);
 
 		const out = await mergeCandidates(
-			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [], request: "" },
 			{ engine, onUsage: noUsage },
 		);
 
@@ -210,7 +210,7 @@ describe("sweep stages", () => {
 		]);
 
 		const out = await mergeCandidates(
-			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [], request: "" },
 			{ engine, onUsage: noUsage },
 		);
 
@@ -260,7 +260,7 @@ describe("sweep stages", () => {
 				candidates: CANDIDATES,
 				outline: "UNIT 1 — LIMITS\n- question type: match graphs",
 				existingPoints: [{ text: "old point", items: ["old item"] }],
-				existingLeftOut: [],
+				existingLeftOut: [], request: "",
 			},
 			{ engine, onUsage: noUsage },
 		);
@@ -294,7 +294,7 @@ describe("sweep stages", () => {
 			}) as PiEngine["streamFn"],
 		};
 		const out = await mergeCandidates(
-			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [], request: "" },
 			{ engine, onUsage: noUsage },
 		);
 		assert.equal(out.sections[0]!.points.length, 2);
@@ -314,7 +314,7 @@ describe("sweep stages", () => {
 		};
 		const engine = fauxEngine([submit("submit_plan", oneNew, "new"), submit("submit_plan", intoExisting, "existing")]);
 		const out = await mergeCandidates(
-			{ candidates: CANDIDATES, outline: "", existingPoints, existingLeftOut: [] },
+			{ candidates: CANDIDATES, outline: "", existingPoints, existingLeftOut: [], request: "" },
 			{ engine, onUsage: noUsage },
 		);
 		assert.equal(out.sections[0]!.points[0]!.text, "Existing 3", "the 41st question was refused; a known idea adds nothing");
@@ -329,7 +329,7 @@ describe("sweep stages", () => {
 				candidates: CANDIDATES,
 				outline: "",
 				existingPoints: [{ text: "Solve a quadratic by factoring", items: ["factor x² + 5x + 6"] }],
-				existingLeftOut: [],
+				existingLeftOut: [], request: "",
 			},
 			{ engine, onUsage: noUsage },
 		);
@@ -398,7 +398,7 @@ describe("sweep stages", () => {
 		]);
 
 		const out = await mergeCandidates(
-			{ candidates, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ candidates, outline: "", existingPoints: [], existingLeftOut: [], request: "" },
 			{ engine, onUsage: noUsage },
 		);
 
@@ -467,7 +467,7 @@ describe("sweep stages", () => {
 		]);
 		const steps: unknown[] = [];
 		await mergeCandidates(
-			{ candidates, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ candidates, outline: "", existingPoints: [], existingLeftOut: [], request: "" },
 			{ engine, onUsage: noUsage, onProgress: (step) => steps.push(step) },
 		);
 		assert.deepEqual(steps, [{ part: 1, total: 2 }, { part: 2, total: 2 }, "joining"]);
@@ -521,7 +521,7 @@ describe("sweep stages", () => {
 		]);
 
 		const out = await mergeCandidates(
-			{ candidates, outline: "", existingPoints: [], existingLeftOut: [] },
+			{ candidates, outline: "", existingPoints: [], existingLeftOut: [], request: "" },
 			{ engine, onUsage: noUsage },
 		);
 
@@ -600,7 +600,7 @@ describe("sweep stages", () => {
 
 		await assert.rejects(
 			mergeCandidates(
-				{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [] },
+				{ candidates: CANDIDATES, outline: "", existingPoints: [], existingLeftOut: [], request: "" },
 				{ engine: fauxEngine(steps), onUsage: noUsage },
 			),
 			/never submitted/,

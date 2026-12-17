@@ -9,6 +9,7 @@
  * The browser arrives through the composition root (an AgentBrowser built
  * per run), so this layer never imports the server.
  */
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { Type, type TSchema, type Static } from "typebox";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
@@ -36,7 +37,7 @@ How to work:
 2. Each action shows you the page after it; check you got what you expected before going on. When you already know the next few actions (open a page, click a unit, then a folder, then save it), do them in one steps call, naming items on pages you haven't seen yet by their exact visible text.
 3. Prefer the class's own pages (modules, assignments, files, announcements) over searching.
 4. Stay on the goal. Do not open other classes, messages, grades or account pages, or a page just to check a detail such as a due date.
-5. When you find material the goal asks for, save it. If the goal wants a unit, chapter or topic and the class keeps it in a folder, save that folder with one save_folder instead of its files one by one. Use save_file for single files and save_problems for problems. Save a document from its link; you never need to open it first. To read one, like a test outline, save it with read set: its text comes back with the save. On a page with folders, the view also lists what is inside each folder and, on most sites, inside the folders within it, numbered: save files straight from that list and click a folder only to go further in; never open a folder just to see what is in it. Save only what serves the goal.
+5. When you find material the goal asks for, save it. If the goal wants a unit, chapter or topic and the class keeps it in a folder, save that folder with one save_folder instead of its files one by one. Use save_file for single files and save_problems for problems. Save a document from its link; you never need to open it first. To check a document before choosing, like which of two test outlines is for this test, read it with read_file: its text comes back and nothing is saved. On a page with folders, the view also lists what is inside each folder and, on most sites, inside the folders within it, numbered: save files straight from that list and click a folder only to go further in; never open a folder just to see what is in it. Save only what serves the goal.
 6. The first time you find a class, or when its pages have moved, call propose_map with where its materials live.
 {{EBOOK_STEP}}
 8. When Google's sign-in page shows the accounts, pick the account already signed in here (click it, or Continue) and never type a password. If you need the learner for anything else (a password, a captcha, a passkey, a page that needs typing), call ask_learner with one plain sentence saying what they need to do; continue when it returns.
@@ -92,7 +93,7 @@ export function formatSnapshot(snap: PageSnapshot, inside: FolderPeek[] = []): s
 		">>>",
 		"",
 		elements.length > 0 ? `Things you can click (use the number):\n${elements.join("\n")}` : "Nothing clickable was found.",
-		folders.length > 0 ? `\nInside this page's folders (read for you without opening them; these numbers work with save_file, save_folder and click):\n${folders.join("\n")}` : "",
+		folders.length > 0 ? `\nInside this page's folders (read for you without opening them; these numbers work with save_file, read_file, save_folder and click):\n${folders.join("\n")}` : "",
 	].filter((text) => text !== "").join("\n");
 }
 
@@ -111,6 +112,10 @@ function activityFor(tool: string, args: Record<string, unknown>): string {
 		case "save_file": {
 			const count = (Array.isArray(args.refs) ? args.refs.length : 0) + (Array.isArray(args.names) ? args.names.length : 0);
 			return count > 1 ? `Saving ${count} files` : "Saving a file";
+		}
+		case "read_file": {
+			const count = (Array.isArray(args.refs) ? args.refs.length : 0) + (Array.isArray(args.names) ? args.names.length : 0);
+			return count > 1 ? `Reading ${count} files` : "Reading a file";
 		}
 		case "save_folder": return "Saving a folder";
 		case "copy_pages": return "Capturing the pages";
@@ -235,20 +240,17 @@ const PAGE_CHANGING = new Set(["open", "click", "back"]);
 
 /** One action in a steps call. */
 export interface StepAction {
-	do: "open" | "click" | "back" | "scroll" | "save_file" | "save_folder";
+	do: "open" | "click" | "back" | "scroll" | "save_file" | "read_file" | "save_folder";
 	url?: string;
 	ref?: number;
 	name?: string;
 	refs?: number[];
 	names?: string[];
-	read?: boolean;
 	direction?: "down" | "up";
 }
 
-const READ_DESCRIPTION = "save_file: also hand back the text of the saved documents, for a test outline or review sheet you need to read before choosing what else to save.";
-
 const STEPS_DESCRIPTION =
-	"Do several actions in a row, then see the page once at the end: open, click, back, scroll, save_file, save_folder. " +
+	"Do several actions in a row, then see the page once at the end: open, click, back, scroll, save_file, read_file, save_folder. " +
 	"Use it whenever you already know the next actions, like opening a class page, clicking its unit, then its folder, then saving it. " +
 	"Numbers from the latest snapshot work only until the page changes; after that, give an item's exact visible name. " +
 	"It stops at the first action that fails or is refused.";
@@ -256,13 +258,12 @@ const STEPS_DESCRIPTION =
 const STEPS_PARAMETERS = Type.Object({
 	actions: Type.Array(
 		Type.Object({
-			do: Type.Union([Type.Literal("open"), Type.Literal("click"), Type.Literal("back"), Type.Literal("scroll"), Type.Literal("save_file"), Type.Literal("save_folder")]),
+			do: Type.Union([Type.Literal("open"), Type.Literal("click"), Type.Literal("back"), Type.Literal("scroll"), Type.Literal("save_file"), Type.Literal("read_file"), Type.Literal("save_folder")]),
 			url: Type.Optional(Type.String({ description: "open: the web address." })),
 			ref: Type.Optional(Type.Integer({ minimum: 1, description: "click or save_folder: the item's number, only while the page hasn't changed yet in this call." })),
 			name: Type.Optional(Type.String({ minLength: 1, description: "click or save_folder: the item's exact visible name, e.g. \"Unit 2-Metabolic Processes\"." })),
-			refs: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: SAVE_FILES_AT_ONCE, description: "save_file: file numbers, only while the page hasn't changed yet." })),
-			names: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: SAVE_FILES_AT_ONCE, description: "save_file: the files' exact visible names." })),
-			read: Type.Optional(Type.Boolean({ description: READ_DESCRIPTION })),
+			refs: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: SAVE_FILES_AT_ONCE, description: "save_file or read_file: file numbers, only while the page hasn't changed yet." })),
+			names: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: SAVE_FILES_AT_ONCE, description: "save_file or read_file: the files' exact visible names." })),
 			direction: Type.Optional(Type.Union([Type.Literal("down"), Type.Literal("up")], { description: "scroll: which way." })),
 		}),
 		{ minItems: 1, maxItems: STEPS_AT_ONCE },
@@ -388,7 +389,8 @@ export function createBrowseTools(
 	 *  reported in the order given; a file that can't be saved is reported and
 	 *  the rest still go (saving loads files in hidden tabs, so the snapshot's
 	 *  numbers stay valid). */
-	const saveFiles = async (refs: number[], read = false): Promise<string> => {
+	/** Each file fetched side by side (SAVES_AT_ONCE), its lines kept in the order asked. */
+	const eachFile = async (refs: number[], handle: (ref: number) => Promise<string[]>): Promise<string> => {
 		const unique = [...new Set(refs)];
 		const results: string[][] = unique.map(() => []);
 		let next = 0;
@@ -398,11 +400,7 @@ export function createBrowseTools(
 				const index = next++;
 				const ref = unique[index]!;
 				try {
-					for (const item of await browser.saveFile(ref)) {
-						record(item);
-						results[index]!.push(`Saved "${item.name}" to ${item.path}`);
-						if (read) results[index]!.push(await savedText(item));
-					}
+					results[index]!.push(...await handle(ref));
 				} catch (error) {
 					if (error instanceof BrowseStopped) {
 						stopped = error;
@@ -416,6 +414,28 @@ export function createBrowseTools(
 		if (stopped !== null) throw stopped;
 		return results.flat().join("\n");
 	};
+	const saveFiles = (refs: number[]): Promise<string> =>
+		eachFile(refs, async (ref) => {
+			const lines: string[] = [];
+			for (const item of await browser.saveFile(ref)) {
+				record(item);
+				lines.push(`Saved "${item.name}" to ${item.path}`);
+			}
+			return lines;
+		});
+	/** Read without keeping: the text comes back, the fetched copy is removed, nothing is recorded as saved. */
+	const readFiles = (refs: number[]): Promise<string> =>
+		eachFile(refs, async (ref) => {
+			const lines: string[] = [];
+			for (const item of await browser.readFile(ref)) {
+				try {
+					lines.push(await savedText(item));
+				} finally {
+					fs.rmSync(item.path, { force: true });
+				}
+			}
+			return lines;
+		});
 	const saveFolder = async (ref?: number): Promise<string> => {
 		const result = await browser.saveFolder(ref);
 		for (const item of result.saved) record(item);
@@ -488,16 +508,17 @@ export function createBrowseTools(
 					case "scroll":
 						outcome = await browser.scroll(action.direction ?? "down");
 						break;
-					case "save_file": {
+					case "save_file":
+					case "read_file": {
 						const refs: number[] = [];
 						for (const name of action.names ?? []) refs.push(await pick(name));
 						if (action.refs?.length) {
 							if (!numbersValid) throw new BrowseRefusal("After the page changes, name the files by their text instead of numbers.");
 							refs.push(...action.refs);
 						}
-						if (refs.length === 0) throw new BrowseRefusal("save_file needs names or numbers.");
-						if (refs.length > SAVE_FILES_AT_ONCE) throw new BrowseRefusal(`save_file takes up to ${SAVE_FILES_AT_ONCE} files at once.`);
-						outcome = await saveFiles(refs, action.read === true);
+						if (refs.length === 0) throw new BrowseRefusal(`${action.do} needs names or numbers.`);
+						if (refs.length > SAVE_FILES_AT_ONCE) throw new BrowseRefusal(`${action.do} takes up to ${SAVE_FILES_AT_ONCE} files at once.`);
+						outcome = action.do === "save_file" ? await saveFiles(refs) : await readFiles(refs);
 						break;
 					}
 					case "save_folder":
@@ -517,7 +538,7 @@ export function createBrowseTools(
 				page = null;
 				numbersValid = false;
 			}
-			if (action.do !== "save_file" && action.do !== "save_folder") pageChanged = true;
+			if (action.do !== "save_file" && action.do !== "read_file" && action.do !== "save_folder") pageChanged = true;
 		}
 		const report = lines.join("\n");
 		return pageChanged ? thenPage(report) : report;
@@ -559,9 +580,13 @@ export function createBrowseTools(
 		tool("save_file", "Save one or more files from the latest snapshot (up to 10 at once): PDFs, worksheets, slides or documents, for the learner's studying. Google Docs, Slides and Sheets are saved as PDF or PowerPoint. If an item opens a page that holds its file, like a Schoology or Canvas file page, that file is saved. Save only files the goal needs.",
 			Type.Object({
 				refs: Type.Array(Type.Integer({ minimum: 1 }), { minItems: 1, maxItems: SAVE_FILES_AT_ONCE, description: "The file links' numbers from the latest snapshot." }),
-				read: Type.Optional(Type.Boolean({ description: "Also hand back the text of the saved documents: set it for a test outline or review sheet you need to read before choosing what else to save." })),
 			}),
-			async ({ refs, read }) => saveFiles(refs, read === true)),
+			async ({ refs }) => saveFiles(refs)),
+		tool("read_file", "Read one or more documents from the latest snapshot (up to 10 at once) without saving them: their text comes back. Use it to check a document before choosing, like which test outline is for this test; then save what the goal needs.",
+			Type.Object({
+				refs: Type.Array(Type.Integer({ minimum: 1 }), { minItems: 1, maxItems: SAVE_FILES_AT_ONCE, description: "The file links' numbers from the latest snapshot." }),
+			}),
+			async ({ refs }) => readFiles(refs)),
 		tool("save_folder", "Save every file in a folder from the latest snapshot, including its subfolders (two levels down). Use it when the goal wants a whole folder, like a chapter or unit.",
 			Type.Object({
 				ref: Type.Optional(Type.Integer({ minimum: 1, description: "The folder link's number from the latest snapshot; leave it out to save the folder now open." })),

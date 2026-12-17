@@ -835,6 +835,7 @@ describe("pdf runner (sources v0)", () => {
 			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile(ref: number) { return [saves[ref - 1]!]; },
+			async readFile() { return []; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
 			async peekFolders() { return []; },
 			async capturePages() { return { png: "", url: "", title: "" }; },
@@ -894,6 +895,7 @@ describe("pdf runner (sources v0)", () => {
 			async click() { return ""; }, async open() { return ""; }, async scroll() { return ""; }, async back() { return ""; },
 			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
 			async clickAt() { return ""; }, async typeIn() { return ""; },
+			async readFile() { return []; },
 			async saveFile() { return [{ kind: "file" as const, name: "Unit 4 notes.md", path: saved, source: "https://school.example/u4.md" }]; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
 			async peekFolders() { return []; },
@@ -953,6 +955,7 @@ describe("pdf runner (sources v0)", () => {
 			async click() { return ""; }, async open() { return ""; }, async scroll() { return ""; }, async back() { return ""; },
 			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
 			async clickAt() { return ""; }, async typeIn() { return ""; },
+			async readFile() { return []; },
 			async saveFile() { return [{ kind: "file" as const, name: "notes.md", path: saved, source: "https://school.example/a.md" }]; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
 			async peekFolders() { return []; },
@@ -1014,6 +1017,7 @@ describe("pdf runner (sources v0)", () => {
 			async tabs() { return []; }, async switchTab() { return ""; }, async askLearner() {},
 			async clickAt() { return ""; }, async typeIn() { return ""; },
 			async saveFile() { return []; },
+			async readFile() { return []; },
 			async saveFolder() { return { folder: "", saved: [], failed: [] }; },
 			async peekFolders() { return []; },
 			async capturePages() { return capture; },
@@ -1166,6 +1170,10 @@ describe("sweep runner (test material sweep)", () => {
 	it("runs runSweep(testId, \"initial\") and steers the outcome with the coverage line", async () => {
 		const chat = chatStore.createChat("Test: sweep runner");
 		trackChat(chat.id);
+		chatStore.saveMessages(chat.id, [
+			{ role: "user", content: "get the stuff for the photosynthesis test", timestamp: 1 },
+			{ role: "user", content: [{ type: "text", text: "skip the slides" }], timestamp: 2 },
+		] as never);
 		const job = jobStore.createJob({ kind: "sweep", chatId: chat.id, toolCallId: "call-sweep1" });
 		trackJob(job.id);
 
@@ -1179,8 +1187,10 @@ describe("sweep runner (test material sweep)", () => {
 		});
 		const coverage = { files: 2, pages: 5, visionPages: 1, unsupported: [], unreadable: [], empty: [], removed: [] };
 		const seen: Array<{ testId: string; mode: string }> = [];
-		sweepOverride.current = async (testId, mode) => {
+		let request: string | undefined;
+		sweepOverride.current = async (testId, mode, sweepDeps) => {
 			seen.push({ testId, mode });
+			request = sweepDeps.request;
 			return { ok: true, mode, points: 12, leftOut: 3, coverage };
 		};
 		try {
@@ -1190,6 +1200,7 @@ describe("sweep runner (test material sweep)", () => {
 		}
 
 		assert.deepEqual(seen, [{ testId: "test_1", mode: "initial" }], "the runner called the orchestrator's initial mode");
+		assert.equal(request, "get the stuff for the photosynthesis test\n\nskip the slides", "the learner's own words, to pick the right outline");
 		const done = jobStore.getJob(job.id)!;
 		assert.equal(done.status, "done");
 		const result = done.result as { ok: boolean; points: number; leftOut: number };
