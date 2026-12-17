@@ -9,15 +9,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { deflateSync } from "node:zlib";
-import { formatProbeError, probeEnv } from "./smoke-demo-runtime.mjs";
+import { formatProbeError, makeProbeHome, probeEnv } from "./smoke-demo-runtime.mjs";
 
 export function verifyImageRuntime(standalone, runtime = process.execPath) {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-image-runtime-"));
+	const home = makeProbeHome("lh-image-runtime-");
 	try {
 		fs.writeFileSync(path.join(home, "auth.json"), "{}\n", { mode: 0o600 });
 		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", path.resolve(standalone)], {

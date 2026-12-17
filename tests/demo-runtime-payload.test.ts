@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { formatProbeError, probeEnv } from "../scripts/smoke-demo-runtime.mjs";
+import { formatProbeError, makeProbeHome, probeEnv } from "../scripts/smoke-demo-runtime.mjs";
 
 const script = fileURLToPath(new URL("../scripts/smoke-demo-runtime.mjs", import.meta.url));
 
@@ -102,6 +102,16 @@ describe("demo standalone dependency gate", () => {
 		assert.equal(env.LH_AUTH_FILE, path.join("/scratch", "auth.json"));
 		assert.equal(env.LH_IGNORE_ENV_KEYS, "1");
 		assert.equal(env.HOME, "/scratch");
+		assert.equal(env.APPDATA, path.join("/scratch", "AppData", "Roaming"));
+		assert.equal(env.LOCALAPPDATA, path.join("/scratch", "AppData", "Local"));
 		assert.equal(original.API_KEY, "fake");
+	});
+
+	it("makes a scratch home shaped like a user profile, so packaged Electron's browser-service starts", () => {
+		const home = makeProbeHome("lh-probe-home-test-");
+		try {
+			const env = probeEnv({}, home);
+			for (const dir of [env.APPDATA, env.LOCALAPPDATA]) assert.ok(dir && fs.statSync(dir).isDirectory(), `${dir} missing`);
+		} finally { fs.rmSync(home, { recursive: true, force: true }); }
 	});
 });
