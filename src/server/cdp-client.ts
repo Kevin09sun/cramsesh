@@ -65,6 +65,14 @@ const SOCKET_OPEN = 1;
  *  the `ws` client is used with room for a 50 MB file sent as base64. */
 export const CDP_MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
 
+/** The browser did not answer a command in time (it may still be acting on it). */
+export class CdpTimeoutError extends Error {
+	constructor(method: string, timeoutMs: number) {
+		super(`${method} timed out after ${timeoutMs} ms.`);
+		this.name = "CdpTimeoutError";
+	}
+}
+
 function defaultSocketFactory(url: string): CdpSocket {
 	return new WebSocket(url, { maxPayload: CDP_MAX_MESSAGE_BYTES, perMessageDeflate: false }) as unknown as CdpSocket;
 }
@@ -140,7 +148,7 @@ export function connectCdp(wsUrl: string, options: CdpConnectOptions = {}): Prom
 				return new Promise<CdpResult>((resolveSend, rejectSend) => {
 					const timer = setTimeout(() => {
 						pending.delete(id);
-						rejectSend(new Error(`${method} timed out after ${timeoutMs} ms.`));
+						rejectSend(new CdpTimeoutError(method, timeoutMs));
 					}, timeoutMs);
 					timer.unref?.();
 					pending.set(id, { method, resolve: resolveSend, reject: rejectSend, timer });

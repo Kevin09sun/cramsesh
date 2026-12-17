@@ -70,7 +70,7 @@ describe("tokenBreakdown", () => {
 
 describe("chatTokens (server)", () => {
 	const created: string[] = [];
-	after(() => { for (const id of created) chatStore.deleteChat(id); });
+	after(() => { for (const id of created) { jobStore.deleteJobsForChat(id); chatStore.deleteChat(id); } });
 
 	it("joins the session record with its background jobs", () => {
 		const chat = chatStore.createChat("token counter test");

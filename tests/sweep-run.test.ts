@@ -1081,6 +1081,48 @@ describe("runSweep", () => {
 		assert.equal(describeCalls, 1, "describe ran once in total for the file");
 	});
 
+	it("a read that never ends is listed unreadable, the plan builds from the rest, and the next sweep reads it afresh", async () => {
+		write("stuck.png", "fake image bytes that never finish reading");
+		write("notes.md", "alpha material");
+		const record = testStore.create("Stuck read", folder);
+
+		let describeCalls = 0;
+		let release!: () => void;
+		const never = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let stuck = true;
+		const describe = async (): Promise<string> => {
+			describeCalls++;
+			if (stuck) await never;
+			return "A labelled cell diagram.";
+		};
+		const captured: MergeInput[] = [];
+		const stages: Stages = {
+			readLimitMs: 50,
+			extract: extractStub([
+				{ kind: "fact", category: "c", text: "Alpha", source: "notes.md", evidence: "e" },
+				{ kind: "fact", category: "c", text: "Cell", source: "stuck.png", evidence: "e" },
+			]),
+			merge: mergeStub([{ sections: [section("Notes", [["Alpha", "notes.md"]])], leftOut: [] }], captured),
+		};
+
+		try {
+			const first = await runSweep(record.id, "initial", deps(stages, { describe }));
+			assert.equal(first.ok, true);
+			assert.ok(first.coverage.unreadable.includes("stuck.png (took too long to read)"), "the stuck file is named as unreadable");
+			assert.deepEqual(captured[0]!.candidates.map((candidate) => candidate.source), ["notes.md"], "the plan is built from the other file");
+
+			stuck = false;
+			const second = await runSweep(record.id, "resweep", deps(stages, { describe }));
+			assert.equal(second.ok, true);
+			assert.equal(describeCalls, 2, "the re-sweep started a fresh read instead of joining the stuck one");
+			assert.ok(!second.coverage.unreadable.some((entry) => entry.startsWith("stuck.png")), "the fresh read finished");
+		} finally {
+			release();
+		}
+	});
+
 	it("each file is searched as soon as it is read, and its items reach the plan in folder (alphabetical rel) order", async () => {
 		write("b.txt", "beta material");
 		write("a.md", "alpha material");

@@ -60,6 +60,9 @@ export interface TranscribeDeps {
 	 *  reader throws on every call): vision pages are reported failed without
 	 *  rendering anything. Omitted = true. */
 	hasReader?: boolean;
+	/** Only the text is wanted (the browsing agent checking a document): a PDF
+	 *  is read in one text pass, without the per-page picture scan. */
+	textOnly?: boolean;
 	/** Test seam for the pdfjs plumbing, so a test can count the single
 	 *  full-document extraction. Production uses pdfInfo/pdfExtract. */
 	pdf?: { info: typeof pdfInfo; extract: typeof pdfExtract };
@@ -263,6 +266,15 @@ async function transcribePdf(file: SweepFile, deps: TranscribeDeps): Promise<Tra
 	const unreadable: string[] = [];
 	try {
 		const pdf = deps.pdf ?? { info: pdfInfo, extract: pdfExtract };
+		if (deps.textOnly) {
+			const pageText = splitExtractedPages(await pdf.extract(file.abs, "all"));
+			const sections = [...pageText].map(([page, text]) => {
+				const parts = [marker(file.rel, `p. ${page}`)];
+				if (text.trim()) parts.push(text.trim());
+				return parts.join("\n\n");
+			});
+			return { rel: file.rel, markdown: sections.join("\n\n"), pages: pageText.size, visionPages: 0, unreadable };
+		}
 		const info = await pdf.info(file.abs);
 		throwIfAborted(deps.signal);
 		const descriptions = new Map<number, string>();

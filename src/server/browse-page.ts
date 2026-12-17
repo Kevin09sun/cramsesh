@@ -53,7 +53,7 @@ import {
 	validateDownloadedFile,
 	type FileLink,
 } from "./browse-save.ts";
-import type { CdpConnection, CdpResult } from "./cdp-client.ts";
+import { CdpTimeoutError, type CdpConnection, type CdpResult } from "./cdp-client.ts";
 import {
 	agentAttachedSessions,
 	agentConnection,
@@ -78,6 +78,10 @@ const QUIET_MS = 300;
 const ACTION_SETTLE_CAP_MS = 1_500;
 /** A navigation gets this long to reach DOMContentLoaded and go quiet. */
 const NAVIGATION_TIMEOUT_MS = 10_000;
+/** When the browser is slow to answer the command itself (Canvas took 15–20 s
+ *  on 2026-12-17 while its pages went on loading), the page gets this much
+ *  longer to arrive before the action counts as failed. */
+const LATE_NAVIGATION_WAIT_MS = 10_000;
 /** How long Google may take to hop back to the class site after an account is picked. */
 const SIGN_IN_REDIRECT_MS = 8_000;
 /** Pages that never go quiet (Google editors keep syncing) count as settled
@@ -1020,7 +1024,10 @@ async function domQuiet(conn: CdpConnection, sessionId: string, capMs: number): 
  * XHR/Fetch/Document request it started is still running and the DOM has been
  * quiet for QUIET_MS. A quiet page settles in ~QUIET_MS, an action that starts
  * nothing waits no longer than ACTION_SETTLE_CAP_MS, and a navigation no
- * longer than NAVIGATION_TIMEOUT_MS. Resolves true when the main frame
+ * longer than NAVIGATION_TIMEOUT_MS. When the browser does not answer the
+ * action's command in time (CdpTimeoutError), the new page gets
+ * LATE_NAVIGATION_WAIT_MS more to arrive and load; if no new page arrives,
+ * the timeout is thrown. Resolves true when the main frame
  * navigated. Events are observed on the session the action started on;
  * `targetId` names the main frame (a page target's main frame id is its id).
  */
@@ -1045,7 +1052,7 @@ async function waitForNavigation(
 
 	const beginNavigation = (): void => {
 		navigationStarted = true;
-		deadline = start + NAVIGATION_TIMEOUT_MS;
+		deadline = Math.max(deadline, start + NAVIGATION_TIMEOUT_MS);
 	};
 	const requestEnded = (params: CdpResult): void => {
 		if (typeof params.requestId === "string") pending.delete(params.requestId);
@@ -1084,15 +1091,26 @@ async function waitForNavigation(
 
 	try {
 		actStarted = true;
-		await act();
+		let late: CdpTimeoutError | null = null;
+		try {
+			await act();
+		} catch (error) {
+			if (!(error instanceof CdpTimeoutError)) throw error;
+			late = error;
+			deadline = Date.now() + LATE_NAVIGATION_WAIT_MS;
+		}
+		// After a late answer only the new page's content counts as loaded.
+		const loaded = (): boolean => (late ? navigated && contentIn : !navigationStarted || contentIn);
 		for (;;) {
 			const now = Date.now();
-			if (now >= deadline) return navigated;
-			const loaded = !navigationStarted || contentIn;
-			if (loaded && pending.size === 0) {
+			if (now >= deadline) {
+				if (late && !navigated) throw late;
+				return navigated;
+			}
+			if (loaded() && pending.size === 0) {
 				const quiet = await domQuiet(conn, sessionId, deadline - now);
 				// A navigation or request during the check makes it stale: go again.
-				if (quiet && (!navigationStarted || contentIn) && pending.size === 0) return navigated;
+				if (quiet && loaded() && pending.size === 0) return navigated;
 				continue;
 			}
 			const wait = Math.max(1, Math.min(SETTLE_POLL_MS, deadline - Date.now()));

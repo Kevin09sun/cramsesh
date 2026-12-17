@@ -52,20 +52,116 @@ async function loadPdfjs() {
  *  pdfjs checks endsWith("/") even on Windows: use a literal trailing slash,
  *  NOT path.sep ("\\" on Windows). Node fs accepts this path on every OS. */
 export function standardFontsDir(): string {
-	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "standard_fonts") + "/";
+	return path.join(pdfjsDistDir(), "standard_fonts") + "/";
+}
+
+function pdfjsDistDir(): string {
+	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist");
+}
+
+/** The scanned-picture decoders (JBIG2 and CCITT fax, JPEG 2000), read by
+ *  the node side like the standard fonts: plain path, literal trailing slash. */
+function pdfjsWasmDir(): string {
+	return path.join(pdfjsDistDir(), "wasm") + "/";
 }
 
 async function openDocument(filePath: string) {
-	return openBytes(new Uint8Array(await fs.readFile(filePath)));
+	return openPdfDocument(new Uint8Array(await fs.readFile(filePath)));
 }
 
-async function openBytes(data: Uint8Array) {
+type Pdfjs = Awaited<ReturnType<typeof loadPdfjs>>;
+
+function documentOptions(data: Uint8Array) {
+	// verbosity 0 = errors only.
+	return { data, standardFontDataUrl: standardFontsDir(), wasmUrl: pdfjsWasmDir(), verbosity: 0 };
+}
+
+/** pdfjs fetches each picture decoder once per process, over a channel it
+ *  keeps for every document: the most recently opened one. If that document
+ *  is closed before the fetch is answered, the picture's page waits forever
+ *  (a test plan sat on "Reading your materials" for good, 2026-12-17). So the
+ *  decoders are fetched first, on a document of our own that stays open
+ *  until both arrive; later documents reuse them and never ask. */
+let decodersLoaded: Promise<void> | undefined;
+
+async function loadPictureDecoders(pdfjs: Pdfjs): Promise<void> {
+	let task: ReturnType<Pdfjs["getDocument"]> | undefined;
+	try {
+		task = pdfjs.getDocument(documentOptions(decoderWarmupPdf()));
+		const doc = await task.promise;
+		const page = await doc.getPage(1);
+		const { createCanvas } = await import("@napi-rs/canvas");
+		const canvas = createCanvas(8, 8);
+		// Drawing waits for every picture on the page, so both decoders have
+		// been fetched (and the dummy pictures refused) once it is done.
+		await page.render({
+			canvasContext: canvas.getContext("2d") as unknown as CanvasRenderingContext2D,
+			canvas: canvas as unknown as HTMLCanvasElement,
+			viewport: page.getViewport({ scale: 1 }),
+		}).promise;
+	} catch {
+		// A failed warm-up only means pictures may not decode later.
+	} finally {
+		await task?.destroy().catch(() => {});
+	}
+}
+
+/** One 8×8 pt page drawing a fax picture and a JPEG 2000 picture: just
+ *  enough of each for pdfjs to fetch its decoder. */
+function decoderWarmupPdf(): Uint8Array {
+	const fax = Buffer.from([0xff, 0x00, 0x10, 0x01]);
+	// A JPEG 2000 codestream start and size marker (8×8, one component).
+	const jpx = Buffer.from("ff4fff51002900000000000800000008000000000000000000000008000000080000000000000000000107010100", "hex");
+	const content = "q 8 0 0 8 0 0 cm /Fax Do /Jpx Do Q\n";
+	const image = (filter: string, extra: string, body: Buffer) => ({
+		head: `<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray ${extra} /Filter /${filter} /Length ${body.length} >>\nstream\n`,
+		body,
+	});
+	const objects: Array<string | { head: string; body: Buffer }> = [
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 8 8] /Resources << /XObject << /Fax 5 0 R /Jpx 6 0 R >> >> /Contents 4 0 R >>",
+		`<< /Length ${content.length} >>\nstream\n${content}endstream`,
+		image("CCITTFaxDecode", "/BitsPerComponent 1 /DecodeParms << /K -1 /Columns 8 /Rows 8 >>", fax),
+		image("JPXDecode", "/BitsPerComponent 8", jpx),
+	];
+	const parts: Buffer[] = [];
+	let length = 0;
+	const push = (chunk: string | Buffer): void => {
+		const buffer = typeof chunk === "string" ? Buffer.from(chunk, "latin1") : chunk;
+		parts.push(buffer);
+		length += buffer.length;
+	};
+	push("%PDF-1.7\n");
+	const offsets: number[] = [];
+	for (const [index, object] of objects.entries()) {
+		offsets.push(length);
+		push(`${index + 1} 0 obj\n`);
+		if (typeof object === "string") push(object);
+		else {
+			push(object.head);
+			push(object.body);
+			push("\nendstream");
+		}
+		push("\nendobj\n");
+	}
+	const xref = length;
+	push(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`);
+	for (const offset of offsets) push(`${String(offset).padStart(10, "0")} 00000 n \n`);
+	push(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+	return new Uint8Array(Buffer.concat(parts));
+}
+
+/** Open a PDF with pdfjs. Every pdfjs document in this process must be
+ *  opened here (tests/pdf-scanned-images.test.ts enforces it): the first
+ *  call fetches the picture decoders before any document is open (see
+ *  loadPictureDecoders). The legacy build in plain node runs on a
+ *  main-thread fake worker (no workerSrc needed); teardown is the loading
+ *  task's destroy(). */
+export async function openPdfDocument(data: Uint8Array) {
 	const pdfjs = await loadPdfjs();
-	// The legacy build in plain node runs on a main-thread fake worker (no
-	// workerSrc needed); teardown is the loading task's destroy().
-	// verbosity 0 = errors only — scanned PDFs (JBIG2 XObjects) otherwise
-	// flood the log with per-page warnings (live-smoke finding 2026-09-19).
-	const task = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
+	await (decodersLoaded ??= loadPictureDecoders(pdfjs));
+	const task = pdfjs.getDocument(documentOptions(data));
 	return { doc: await task.promise, task };
 }
 
@@ -190,9 +286,9 @@ export type PdfConversion =
 /** An uploaded PDF's pages as Markdown (the notes import's door). The page
  *  cap is checked before any page is read. */
 export async function convertPdf(data: Uint8Array, maxPages: number): Promise<PdfConversion> {
-	let opened: Awaited<ReturnType<typeof openBytes>>;
+	let opened: Awaited<ReturnType<typeof openPdfDocument>>;
 	try {
-		opened = await openBytes(data);
+		opened = await openPdfDocument(data);
 	} catch {
 		return { kind: "unreadable" };
 	}

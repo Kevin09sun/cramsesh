@@ -15,7 +15,7 @@ import { Type, type TSchema, type Static } from "typebox";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import { BrowseRefusal, BrowseStopped, type AgentBrowser, type BrowseLogEntry, type BrowseTiming, type FolderPeek, type PageCapture, type PageElement, type PageSnapshot, type SaveTarget, type SavedItem } from "../../core/browse-agent.ts";
-import { parseClassMapInput, type ClassMap, type ClassMapEntry, type StartingPlace } from "../../core/browser.ts";
+import { BROWSER_URL_MAX, CLASS_MAP_ENTRIES_MAX, CLASS_MAP_TEXT_MAX, parseClassMapInput, type ClassMap, type ClassMapEntry, type StartingPlace } from "../../core/browser.ts";
 import type { PiEngine } from "../models.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { runSubagent } from "./pi-run.ts";
@@ -174,7 +174,7 @@ const TIMING_PART_MS = 100;
  * reading the page that named the file, fetching it, waiting on the site's
  * "too many requests" answers, Chrome's own download fallback.
  */
-function saveTimingLine(item: SavedItem): string {
+function saveTimingLine(item: SavedItem, verb = "Saved"): string {
 	const timing = item.timing;
 	if (!timing) return "";
 	const parts: string[] = [];
@@ -182,7 +182,7 @@ function saveTimingLine(item: SavedItem): string {
 	if (timing.fetchMs >= TIMING_PART_MS) parts.push(`file fetched ${secondsText(timing.fetchMs)} s`);
 	if (timing.waitMs >= TIMING_PART_MS) parts.push(`waited ${secondsText(timing.waitMs)} s`);
 	if (timing.fallbackMs >= TIMING_PART_MS) parts.push(`Chrome download ${secondsText(timing.fallbackMs)} s`);
-	return `Saved in ${secondsText(timing.ms)} s${parts.length > 0 ? ` — ${parts.join(", ")}` : ""}`;
+	return `${verb} in ${secondsText(timing.ms)} s${parts.length > 0 ? ` — ${parts.join(", ")}` : ""}`;
 }
 
 /** Whole page views kept in the transcript; older ones are reduced to their outcome line. */
@@ -242,6 +242,7 @@ export async function savedText(item: SavedItem): Promise<string> {
 				throw new Error("pictures are not read here");
 			},
 			hasReader: false,
+			textOnly: true,
 		});
 		const text = transcript.markdown.replace(/^<!-- source: .* -->$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 		if (!text) return `(No text could be read from "${item.name}".)`;
@@ -337,6 +338,18 @@ export function createBrowseTools(
 			input: shorten(JSON.stringify(item.name), LOG_INPUT_CHARS),
 			outcome: shorten(saveTimingLine(item), LOG_OUTCOME_CHARS),
 			seconds: Math.round(timing.ms / 100) / 10,
+		});
+	};
+	/** A read_file document's time: fetching it, then reading its text. */
+	const logRead = (item: SavedItem, readMs: number): void => {
+		const fetchMs = item.timing?.ms ?? 0;
+		const fetched = item.timing ? `${saveTimingLine(item, "Opened")}; ` : "";
+		state.log.push({
+			at: Math.round((Date.now() - fetchMs - readMs - state.startedAt) / 100) / 10,
+			tool: "read_file",
+			input: shorten(JSON.stringify(item.name), LOG_INPUT_CHARS),
+			outcome: shorten(`${fetched}text read in ${secondsText(readMs)} s`, LOG_OUTCOME_CHARS),
+			seconds: Math.round((fetchMs + readMs) / 100) / 10,
 		});
 	};
 	/** Take one step from the run's allowance; false when it is used up. */
@@ -465,8 +478,10 @@ export function createBrowseTools(
 		eachFile(refs, async (ref) => {
 			const lines: string[] = [];
 			for (const item of await browser.readFile(ref)) {
+				const started = Date.now();
 				try {
 					lines.push(await savedText(item));
+					logRead(item, Date.now() - started);
 				} finally {
 					fs.rmSync(item.path, { force: true });
 				}
@@ -671,18 +686,20 @@ export function createBrowseTools(
 				})]
 			: []),
 		tool("propose_map", "Record where this class's materials live — the site, the Google account, and the pages that matter — so later runs can go straight there. The learner confirms or fixes it.",
+			// The limits parseClassMapInput enforces, declared so the model sees them and a field
+			// over its limit is refused by name instead of as an "incomplete" map.
 			Type.Object({
-				class: Type.String({ minLength: 1, description: "The class's name as the learner's sites show it." }),
+				class: Type.String({ minLength: 1, maxLength: CLASS_MAP_TEXT_MAX, description: "The class's name as the learner's sites show it." }),
 				entries: Type.Array(Type.Object({
-					site: Type.String({ description: "The site, e.g. Canvas, Google Classroom, Nelson." }),
-					account: Type.Optional(Type.String({ description: "The account it's signed in with, when you can see it." })),
-					page: Type.String({ description: "The page's address." }),
-					what: Type.String({ description: "What is there, e.g. 'Modules → Unit 4'." }),
-				}), { minItems: 1, maxItems: 12 }),
+					site: Type.String({ maxLength: CLASS_MAP_TEXT_MAX, description: "The site, e.g. Canvas, Google Classroom, Nelson." }),
+					account: Type.Optional(Type.String({ maxLength: CLASS_MAP_TEXT_MAX, description: "The account it's signed in with, when you can see it." })),
+					page: Type.String({ maxLength: BROWSER_URL_MAX, description: "The page's address." }),
+					what: Type.String({ maxLength: CLASS_MAP_TEXT_MAX, description: "What is there, e.g. 'Modules → Unit 4'." }),
+				}), { minItems: 1, maxItems: CLASS_MAP_ENTRIES_MAX }),
 			}),
 			async (input) => {
 				const parsed = parseClassMapInput({ name: input.class, entries: input.entries });
-				if (!parsed) return "That map isn't complete: every entry needs a site, a web address and what is there.";
+				if (!parsed) return `That map isn't complete: every entry needs a site, an http or https web address and what is there, each in at most ${CLASS_MAP_TEXT_MAX} characters.`;
 				const existing = state.proposedMaps.findIndex((m) => m.name.toLowerCase() === parsed.name.toLowerCase());
 				if (existing >= 0) state.proposedMaps[existing] = parsed;
 				else state.proposedMaps.push(parsed);
