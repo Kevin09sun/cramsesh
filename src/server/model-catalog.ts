@@ -9,7 +9,9 @@
  * pi-ai owns ALL the data: the catalog (id/name/cost/context/modality/
  * thinkingLevelMap) and the per-model thinking truth
  * (getSupportedThinkingLevels / clampThinkingLevel). This module only
- * projects and validates — no second registry to drift out of sync.
+ * projects and validates — no second registry to drift out of sync. The
+ * one exception is CATALOG_ADDITIONS in src/agent/models.ts: models a
+ * provider already serves before pi-ai lists them.
  *
  * Federation: `getModels()` is called per keyed provider (federated, the
  * model-slots wave), so a provider appears in the picker exactly when its

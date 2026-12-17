@@ -7,6 +7,7 @@ import {
 	type Model,
 	type Models,
 	type MutableModels,
+	type Provider,
 	type StreamFunction,
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -77,6 +78,40 @@ export function configureProviderSource(source: ProviderSource): void {
 	providerSource = source;
 }
 
+/** Models a provider already serves that pi-ai's catalog doesn't list yet.
+ *  Each copies its listed sibling's entry under the new id, and drops out on
+ *  its own once pi-ai lists the id. */
+export const CATALOG_ADDITIONS: ReadonlyArray<{ providers: readonly string[]; like: string; id: string; name: string }> = [
+	{
+		providers: ["qwen-token-plan", "qwen-token-plan-individual"],
+		like: "deepseek-v4.1-flash-1017",
+		id: "deepseek-v4.1-flash-1214",
+		name: "DeepSeek V4.1 Flash 1214",
+	},
+];
+
+export function withCatalogAdditions(provider: Provider): Provider {
+	const additions = CATALOG_ADDITIONS.filter((addition) => addition.providers.includes(provider.id));
+	if (additions.length === 0) return provider;
+	const added = (listed: readonly Model<Api>[]): Model<Api>[] =>
+		additions.flatMap((addition) => {
+			const sibling = listed.find((model) => model.id === addition.like);
+			return sibling && !listed.some((model) => model.id === addition.id) ? [{ ...sibling, id: addition.id, name: addition.name }] : [];
+		});
+	const getModels = (): readonly Model<Api>[] => {
+		const listed = provider.getModels();
+		return [...listed, ...added(listed)];
+	};
+	return {
+		...provider,
+		getModels,
+		getAllModels: () => {
+			const all = provider.getAllModels?.() ?? provider.getModels();
+			return [...all, ...added(provider.getModels())];
+		},
+	};
+}
+
 /** The process-wide pi-ai Models collection — EVERY builtin provider's
  *  catalog (model slots wave, 2026-09-20): engines and the picker resolve
  *  against all of pi-ai's per-provider catalogs, so a settings slot can pin
@@ -94,7 +129,7 @@ export function piModels() {
 			// replace its lazy forwarding; preserve the native factory's auth/catalog.
 			collection.setProvider(provider.id === "amazon-bedrock"
 				? { ...provider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
-				: provider);
+				: withCatalogAdditions(provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}

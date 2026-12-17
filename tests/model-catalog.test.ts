@@ -429,3 +429,17 @@ describe("the claude-code provider (native CLI authentication, no LearnHarness k
 		}, false);
 	});
 });
+
+describe("models a provider serves before pi-ai lists them", () => {
+	it("DeepSeek V4.1 Flash 1214 is pickable on the Qwen token plans, copied from 1017", () => {
+		for (const provider of ["qwen-token-plan", "qwen-token-plan-individual"]) {
+			const added = piModels().getModel(provider, "deepseek-v4.1-flash-1214");
+			const sibling = piModels().getModel(provider, "deepseek-v4.1-flash-1017");
+			assert.ok(added && sibling, `${provider} lists both`);
+			assert.deepEqual({ ...added, id: sibling.id, name: sibling.name }, sibling);
+			assert.equal(added.name, "DeepSeek V4.1 Flash 1214");
+			assert.equal(piModels().getModels(provider).filter((model) => model.id === "deepseek-v4.1-flash-1214").length, 1);
+		}
+		assert.equal(piModels().getModel("qwen-token-plan-cn", "deepseek-v4.1-flash-1214"), undefined);
+	});
+});
