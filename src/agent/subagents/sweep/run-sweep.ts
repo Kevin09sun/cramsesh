@@ -97,8 +97,10 @@ export interface SweepOutcome {
 
 // ─── constants ──────────────────────────────────────────────────────────────
 
-/** Extractor chunk budget in tokens (chars/4, the app-wide chunkNotes unit). */
-const CHUNK_BUDGET = 4096;
+/** Extractor chunk budget in tokens (chars/4, the app-wide chunkNotes unit):
+ *  about one page. Given several pages at once, the extractor sometimes stops
+ *  partway and whole pages yield nothing. */
+export const CHUNK_BUDGET = 1024;
 /** Bounded extractor concurrency across chunks. */
 const EXTRACT_CONCURRENCY = 12;
 /** Files read at once. Descriptions inside them are bounded by the shared

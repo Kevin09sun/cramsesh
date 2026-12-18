@@ -21,7 +21,8 @@ import type { PiEngine } from "../src/agent/models.ts";
 import type { Transcript } from "../src/agent/subagents/sweep/transcribe.ts";
 import type { Candidate } from "../src/agent/subagents/sweep/extract.ts";
 import { chunkTranscripts, extractCandidates } from "../src/agent/subagents/sweep/extract.ts";
-import { bucketCandidates, MERGE_MAX_CHARS, mergeCandidates, unplacedByMerger } from "../src/agent/subagents/sweep/merge.ts";
+import { bucketCandidates, MERGE_MAX_CHARS, mergeCandidates, mergeMaxChars, unplacedByMerger } from "../src/agent/subagents/sweep/merge.ts";
+import { CHUNK_BUDGET } from "../src/agent/subagents/sweep/run-sweep.ts";
 import { SWEEP_EXTRACTOR_SYSTEM, SWEEP_MERGER_SYSTEM, SWEEP_RECONCILE_SYSTEM } from "../src/agent/subagents/sweep/prompts.ts";
 
 function fauxEngine(steps: FauxResponseStep[]): PiEngine {
@@ -58,6 +59,20 @@ const CANDIDATES: Candidate[] = [
 ];
 
 describe("sweep stages", () => {
+	it("the extractor is given about one page at a time", () => {
+		// Measured 2026-12-18 on a 61-page folder: at 4096 tokens a chunk the
+		// extractor stopped partway in every rerun and skipped 2-5 whole pages;
+		// at 1024 it skipped none. Raise it only after re-measuring that.
+		assert.ok(CHUNK_BUDGET <= 1024, "a bigger chunk makes the extractor skip whole pages");
+	});
+
+	it("a merge fits one call up to MERGE_MAX_CHARS, less for a model with a small context window", () => {
+		assert.equal(mergeMaxChars(undefined), MERGE_MAX_CHARS);
+		const engine = fauxEngine([]);
+		assert.equal(mergeMaxChars({ ...engine, model: { ...engine.model, contextWindow: 1_000_000 } }), MERGE_MAX_CHARS);
+		assert.equal(mergeMaxChars({ ...engine, model: { ...engine.model, contextWindow: 128_000 } }), 128_000);
+	});
+
 	it("chunkTranscripts carries the active marker into each chunk", () => {
 		const markdown = [
 			"<!-- source: notes.pdf p. 1 -->",
@@ -339,7 +354,7 @@ describe("sweep stages", () => {
 	});
 
 	it("mergeCandidates overflow merges files that cannot share a bucket separately and keeps an all-noise bucket's Left out", async () => {
-		// Two source files, each under MERGE_MAX_CHARS on its own but too big to
+		// Two source files, each under the faux merger's limit on its own but too big to
 		// share a bucket, so the merger runs once per file.
 		const candidates: Candidate[] = [];
 		for (let index = 0; index < 300; index++) {
@@ -358,7 +373,7 @@ describe("sweep stages", () => {
 				evidence: "e",
 			});
 		}
-		assert.ok(JSON.stringify(candidates).length > 150_000, "the fixture forces the overflow path");
+		assert.ok(JSON.stringify(candidates).length > mergeMaxChars(fauxEngine([])), "the fixture forces the overflow path");
 
 		// The first bucket (a.pdf) is all noise and legitimately submits no
 		// sections; the second bucket carries the plan. A third call reconciles
@@ -427,11 +442,11 @@ describe("sweep stages", () => {
 				});
 			}
 		}
-		const buckets = bucketCandidates(candidates);
+		const buckets = bucketCandidates(candidates, 150_000);
 		assert.equal(buckets.length, 4);
 		assert.deepEqual(buckets.flat(), candidates, "every candidate, in order, exactly once");
 		for (const bucket of buckets) {
-			assert.ok(JSON.stringify(bucket).length <= MERGE_MAX_CHARS, "each bucket fits one call");
+			assert.ok(JSON.stringify(bucket).length <= 150_000, "each bucket fits one call");
 		}
 		const bucketOf = new Map<string, Set<number>>();
 		buckets.forEach((bucket, index) => {
@@ -484,7 +499,7 @@ describe("sweep stages", () => {
 				evidence: "e",
 			});
 		}
-		assert.ok(JSON.stringify(candidates).length > 150_000, "one file is over the limit on its own");
+		assert.ok(JSON.stringify(candidates).length > mergeMaxChars(fauxEngine([])), "one file is over the limit on its own");
 
 		const engine = fauxEngine([
 			submit(

@@ -3,7 +3,7 @@
  * renders the LATEST saved record (not the tool call's arguments), shows each
  * point's source so coverage is auditable, and confirming does exactly two
  * things: one PUT with the edited sections + confirm:true, then one learner
- * message "I've confirmed the plan." through the session's normal send path
+ * message "I've approved the plan." through the session's normal send path
  * (ChatActionsContext — the demo card's seam).
  *
  * tsx uses the CLASSIC JSX transform: React must be a resolvable global
@@ -22,6 +22,9 @@ import { ChatActionsContext } from "../components/chat.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { PlanReviewCard } from "../components/test-prep/plan-review-card.tsx";
 import { SweepMaterialsJobCard } from "../components/artifacts/dispatch-card.tsx";
+import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
+import { buildSubagentSteer } from "../src/core/contracts.ts";
+import { projectView } from "../src/core/view.ts";
 import type { JobRecord, JobStatus, LhViewMessage, TestRecord } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -215,13 +218,13 @@ test("a point's questions stay folded behind their count", async () => {
 	);
 });
 
-test("Confirm sends one PUT with confirm:true carrying the ids, then one learner message", async () => {
+test("the card's Approve sends one PUT with confirm:true carrying the ids, then one learner message", async () => {
 	const { puts, sent } = await mount(record());
 
 	const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-		button.textContent?.includes("Confirm plan"),
+		button.textContent?.includes("Approve plan"),
 	);
-	assert.ok(confirm, "the card offers Confirm plan");
+	assert.ok(confirm, "the card offers Approve plan");
 
 	await act(async () => confirm!.click());
 
@@ -238,7 +241,86 @@ test("Confirm sends one PUT with confirm:true carrying the ids, then one learner
 		["point_1", "point_2"],
 		"the editor carries every point id through, so mergePlan keeps statuses",
 	);
-	assert.deepEqual(sent, ["I've confirmed the plan."], "exactly one learner message, after the PUT");
+	assert.deepEqual(sent, ["I've approved the plan."], "exactly one learner message, after the PUT");
+});
+
+const scrolled: Element[] = [];
+// linkedom has no layout: record what the card asks to bring into view.
+(dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = function (this: Element) {
+	scrolled.push(this);
+};
+
+const approvalDialog = () => document.querySelector('[data-testid="plan-approval-dialog"]');
+
+test("a plan waiting for approval opens the pop-up; Approve saves it and sends the one learner message", async () => {
+	const { puts, sent } = await mount(record());
+
+	const dialog = approvalDialog();
+	assert.ok(dialog, "the pop-up opens over the chat");
+	assert.match(dialog!.textContent ?? "", /Your plan is ready/);
+	assert.match(dialog!.textContent ?? "", /Algebra/);
+	assert.match(dialog!.textContent ?? "", /1 section · 2 points · 2 questions/);
+	const rows = [...document.querySelectorAll('[data-testid="plan-approval-rows"] li')].map((row) => row.textContent);
+	assert.deepEqual(rows, ["Point one1 question", "Point two1 question"], "each kind of question with its count");
+
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="plan-approval-approve"]')!.click());
+
+	assert.equal(puts.length, 1, "exactly one PUT");
+	const body = puts[0]!.body as { confirm: boolean; sections: Array<{ points: Array<{ id?: string }> }> };
+	assert.equal(body.confirm, true);
+	assert.deepEqual(body.sections[0]?.points.map((point) => point.id), ["point_1", "point_2"], "ids carried through");
+	assert.deepEqual(sent, ["I've approved the plan."]);
+	assert.equal(approvalDialog(), null, "the pop-up closes once approved");
+	assert.ok(document.querySelector('[data-testid="plan-confirmed"]'), "the card collapses to its approved summary");
+});
+
+test("Edit first closes the pop-up and brings the editable card into view, saving nothing", async () => {
+	scrolled.length = 0;
+	const { puts, sent } = await mount(record());
+
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="plan-approval-edit"]')!.click());
+
+	assert.equal(approvalDialog(), null, "the pop-up is closed");
+	assert.ok(document.querySelector('[data-testid="plan-editor"]'), "the plan stays editable on the card");
+	assert.deepEqual(scrolled, [document.querySelector('[data-testid="plan-review-card"]')], "the card is scrolled into view");
+	assert.equal(puts.length, 0);
+	assert.deepEqual(sent, []);
+});
+
+test("Esc closes the pop-up and is claimed before the chat's Esc-to-stop", async () => {
+	await mount(record());
+	let reachedWindow = false;
+	const onWindowKey = () => {
+		reachedWindow = true;
+	};
+	window.addEventListener("keydown", onWindowKey);
+	try {
+		const escape = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.defineProperty(escape, "key", { value: "Escape" });
+		await act(async () => {
+			document.body.dispatchEvent(escape);
+		});
+	} finally {
+		window.removeEventListener("keydown", onWindowKey);
+	}
+	assert.equal(approvalDialog(), null, "Esc closes it");
+	assert.equal(reachedWindow, false, "the window-level Esc chain never sees it");
+});
+
+test("no pop-up for an approved plan or a superseded proposal", async () => {
+	await mount(record({ planConfirmed: true }));
+	assert.equal(approvalDialog(), null, "an approved plan asks for nothing");
+	await unmount();
+
+	await mount(record(), { toolCallId: "call_old", messages: proposalMessages(["call_old", "call_new"]) });
+	assert.equal(approvalDialog(), null, "only the latest proposal can be approved");
+	await unmount();
+
+	await mount(
+		record({ sweep: { status: "running", startedAt: "2026-11-10T12:00:00.000Z", fileHashes: {} } }),
+	);
+	assert.equal(approvalDialog(), null, "a re-sweep about to change the plan asks nothing yet");
+	assert.ok(document.querySelector('[data-testid="plan-editor"]'), "the waiting plan stays on its card");
 });
 
 test("a confirmed plan collapses to a summary linking to the readiness page", async () => {
@@ -247,7 +329,7 @@ test("a confirmed plan collapses to a summary linking to the readiness page", as
 	assert.ok(document.querySelector('[data-testid="plan-confirmed"]'), "confirmed summary renders");
 	const link = document.querySelector<HTMLAnchorElement>('a[href="/tests/test_1"]');
 	assert.ok(link, "the summary links to the readiness page");
-	assert.match(document.body.textContent ?? "", /Plan confirmed/);
+	assert.match(document.body.textContent ?? "", /Plan approved/);
 });
 
 test("a confirmed plan also links to its cheat sheet", async () => {
@@ -266,8 +348,8 @@ test("only the latest propose_plan card offers the editor; an earlier proposal c
 	assert.ok(document.querySelector('[data-testid="plan-superseded"]'), "the superseded part collapses");
 	assert.equal(document.querySelector('[data-testid="plan-editor"]'), null, "no stale editor");
 	assert.ok(
-		![...document.querySelectorAll("button")].some((button) => button.textContent?.includes("Confirm plan")),
-		"a superseded proposal offers no Confirm",
+		![...document.querySelectorAll("button")].some((button) => button.textContent?.includes("Approve plan")),
+		"a superseded proposal offers no Approve",
 	);
 
 	await unmount();
@@ -399,7 +481,7 @@ test("promote moves the item into its suggested section in the editor", async ()
 	assert.match(document.body.textContent ?? "", /Left out \(1\)/, "the promoted item leaves the list");
 });
 
-test("confirm sends leftOut without promoted items", async () => {
+test("approving sends leftOut without promoted items", async () => {
 	const { puts } = await mount(record({ leftOut: LEFT_OUT }));
 	await openLeftOut();
 
@@ -408,7 +490,7 @@ test("confirm sends leftOut without promoted items", async () => {
 	await act(async () => promote!.click());
 
 	const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-		button.textContent?.includes("Confirm plan"),
+		button.textContent?.includes("Approve plan"),
 	);
 	assert.ok(confirm);
 	await act(async () => confirm!.click());
@@ -436,7 +518,7 @@ test("a promoted item deleted before save stays in leftOut (T10)", async () => {
 	await act(async () => remove!.click());
 
 	const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-		button.textContent?.includes("Confirm plan"),
+		button.textContent?.includes("Approve plan"),
 	);
 	assert.ok(confirm);
 	await act(async () => confirm!.click());
@@ -512,19 +594,32 @@ const SWEEP_COVERAGE = {
 	removed: [],
 };
 
-/** Mounts the sweep artifact registered for `tool-sweep_materials` against a
- *  mock plan API and a jobs feed carrying the sweep job. */
+/** A finished (or failed) sweep's result message, as the chat view projects it. */
+function sweepSteerMessage(toolCallId: string, ok = true): LhViewMessage {
+	const steer = buildSubagentSteer(
+		{ id: "job_sweep", kind: "sweep", toolCallId },
+		{ ok, mode: "initial", points: 2, leftOut: 2, coverage: SWEEP_COVERAGE, ...(ok ? {} : { error: "could not list the folder" }) },
+	);
+	return projectView([steer])[0] as LhViewMessage;
+}
+
+/** Mounts a chat's sweep against a mock plan API: the tool part's dispatch
+ *  box when the tutor started the sweep, and the sweep's result message once
+ *  it finished. A sweep started by browsing has no tool part. */
 async function mountSweep(
 	initial: TestRecord,
-	options: { jobStatus?: JobStatus } = {},
+	options: { jobStatus?: JobStatus; toolPart?: boolean; later?: LhViewMessage[] } = {},
 ) {
 	const toolCallId = "call_sweep";
+	const running = options.jobStatus === "running";
+	const toolPart = options.toolPart ?? true;
+	const steer = sweepSteerMessage(toolCallId);
 	const messages: LhViewMessage[] = [
-		{
-			id: "message_sweep",
-			role: "assistant",
-			parts: [{ type: "tool-sweep_materials", toolCallId, state: "output-available" }],
-		},
+		...(toolPart
+			? [{ id: "message_sweep", role: "assistant" as const, parts: [{ type: "tool-sweep_materials", toolCallId, state: "output-available" }] }]
+			: []),
+		...(running ? [] : [steer]),
+		...(options.later ?? []),
 	];
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -561,35 +656,77 @@ async function mountSweep(
 						openSetup: () => {},
 					}}
 				>
-					<SweepMaterialsJobCard
-						part={{ type: "tool-sweep_materials", state: "output-available", toolCallId }}
-					/>
+					{toolPart && (
+						<SweepMaterialsJobCard
+							part={{ type: "tool-sweep_materials", state: "output-available", toolCallId }}
+						/>
+					)}
+					{!running && <SubagentSteerCard message={steer} />}
 				</ChatActionsContext.Provider>
 			</JobsContext.Provider>,
 		);
 	});
 }
 
-test("a settled sweep part renders the reviewable plan: coverage line, editor and Left out (C1)", async () => {
-	await mountSweep(
-		record({
-			leftOut: LEFT_OUT,
-			sweep: {
-				status: "done",
-				startedAt: "2026-11-10T12:00:00.000Z",
-				finishedAt: "2026-11-10T12:01:00.000Z",
-				fileHashes: {},
-				coverage: SWEEP_COVERAGE,
-			},
-		}),
-	);
+const SWEPT = {
+	leftOut: LEFT_OUT,
+	sweep: {
+		status: "done" as const,
+		startedAt: "2026-11-10T12:00:00.000Z",
+		finishedAt: "2026-11-10T12:01:00.000Z",
+		fileHashes: {},
+		coverage: SWEEP_COVERAGE,
+	},
+};
 
-	assert.ok(document.querySelector('[data-testid="plan-editor"]'), "the swept plan is editable in chat");
+test("a finished sweep's result renders the reviewable plan once: coverage line, editor and Left out (C1)", async () => {
+	await mountSweep(record(SWEPT));
+
+	assert.equal(document.querySelectorAll('[data-testid="plan-editor"]').length, 1, "one editable plan in the chat");
+	assert.ok(document.querySelector('[data-testid="dispatch-settled"]'), "the tool part keeps only its quiet status line");
 	assert.match(
 		document.querySelector('[data-testid="coverage-line"]')?.textContent ?? "",
 		/Read 3 files · 120 pages \(4 looked at by vision\)/,
 	);
 	assert.match(document.body.textContent ?? "", /Left out \(2\)/);
+	assert.ok(approvalDialog(), "the finished plan asks for approval");
+});
+
+test("a sweep started by browsing, with no tool call, still brings the plan and the approval pop-up", async () => {
+	await mountSweep(record(SWEPT), { toolPart: false });
+
+	assert.ok(document.querySelector('[data-testid="plan-editor"]'), "the plan is editable in the chat");
+	assert.ok(approvalDialog(), "and the pop-up asks for approval");
+});
+
+test("a revision after the sweep supersedes the swept plan's card", async () => {
+	await mountSweep(record(SWEPT), { toolPart: false, later: proposalMessages(["call_revision"]) });
+
+	assert.ok(document.querySelector('[data-testid="plan-superseded"]'), "the swept card collapses under the revision");
+	assert.equal(approvalDialog(), null, "only the revision asks for approval");
+});
+
+test("a failed sweep keeps its error and proposes nothing", async () => {
+	const failed = sweepSteerMessage("call_failed", false);
+	globalThis.fetch = (async () => {
+		throw new Error("a failed sweep loads no plan");
+	}) as typeof fetch;
+	host = document.createElement("div");
+	document.body.append(host);
+	root = createRoot(host);
+	await act(async () => {
+		root!.render(
+			<ChatActionsContext.Provider
+				value={{ chatId: "chat_1", messages: [failed], syncFromServer: async () => {}, sendText: () => {}, openSetup: () => {} }}
+			>
+				<SubagentSteerCard message={failed} />
+			</ChatActionsContext.Provider>,
+		);
+	});
+
+	assert.match(document.body.textContent ?? "", /Sweep failed/);
+	assert.match(document.body.textContent ?? "", /could not list the folder/);
+	assert.equal(document.querySelector('[data-testid="plan-review-card"]'), null);
 });
 
 test("a running sweep part shows the dispatch card, not a half-built editor", async () => {

@@ -301,10 +301,10 @@ test("an absent document shows Missing on this computer; Download POSTs to the c
 	assert.doesNotMatch(document.body.textContent ?? "", /Missing on this computer/);
 });
 
-test("an unconfirmed course shows Confirm and no Learn/Practise buttons", async () => {
+test("an unconfirmed course shows Approve and no Learn/Practise buttons", async () => {
 	await mountCourse({ course: apRecord({ planConfirmed: false }) });
 
-	assert.ok(buttonByText("Confirm"), "the unconfirmed list offers Confirm");
+	assert.ok(buttonByText("Approve"), "the unconfirmed list offers Approve");
 	assert.equal(document.querySelector('[data-testid="learn-unit-unit_1"]'), null, "no Learn before confirmation");
 	assert.equal(document.querySelector('[data-testid="practise-unit-unit_1"]'), null, "no Practise before confirmation");
 	assert.doesNotMatch(document.body.textContent ?? "", /Practise/, "no Practise affordance anywhere");
@@ -695,7 +695,7 @@ test("UnitsReviewCard renders units and topics and targets the AP plan route", a
 		"1.1 Average rates of change",
 		"the surface speaks of topics",
 	);
-	const confirm = buttonByText("Confirm units and topics");
+	const confirm = buttonByText("Approve units and topics");
 	assert.ok(confirm, "the AP card confirms units and topics");
 
 	await act(async () => confirm!.click());
@@ -709,7 +709,7 @@ test("UnitsReviewCard renders units and topics and targets the AP plan route", a
 		body.sections[0]?.points.map((point) => point.id),
 		["topic_1", "topic_2", "topic_3", "topic_4"],
 	);
-	assert.deepEqual(sent, ["I've confirmed the units and topics."]);
+	assert.deepEqual(sent, ["I've approved the units and topics."]);
 });
 
 // ─── registry, headlines and activity labels ───────────────────────────────

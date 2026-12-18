@@ -45,6 +45,7 @@ import { svgNaturalWidth, VisualCard, VisualOutputCard } from "../components/art
 import { slugFilename } from "../components/artifacts/download.ts";
 import { chartSize } from "../components/session-overlay.tsx";
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
+import { ChatActionsContext } from "../components/chat.tsx";
 import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobCard, PdfJobCard } from "../components/artifacts/job-card.tsx";
 import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
@@ -485,7 +486,7 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.match(html, /could not be displayed/);
 	});
 
-	it("renders the sweep summary: points, left out and the coverage line", () => {
+	it("renders a finished sweep as the plan's review card, loading the saved plan", () => {
 		const steer = buildSubagentSteer(
 			{ id: "jsw", kind: "sweep", toolCallId: "csw" },
 			{
@@ -496,10 +497,17 @@ describe("steer card rendering (the delivered artifact)", () => {
 				coverage: { files: 2, pages: 5, visionPages: 1, unsupported: [], unreadable: [], empty: [], removed: [] },
 			},
 		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /data-testid="sweep-steer-card"/);
-		assert.match(html, /12 points proposed · 3 left out/);
-		assert.match(html, /Read 2 files · 5 pages \(1 looked at by vision\)/);
+		const message = projectNative([steer])[0] as never;
+		const html = renderToStaticMarkup(
+			<ChatActionsContext.Provider
+				value={{ chatId: "c1", messages: [message], syncFromServer: async () => {}, sendText: () => {}, openSetup: () => {} }}
+			>
+				<SubagentSteerCard message={message} />
+			</ChatActionsContext.Provider>,
+		);
+		assert.match(html, /data-testid="plan-review-card"/);
+		assert.match(html, /Loading the plan…/);
+		assert.ok(!html.includes("sweep-steer-card"), "the plan card stands in for the old summary");
 	});
 
 	it("renders the sweep failure with its error, not a plan summary", () => {

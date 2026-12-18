@@ -13,23 +13,23 @@ The agent finds the course's current official Course and Exam Description on a C
 
 If the agent finds the wrong document, or cannot find one, say so in the setup chat. You can paste a College Board link or attach the PDF there, and the agent works from that instead. It never builds the list from general knowledge or from a site that is not College Board's.
 
-## Confirm the units and topics
+## Approve the units and topics
 
-The proposed list appears as a card in the conversation. In the card you can:
+When the list is ready, a pop-up shows its units with an **Approve units and topics** button. Choose **Edit first** to close it and change the list on its card in the conversation. In the card you can:
 
 - edit a unit title or a topic's text in place;
 - remove a unit or a topic;
 - add topics to a unit, or add a new unit.
 
-Then choose **Confirm units and topics**. Confirming saves the list and the card collapses to a summary with a link to the course page. Nothing can be practised until the list is confirmed.
+Then choose **Approve units and topics**. Approving saves the list and the card collapses to a summary with a link to the course page. Nothing can be practised until the list is approved.
 
-You can change the list at any time by talking to the tutor in a session — including during a practice sitting. Ask for the units or topics you want added, removed, reworded or reordered, and the tutor proposes a revised list; confirm it on the card to apply it. Unchanged topics keep their status and history, new topics start as not yet asked, and removed topics stop counting toward readiness. Practice questions pause until you confirm the revision.
+You can change the list at any time by talking to the tutor in a session — including during a practice sitting. Ask for the units or topics you want added, removed, reworded or reordered, and the tutor proposes a revised list; approve it to apply it. Unchanged topics keep their status and history, new topics start as not yet asked, and removed topics stop counting toward readiness. Practice questions pause until you approve the revision.
 
 A topic you add yourself has no page in the course description. It is saved with the source **Added by you**, and Learn teaches it without a page reference.
 
 ## Released papers and the question index
 
-Once the list is confirmed, the tutor finds the course's released free-response papers and their scoring guidelines on College Board's site, saves each one, and starts indexing them. On a course that is already set up, **Find released papers** in the course page's **Official documents** block opens a new AP session and does the same.
+Once the list is approved, the tutor finds the course's released free-response papers and their scoring guidelines on College Board's site, saves each one, and starts indexing them. On a course that is already set up, **Find released papers** in the course page's **Official documents** block opens a new AP session and does the same.
 
 Only College Board documents are downloaded, either in the setup chat for a new course or with **Find released papers** for an existing one. If a document cannot be found, the setup session accepts a College Board link or a PDF you attach.
 
@@ -142,7 +142,7 @@ Teach runs unchanged, including its opening assessment. Learning never changes r
 
 ## Edit the units and topics later
 
-**Edit units and topics** on the course page reopens the same editor on the confirmed list. Saving confirms the list again, so practice can continue immediately.
+**Edit units and topics** on the course page reopens the same editor on the approved list. Saving approves the list again, so practice can continue immediately.
 
 - An edited or reordered topic keeps its status and history.
 - A new topic starts `not yet asked`.

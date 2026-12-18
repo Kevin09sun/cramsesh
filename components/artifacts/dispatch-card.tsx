@@ -4,7 +4,6 @@ import { useContext } from "react";
 import { CheckIcon, SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
-import { PlanReviewCard } from "@/components/test-prep/plan-review-card";
 import { isModelsRefusal, isProviderKeyRefusal, type ArtifactPartProps, type JobKind, type JobRecord } from "@/src/core";
 import { BrailleSpinner } from "@/components/braille-spinner";
 
@@ -41,26 +40,15 @@ export function ApIndexJobCard({ part }: ArtifactPartProps) {
 }
 
 /**
- * The sweep dispatch box (test material sweep): while the sweep job runs the
- * ack drives a live DispatchCard ("Reading your materials"). Once the job
- * settles, the sweep has written the saved test plan — the SAME plan-review
- * artifact propose_plan renders mounts here (coverage line, editor, Left out,
- * Confirm), so the swept plan is reviewable in the chat. A refused job keeps
- * the dispatch refusal card: its Set up models / Add a key deep-link is the
- * only actionable surface.
+ * The sweep dispatch box (test material sweep): the same async-protocol box
+ * as every job — live "Reading your materials" while it runs, a quiet line
+ * once it settles. The swept plan arrives with the sweep's result message
+ * (SweepSteerCard), which is also where a sweep started by browsing — with
+ * no tool call of its own — shows it.
  */
 export function SweepMaterialsJobCard({ part }: ArtifactPartProps) {
-	const jobs = useContext(JobsContext);
 	if (part.state !== "output-available") return null;
-	const job = jobs.find((j) => j.toolCallId === part.toolCallId) ?? null;
-	const refused =
-		job !== null &&
-		job.status === "error" &&
-		(isModelsRefusal(job.error) || isProviderKeyRefusal(job.error));
-	if (!job || job.status === "running" || refused) {
-		return <DispatchCard toolCallId={part.toolCallId} kind="sweep" />;
-	}
-	return <PlanReviewCard part={part} />;
+	return <DispatchCard toolCallId={part.toolCallId} kind="sweep" />;
 }
 
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {

@@ -74,7 +74,7 @@ export default function TestsPage() {
 														</div>
 														<div className="mt-1 text-xs text-muted-foreground">
 															{test.planConfirmed
-																? "Plan confirmed"
+																? "Plan approved"
 																: "Plan awaiting review"}
 															{" · "}
 															{test.solid}/{test.total} questions solid

@@ -31,8 +31,8 @@ import type { ChatSummary, LeftOutItem, PlanDraftSection, PointStatus, TestRecor
  * to unchecked through POST /api/tests/[id]/reset after an inline confirm.
  *
  * While the plan awaits review (issue #83) its sections start open and the
- * header offers "Confirm plan": one PUT (confirm:true), then the same learner
- * message the chat's plan card sends ("I've confirmed the plan.") delivered
+ * header offers "Approve plan": one PUT (confirm:true), then the same learner
+ * message the chat's plan card sends ("I've approved the plan.") delivered
  * through a fresh sitting, so confirming no longer means going back to chat.
  *
  * Two more actions live here. "Edit plan" reuses PlanEditor on the confirmed
@@ -245,7 +245,7 @@ export function ReadinessView({
 	}
 
 	/** Confirm the plan from the page: the chat plan card's one PUT plus its
-	 *  "I've confirmed the plan." learner message, carried into the first
+	 *  "I've approved the plan." learner message, carried into the first
 	 *  sitting so the tutor can move on. */
 	async function confirmPlan(): Promise<void> {
 		if (confirming) return;
@@ -259,12 +259,12 @@ export function ReadinessView({
 			return;
 		}
 		try {
-			go(await continueSession(test.id, fetch, undefined, "I've confirmed the plan."));
+			go(await continueSession(test.id, fetch, undefined, "I've approved the plan."));
 		} catch {
 			// The plan is saved; only the sitting failed to open. The page now
 			// offers Continue, so say plainly where to go.
 			setConfirming(false);
-			setError("Your plan is confirmed, but the first sitting could not be opened. Use Continue where I left off.");
+			setError("Your plan is approved, but the first sitting could not be opened. Use Continue where I left off.");
 		}
 	}
 
@@ -530,7 +530,7 @@ export function ReadinessView({
 								disabled={confirming}
 								onClick={() => void confirmPlan()}
 							>
-								{confirming ? "Confirming…" : "Confirm plan"}
+								{confirming ? "Approving…" : "Approve plan"}
 							</Button>
 						)}
 					</div>

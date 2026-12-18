@@ -280,7 +280,7 @@ test("renders the overall count-based readiness and each section's solid/total",
 	assert.match(text, /2\/4/, "the section bar carries its counts");
 });
 
-test("an unconfirmed plan opens its sections and offers Confirm plan on the page", async () => {
+test("an unconfirmed plan opens its sections and offers Approve plan on the page", async () => {
 	await mount({ test: record({ planConfirmed: false }) });
 
 	assert.equal(
@@ -290,7 +290,7 @@ test("an unconfirmed plan opens its sections and offers Confirm plan on the page
 	);
 	const confirm = document.querySelector<HTMLButtonElement>('[data-testid="confirm-plan"]');
 	assert.ok(confirm, "the page can confirm the plan itself");
-	assert.match(confirm!.textContent ?? "", /Confirm plan/);
+	assert.match(confirm!.textContent ?? "", /Approve plan/);
 	assert.equal(
 		document.querySelector<HTMLButtonElement>('[data-testid="readiness-section-section_1"]')!.getAttribute("aria-expanded"),
 		"true",
@@ -303,7 +303,7 @@ test("an unconfirmed plan opens its sections and offers Confirm plan on the page
 	assert.ok(document.querySelector('[data-testid="edit-plan"]'), "Edit plan stays available");
 });
 
-test("Confirm plan saves it and opens the first sitting with the plan card's message", async () => {
+test("Approve plan saves it and opens the first sitting with the plan card's message", async () => {
 	const { seen, navigated } = await mount({ test: record({ planConfirmed: false }) });
 
 	await act(async () =>
@@ -316,7 +316,7 @@ test("Confirm plan saves it and opens the first sitting with the plan card's mes
 	const post = seen.find((request) => request.method === "POST" && request.url === "/api/chats");
 	assert.ok(post, "confirming starts the first sitting");
 	assert.deepEqual(post!.body, {
-		title: "I've confirmed the plan.",
+		title: "I've approved the plan.",
 		kind: "testprep",
 		testId: "test_1",
 	});
@@ -333,7 +333,7 @@ test("a plan confirmed while the sitting fails to open says so and offers Contin
 	assert.deepEqual(navigated, [], "nothing was opened");
 	assert.match(
 		document.body.textContent ?? "",
-		/Your plan is confirmed, but the first sitting could not be opened\. Use Continue where I left off\./,
+		/Your plan is approved, but the first sitting could not be opened\. Use Continue where I left off\./,
 	);
 	assert.ok(document.querySelector('[data-testid="continue-test"]'), "the plan is confirmed, so Continue is there");
 });
@@ -948,6 +948,6 @@ test("without a checklist (AP topics) a point is its own single item and its tex
 		/>,
 	);
 	assert.equal(document.querySelector('[data-testid="plan-items"]'), null, "no checklist fields for AP");
-	await act(async () => buttonByText("Confirm plan")!.click());
+	await act(async () => buttonByText("Approve plan")!.click());
 	assert.deepEqual(saved![0]!.points[0]!.items, [{ id: "topic_1-1", text: "New topic" }]);
 });

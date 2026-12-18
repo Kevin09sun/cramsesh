@@ -103,7 +103,7 @@ describe("POST /api/tests/[id]/cheat-sheet", () => {
 		const id = seeded("Pending", false);
 		const res = await post(id);
 		assert.equal(res.status, 409);
-		assert.match(((await res.json()) as { error: string }).error, /Confirm the plan/);
+		assert.match(((await res.json()) as { error: string }).error, /Approve the plan/);
 		assert.equal(testStore.get(id)?.cheatSheetBuild, undefined);
 	});
 

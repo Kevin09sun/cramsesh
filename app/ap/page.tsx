@@ -71,7 +71,7 @@ export default function ApCoursesPage() {
 														</div>
 														<div className="mt-1 text-xs text-muted-foreground">
 															{course.planConfirmed
-																? "Units and topics confirmed"
+																? "Units and topics approved"
 																: "Units and topics awaiting review"}
 															{" · "}
 															{course.solid}/{course.total} topics solid

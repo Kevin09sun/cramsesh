@@ -11,7 +11,7 @@ import type { SweepCoverage } from "@/src/core";
  * not be) read. Renders nothing before any sweep has recorded coverage, so a
  * handmade plan's review card is unchanged.
  *
- * Reused by Task 11's readiness page and the chat's "Materials swept" card —
+ * Reused by Task 11's readiness page and the chat's plan card —
  * the wording is the shared coverageLine() rule, never re-spelled here.
  *
  * Files the sweep cannot read at all (issue #83) are not folded into the

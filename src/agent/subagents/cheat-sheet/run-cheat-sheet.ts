@@ -372,7 +372,7 @@ export const NO_MATCH_ERROR =
 export async function runCheatSheet(testId: string, deps: CheatSheetDeps): Promise<CheatSheetOutcome> {
 	const record = deps.store.get(testId);
 	if (!record) throw new Error(`unknown test: ${testId}`);
-	if (!record.planConfirmed) throw new Error("Confirm the plan before building a cheat sheet.");
+	if (!record.planConfirmed) throw new Error("Approve the plan before building a cheat sheet.");
 	if (record.sections.length === 0) throw new Error("This test has no plan sections yet.");
 
 	const material = await (deps.stages?.material ?? readCachedMaterial)(testId);
