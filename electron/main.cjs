@@ -280,6 +280,19 @@ function killServer() {
  *    default, we do not);
  *  - will-navigate pinned to the app origin; window.open always denied —
  *    external links go to the real browser via shell.openExternal. */
+/** The window controls and the resize backdrop wear the page's own colours.
+ *  Until the preload reports them (lh:title-bar-colors) the window starts in
+ *  the factory light mode, which the server always renders first. */
+const START_COLORS = { color: "#FBF6EA", symbolColor: "#1F3A5F" };
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+function applyPageColors(win, colors) {
+	const { color, symbolColor } = colors ?? {};
+	if (!win || typeof color !== "string" || typeof symbolColor !== "string" || !HEX_COLOR.test(color) || !HEX_COLOR.test(symbolColor)) return;
+	win.setBackgroundColor(color);
+	if (process.platform !== "darwin") win.setTitleBarOverlay({ color, symbolColor });
+}
+
 function createWindow(url) {
 	const win = new BrowserWindow({
 		width: 1440,
@@ -302,7 +315,7 @@ function createWindow(url) {
 				// height. Do not force the zoom-invariant native overlay to match
 				// the renderer's 60 CSS px bar: zooming out would cover its border.
 				// The renderer reserves the actual width via env(titlebar-area-*).
-				titleBarOverlay: { color: "#14213A", symbolColor: "#EDE6D6" },
+				titleBarOverlay: { ...START_COLORS },
 				// Keep the custom bar alone; Alt reveals the native menu.
 				autoHideMenuBar: true,
 			}),
@@ -316,11 +329,11 @@ function createWindow(url) {
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
 		// the native window surface changes size before Chromium's compositor
 		// has a frame at the new size, and the gap shows the window's NATIVE
-		// background — Electron's default is white, glaring on a dark app.
-		// The app background (#14213A) fills the lag instead. `show: false` +
+		// background, Electron's default white. The page's background fills
+		// the lag instead (START_COLORS, then whatever the page reports). `show: false` +
 		// ready-to-show is the same treatment for first paint: the window
 		// appears only once the page has actually rendered.
-		backgroundColor: "#14213A",
+		backgroundColor: START_COLORS.color,
 		show: false,
 		// Narrow-window behavior (owner, 2026-09-17): 640px is the floor —
 		// below it even a wrapped chrome row gets cramped and the chat header
@@ -715,6 +728,10 @@ async function main() {
 	// are log lines — this can never block boot.
 	setupAutoUpdater();
 	ipcMain.on("lh:update-install", () => installUpdateNow());
+	ipcMain.on("lh:title-bar-colors", (event, colors) => {
+		const win = BrowserWindow.fromWebContents(event.sender);
+		if (trustedAppWindows.has(win) && !win.isDestroyed()) applyPageColors(win, colors);
+	});
 	ipcMain.handle("lh:update:get", (event) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
 		return updateState;

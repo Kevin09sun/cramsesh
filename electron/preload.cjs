@@ -99,3 +99,22 @@ contextBridge.exposeInMainWorld("lh", {
 		};
 	},
 });
+
+// The window controls (Windows/Linux) and the resize backdrop wear the page's
+// own colours. The theme class and a custom background both land on <html>
+// as --background / --foreground, so report those, and again whenever <html>
+// changes. The stylesheet may still be loading at DOMContentLoaded; load retries.
+let reportedPageColors = "";
+function reportPageColors() {
+	const style = getComputedStyle(document.documentElement);
+	const color = style.getPropertyValue("--background").trim();
+	const symbolColor = style.getPropertyValue("--foreground").trim();
+	if (!color || !symbolColor || `${color} ${symbolColor}` === reportedPageColors) return;
+	reportedPageColors = `${color} ${symbolColor}`;
+	ipcRenderer.send("lh:title-bar-colors", { color, symbolColor });
+}
+window.addEventListener("DOMContentLoaded", () => {
+	reportPageColors();
+	new MutationObserver(reportPageColors).observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+});
+window.addEventListener("load", reportPageColors);

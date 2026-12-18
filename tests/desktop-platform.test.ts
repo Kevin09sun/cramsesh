@@ -40,6 +40,22 @@ function windowOptions(platform: string, env: Record<string, string> = {}) {
 	return JSON.parse(JSON.stringify(win.options));
 }
 
+/** main.cjs loaded in a VM (lock declined, so nothing boots), for calling its functions. */
+function pageColorsContext(platform: string): Record<string, unknown> {
+	const electron = {
+		app: { setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
+		BrowserWindow: class {},
+		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+	};
+	const context: Record<string, unknown> = {
+		require: (id: string) => id === "electron" ? electron : mainRequire(id),
+		process: { platform, argv: [], env: {}, on() {} },
+		__dirname: dirname(mainFile),
+	};
+	runInNewContext(mainSource, context, { filename: mainFile });
+	return context;
+}
+
 describe("desktop window chrome", () => {
 	it("macOS keeps the proven traffic lights and does not enable WCO", () => {
 		const options = windowOptions("darwin");
@@ -53,7 +69,8 @@ describe("desktop window chrome", () => {
 		it(`${platform} uses native-height right-side controls with an Alt-accessible menu`, () => {
 			const options = windowOptions(platform);
 			assert.equal(options.titleBarStyle, "hidden");
-			assert.deepEqual(options.titleBarOverlay, { color: "#14213A", symbolColor: "#EDE6D6" });
+			assert.deepEqual(options.titleBarOverlay, { color: "#FBF6EA", symbolColor: "#1F3A5F" });
+			assert.equal(options.backgroundColor, "#FBF6EA");
 			assert.equal(Object.hasOwn(options.titleBarOverlay, "height"), false, "omit height so the OS selects its native default");
 			assert.equal(options.trafficLightPosition, undefined);
 			assert.equal(options.autoHideMenuBar, true);
@@ -62,6 +79,37 @@ describe("desktop window chrome", () => {
 			assert.equal(options.webPreferences.nodeIntegration, false);
 		});
 	}
+
+	it("starts in the light theme's own page and text colours, which the server renders first", () => {
+		const css = readFileSync(join(repoRoot, "app", "globals.css"), "utf8");
+		const start = css.search(/^:root:not\(\.dark\) \{/m);
+		const light = css.slice(start, css.indexOf("\n}", start));
+		const token = (name: string) => light.match(new RegExp(`^\\s*${name}:\\s*([^;]+);`, "m"))?.[1]?.toLowerCase();
+		const options = windowOptions("win32");
+		assert.equal(options.titleBarOverlay.color.toLowerCase(), token("--background"), "controls sit on the page background");
+		assert.equal(options.titleBarOverlay.symbolColor.toLowerCase(), token("--foreground"), "symbols are the page text colour");
+	});
+
+	it("repaints the window controls and resize backdrop with the colours the page reports", () => {
+		const paint = (platform: string, colors: unknown) => {
+			const calls: string[] = [];
+			const fakeWin = {
+				setBackgroundColor: (c: string) => calls.push(`background ${c}`),
+				setTitleBarOverlay: (o: { color: string; symbolColor: string }) => calls.push(`controls ${o.color} ${o.symbolColor}`),
+			};
+			const context = pageColorsContext(platform);
+			context.fakeWin = fakeWin;
+			context.colors = colors;
+			runInNewContext("applyPageColors(fakeWin, colors)", context);
+			return calls;
+		};
+		assert.deepEqual(paint("win32", { color: "#14213a", symbolColor: "#ede6d6" }), ["background #14213a", "controls #14213a #ede6d6"]);
+		assert.deepEqual(paint("linux", { color: "#fff", symbolColor: "#000" }), ["background #fff", "controls #fff #000"]);
+		assert.deepEqual(paint("darwin", { color: "#14213a", symbolColor: "#ede6d6" }), ["background #14213a"], "macOS has no controls overlay");
+		for (const bad of [undefined, {}, { color: "red", symbolColor: "#000" }, { color: "#fff", symbolColor: "url(x)" }, { color: ["#fff"], symbolColor: "#000" }]) {
+			assert.deepEqual(paint("win32", bad), [], `ignored: ${JSON.stringify(bad)}`);
+		}
+	});
 
 	it("only the external dev shell receives the web subscription transport marker", () => {
 		assert.equal(windowOptions("darwin").webPreferences.additionalArguments, undefined);
@@ -73,6 +121,7 @@ describe("desktop window chrome", () => {
 		const invoked: unknown[][] = [];
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
 			process: { platform: "darwin", argv: ["--lh-web-subscriptions"] },
+			window: { addEventListener() {} },
 			require: () => ({ contextBridge: { exposeInMainWorld: (_: string, value: typeof bridge) => { bridge = value; } }, ipcRenderer: { on() {}, invoke: async (...args: unknown[]) => { invoked.push(args); } } }),
 		});
 		assert.equal(bridge.subscriptionTransport, "web");
@@ -81,10 +130,39 @@ describe("desktop window chrome", () => {
 		assert.deepEqual(invoked, [["lh:subscriptions:web-browser", action]]);
 	});
 
+	it("preload reports the page's background and text colours, and again when the theme or background changes", () => {
+		const listeners = new Map<string, () => void>();
+		const sent: unknown[][] = [];
+		const vars: Record<string, string> = { "--background": "", "--foreground": "" };
+		let observe!: () => void;
+		let observed: unknown;
+		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
+			process: { platform: "win32", argv: [] },
+			window: { addEventListener: (type: string, cb: () => void) => listeners.set(type, cb) },
+			document: { documentElement: "html" },
+			getComputedStyle: (el: unknown) => { assert.equal(el, "html"); return { getPropertyValue: (name: string) => ` ${vars[name]}` }; },
+			MutationObserver: class { constructor(cb: () => void) { observe = cb; } observe(_: unknown, options: unknown) { observed = options; } },
+			require: () => ({ contextBridge: { exposeInMainWorld() {} }, ipcRenderer: { on() {}, send: (...args: unknown[]) => sent.push(args) } }),
+		});
+		listeners.get("DOMContentLoaded")!();
+		assert.deepEqual(sent, [], "stylesheet not applied yet: nothing to report");
+		assert.deepEqual(JSON.parse(JSON.stringify(observed)), { attributes: true, attributeFilter: ["class", "style"] });
+		Object.assign(vars, { "--background": "#fbf6ea", "--foreground": "#1f3a5f" });
+		listeners.get("load")!();
+		Object.assign(vars, { "--background": "#14213a", "--foreground": "#ede6d6" });
+		observe();
+		observe();
+		assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
+			["lh:title-bar-colors", { color: "#fbf6ea", symbolColor: "#1f3a5f" }],
+			["lh:title-bar-colors", { color: "#14213a", symbolColor: "#ede6d6" }],
+		], "light on load, dark after the switch, no repeat for an unchanged page");
+	});
+
 	it("preload exposes OS identity without exposing Node/Electron to the renderer", () => {
 		let bridge: Record<string, unknown> = {};
 		const context = {
 			process: { platform: "win32" },
+			window: { addEventListener() {} },
 			require: () => ({
 				contextBridge: {
 					exposeInMainWorld(name: string, api: Record<string, unknown>) {
@@ -152,6 +230,7 @@ describe("update preload bridge", () => {
 		const invoked: string[] = [];
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
 			process: { platform: "darwin" },
+			window: { addEventListener() {} },
 			require: () => ({
 				contextBridge: { exposeInMainWorld: (_: string, value: typeof bridge) => { bridge = value; } },
 				ipcRenderer: {
@@ -201,7 +280,7 @@ describe("desktop packaging policy", () => {
 	it("deb has public maintainer metadata and a matching desktop identity", () => {
 		const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 		assert.equal(pkg.name, "cramsesh");
-		assert.equal(pkg.version, "1.0.0");
+		assert.match(pkg.version, /^\d+\.\d+\.\d+$/, "a plain release version (bumped per release)");
 		assert.equal(pkg.description, "Cramsesh — AP prep made EZ. A study buddy that teaches, quizzes, and checks your thinking.");
 		assert.equal(pkg.author.name, "Hongyi Sun");
 		assert.equal(pkg.author.email, "37144566+Kevin09sun@users.noreply.github.com");

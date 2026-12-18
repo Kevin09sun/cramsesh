@@ -29,6 +29,7 @@ function fixture(resolve: (file: unknown) => string) {
 	};
 	runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
 		process: { platform: "darwin", argv: [] },
+		window: { addEventListener() {} },
 		require: (name: string) => { imports.push(name); assert.equal(name, "electron"); return electron; },
 	});
 	return { bridge, supplied, sent, invoked, imports, exposed, electron };
