@@ -16,9 +16,8 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { HOME_MODES, HOME_MODE_LABELS } from "../components/home-modes.ts";
 import {
-	HOME_MODES,
-	HOME_MODE_LABELS,
 	HomeAttachButton,
 	homeCreationBody,
 	homePlaceholder,

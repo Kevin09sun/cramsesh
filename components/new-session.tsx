@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { newSessionHref } from "@/components/home-modes";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
@@ -451,6 +452,11 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 					setSetupOpen(false);
 					// Save only saves (owner ruling 2026-10-09): the draft
 					// waits in the composer; the learner sends it.
+				}}
+				// Setup ends with the welcome guide: this mode keeps the draft;
+				// another mode opens its own new session.
+				onPickMode={(picked) => {
+					if (picked !== mode) router.push(newSessionHref(picked));
 				}}
 				/>
 		</>

@@ -13,6 +13,7 @@ import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
+import { WelcomeButton } from "@/components/welcome-guide";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { sidebarSessions } from "@/src/core";
@@ -699,7 +700,10 @@ function SessionsSidebar() {
 				    surface and starts after the traffic lights
 				    (.lh-lights-gutter); in the browser those classes are inert. */}
 				<div className="lh-drag lh-lights-gutter flex items-center justify-between px-4 py-3">
-					<SidebarHomeLink />
+					<div className="flex items-center gap-1">
+						<SidebarHomeLink />
+						<WelcomeButton />
+					</div>
 					<Hint label="Close sidebar" action="toggle-sidebar">
 						<Button
 							variant="ghost"

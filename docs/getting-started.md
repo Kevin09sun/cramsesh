@@ -26,6 +26,8 @@ Every conversation tutor — Teach (including the opening assessment), Practice 
 
 ## Start a session
 
+Setup ends with a short welcome guide to the four modes (Teach, Practice, Test prep and AP), each with something to try. The **?** beside the logo at the top of the sidebar opens it again.
+
 Choose **Teach** and describe what you want to understand. The agent probes your starting point, presents a plan, and teaches through explanations and checks. Reply naturally to accept or revise the plan.
 
 Use the thinking fields to explain your reasoning, uncertainty, or reaction—not only your selected answer. You can type or dictate. Your confidence is self-reported, not an independent assessment.
