@@ -55,7 +55,7 @@ npx electron-builder --linux --x64 --publish never # Linux
 
 [Desktop release](../.github/workflows/release.yml) is started by hand only, and the ref it runs on picks the mode:
 
-- **On a branch** (`--ref main`): unsigned rehearsal installers for Windows and Linux, retained as workflow artifacts for seven days. No release creation or publication, and no signing secrets.
+- **On a branch, or any ref that is not a `v` tag** (`--ref main`): unsigned rehearsal installers for Windows and Linux, retained as workflow artifacts for seven days. No release creation or publication, and no signing secrets.
 - **On a `v<package.json version>` tag** (`--ref v<version>`): gates, one shared draft-preparation job, Windows and Linux packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. **The workflow never publishes the draft.**
 
 ### Draft verification

@@ -300,6 +300,28 @@ describe("release gate — workflow wiring", () => {
 		assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
 	});
 
+	it("touches releases only on version-tag runs; a branch run can never publish", () => {
+		const TAG = "startsWith(github.ref, 'refs/tags/v')";
+		const tagOnly = (cond: unknown) => typeof cond === "string" && cond.replace(/^\$\{\{\s*|\s*\}\}$/g, "").startsWith(TAG);
+		const writers: string[] = [];
+		for (const [jobId, job] of Object.entries<any>(workflow.jobs)) {
+			for (const step of job.steps ?? []) {
+				const name = `${jobId} → ${step.name ?? step.run ?? step.uses}`;
+				const run = String(step.run ?? "");
+				const script = String(step.with?.script ?? "");
+				if (run.includes("electron-builder")) {
+					assert.match(run, /--publish (never|always)\b/, `${name}: say --publish never or --publish always explicitly`);
+				}
+				const writes = /--publish always\b/.test(run) || /\bgh release (create|upload|edit|delete)\b/.test(run) ||
+					/repos\.(createRelease|updateRelease|deleteRelease|uploadReleaseAsset)/.test(script);
+				if (!writes) continue;
+				writers.push(name);
+				assert.ok(tagOnly(step.if) || tagOnly(job.if), `${name} can write a release: guard it with "if: ${TAG}"`);
+			}
+		}
+		assert.ok(writers.length >= 3, `expected the draft and both publishing steps, found: ${writers.join("; ")}`);
+	});
+
 	it("can see drafts after ALL packaging jobs, only on version-tag runs", () => {
 		assert.ok(verify);
 		assert.equal(verify.needs, "package");
