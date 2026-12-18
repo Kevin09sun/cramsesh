@@ -1,8 +1,11 @@
-# Syncs data/ (chats, graph, settings) with its private GitHub repo.
+# Syncs the Cramsesh data folder (chats, graph, settings) with its private GitHub repo.
+# The folder is the desktop app's (%APPDATA%\Cramsesh\data) once its data was moved
+# there along with the backup's .git; otherwise this checkout's data/ (the web version).
 # On a conflict it stops and logs, leaving both versions in git. It never discards anything.
 param([switch]$PullOnly)
 
-$data = Join-Path $PSScriptRoot '..\..\data'
+$desktopData = Join-Path $env:APPDATA 'Cramsesh\data'
+$data = if (Test-Path (Join-Path $desktopData '.git')) { $desktopData } else { Join-Path $PSScriptRoot '..\..\data' }
 $logDir = Join-Path $env:LOCALAPPDATA 'LearnHarnessAutostart'
 New-Item -ItemType Directory -Force $logDir | Out-Null
 $log = Join-Path $logDir 'sync.log'
