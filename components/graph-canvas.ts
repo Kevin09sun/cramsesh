@@ -122,10 +122,9 @@ export interface CanvasColors {
 	background: string;
 }
 
-/** Region ink: the page's own text colour, not a per-region hue. One
- *  island is shown at a time, so colour never carried information here —
- *  the old rainbow wash only made the map look generated (redesign
- *  2026-12-06). */
+/** Region ink: the page's own text colour, not a per-region hue. Each
+ *  region carries its name, so colour added no information — the old
+ *  rainbow wash only made the map look generated (redesign 2026-12-06). */
 export function regionLabelColor(colors: CanvasColors): string {
 	return colors.hoverText;
 }
@@ -372,11 +371,6 @@ const EDGE_BOW_MAX = 10;
 /** Rebuild the cached edge geometry once the camera zoom drifts this
  *  much from the zoom it was built at (the head floor is screen-relative). */
 const EDGE_ZOOM_REBUILD = 0.08;
-
-/** Island framing (owner, 2026-12-06): screen padding around an island,
- *  and how far past the whole-graph fit a small island may zoom. */
-const ISLAND_FIT_INSET = { top: 76, bottom: 170, side: 64 };
-const ISLAND_MAX_ZOOM = 4;
 
 /** Click vs drag threshold: pointer travel under this many px is a click. */
 const CLICK_SLOP = 4;
@@ -1015,44 +1009,6 @@ export class GraphCanvasRenderer {
 		select(this.canvas).call(
 			this.zoomBehavior.transform,
 			zoomIdentity.translate(t.x, t.y).scale(t.k),
-		);
-	}
-
-	/** Frame just these nodes — an island (owner, 2026-12-06). A small
-	 *  island is not blown up past ISLAND_MAX_ZOOM × the whole-graph fit, so
-	 *  three ideas never fill the screen with giant dots. */
-	fitNodes(ids: ReadonlySet<string>): void {
-		if (!this.data || ids.size === 0) return;
-		const w = this.canvas.clientWidth;
-		const h = this.canvas.clientHeight;
-		if (w < 10 || h < 10) return;
-		let minX = Infinity;
-		let maxX = -Infinity;
-		let minY = Infinity;
-		let maxY = -Infinity;
-		for (const id of ids) {
-			const n = this.nodeById.get(id);
-			if (!n) continue;
-			minX = Math.min(minX, n.x);
-			maxX = Math.max(maxX, n.x);
-			minY = Math.min(minY, n.y);
-			maxY = Math.max(maxY, n.y);
-		}
-		if (!Number.isFinite(minX)) return;
-		this.refreshFitZoom();
-		// Frame inside the open area: the header controls cover the top and
-		// the composer the bottom, so the island centres between them.
-		const { top, bottom, side } = ISLAND_FIT_INSET;
-		const areaW = Math.max(w - 2 * side, 1);
-		const areaH = Math.max(h - top - bottom, 1);
-		const t = fitTransform({ minX, maxX, minY, maxY }, areaW, areaH, 0);
-		const k = this.kFit > 0 ? Math.min(t.k, this.kFit * ISLAND_MAX_ZOOM) : t.k;
-		const cx = (minX + maxX) / 2;
-		const cy = (minY + maxY) / 2;
-		this.hasFit = true;
-		select(this.canvas).call(
-			this.zoomBehavior.transform,
-			zoomIdentity.translate(w / 2 - cx * k, top + areaH / 2 - cy * k).scale(k),
 		);
 	}
 
@@ -1704,8 +1660,8 @@ export class GraphCanvasRenderer {
 			// channel is a pure coverage indicator: overlaps of any count
 			// contribute exactly 1.0.
 			// One neutral ink for every region (redesign 2026-12-06): the
-			// per-cluster hue wash read as an AI aurora, and only one island
-			// is on screen at a time, so hue carried no information.
+			// per-cluster hue wash read as an AI aurora, and each region's
+			// label already tells them apart.
 			rctx.strokeStyle = data.colors.label;
 			rctx.beginPath();
 			// Endpoints actually covered by a stroke's round caps.

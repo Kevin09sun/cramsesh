@@ -22,21 +22,15 @@ import { speedTestIds } from "./speed-tests.ts";
 export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
-	const info = (record: { title: string; solid: number; total: number; updatedAt: string }) => ({
-		title: record.title,
-		solid: record.solid,
-		total: record.total,
-		updatedAt: record.updatedAt,
-	});
 	// Speed-test runs are not the learner's study.
 	const hiddenTests = speedTestIds().testIds;
-	const studyGroups = {
+	const studyTitles = {
 		tests: Object.fromEntries(
-			stores.testStore.list().filter((test) => !hiddenTests.has(test.id)).map((test) => [test.id, info(test)]),
+			stores.testStore.list().filter((test) => !hiddenTests.has(test.id)).map((test) => [test.id, test.title]),
 		),
-		courses: Object.fromEntries(stores.apCourseStore.list().map((course) => [course.id, info(course)])),
+		courses: Object.fromEntries(stores.apCourseStore.list().map((course) => [course.id, course.title])),
 	};
-	return graphSnapshot({ ...stores, studyGroups }, names);
+	return graphSnapshot({ ...stores, studyTitles }, names);
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

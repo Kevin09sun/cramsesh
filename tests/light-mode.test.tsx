@@ -162,7 +162,7 @@ describe("light mode readability", () => {
 
 	it("graph region labels use the page's own ink, not a per-region hue", async () => {
 		const { regionLabelColor } = await import("../components/graph-canvas.ts");
-		// Redesign 2026-12-06: one neutral wash per island; the label is the
+		// Redesign 2026-12-06: one neutral wash for every region; the label is the
 		// foreground token the caller resolved, so it is dark on the light
 		// page and pale on the dark one by construction.
 		assert.equal(regionLabelColor({ hoverText: "#1f3a5f" } as never), "#1f3a5f");
