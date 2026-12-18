@@ -44,13 +44,20 @@ The knowledge graph: ideas from your sessions, and the reasoning chains that con
 
 ## Download
 
-Windows and Linux builds are on [GitHub Releases](https://github.com/Kevin09sun/cramsesh/releases).
+Get the newest version from the [latest release](https://github.com/Kevin09sun/cramsesh/releases/latest) page. Under **Assets**, download the file for your computer (ignore the small `.yml` and `.blockmap` files).
 
-- **Windows (x64):** run the installer. It is unsigned, so Windows may show a SmartScreen warning — choose **More info → Run anyway**.
-- **Linux (x64):** make the AppImage executable and open it, or install the Debian/Ubuntu `.deb`.
-- **macOS:** not available in 1.0.0. A Mac build is coming later.
+- **Windows 10 or 11 (64-bit):** download the `Cramsesh-…-x64-setup.exe` file and open it. It installs in one click, just for your account, with no administrator password; afterwards Cramsesh is in your Start menu. The app isn't signed yet, so the first time you may see two warnings:
+  - Your browser may say the file isn't commonly downloaded. Choose to keep it.
+  - Windows may show **Windows protected your PC**. Click **More info**, then **Run anyway**.
+- **Linux (64-bit):** on Debian or Ubuntu, download the `.deb` and open it to install. Otherwise download the `.AppImage`, allow it to run as a program in the file's Properties, then open it.
+- **macOS:** not available yet.
 
-Packaged Windows and Linux builds check for updates from the same releases feed and can install them in the app.
+The very first time, the window can take up to a minute to appear, so give it time. After that it opens in a few seconds. The Windows and Linux apps check for new versions themselves and offer to install them.
+
+**What you need**
+
+- **An AI key.** When Cramsesh opens, click **Add a provider key**. No AI subscription? Click **Get a free key** and sign in with a Google account to make a free Gemini key. Paste it in, then pick the model marked **Suggested** in each of the three lists. See [Start free](docs/getting-started.md#start-free).
+- **Google Chrome**, only if you want Cramsesh to browse your class sites (Canvas, Schoology or Google Classroom). Everything else works without it.
 
 **Former LearnHarness desktop users:** quit and uninstall the old desktop app before launching Cramsesh. Cramsesh has its own app identity; it uses an existing LearnHarness profile only when no Cramsesh profile exists yet, so your sessions and settings stay where they are.
 

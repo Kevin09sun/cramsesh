@@ -14,6 +14,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// A Windows profile's own shape: packaged Electron's browser-service hangs
+// before its handshake when USERPROFILE has no AppData folders.
+const PROFILE_DIRS = { roaming: ["AppData", "Roaming"], local: ["AppData", "Local"] };
+
+/** A scratch home for a probe, shaped like a real user profile. @param {string} prefix */
+export function makeProbeHome(prefix) {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+	for (const dir of Object.values(PROFILE_DIRS)) fs.mkdirSync(path.join(home, ...dir), { recursive: true });
+	return home;
+}
+
 /** @param {Record<string, string | undefined>} env @param {string} home @returns {Record<string, string | undefined>} */
 export function probeEnv(env, home) {
 	const clean = Object.fromEntries(Object.entries(env).filter(([key]) =>
@@ -23,7 +34,7 @@ export function probeEnv(env, home) {
 	return {
 		...clean,
 		HOME: home, USERPROFILE: home,
-		APPDATA: path.join(home, "config"), LOCALAPPDATA: path.join(home, "local"),
+		APPDATA: path.join(home, ...PROFILE_DIRS.roaming), LOCALAPPDATA: path.join(home, ...PROFILE_DIRS.local),
 		XDG_CONFIG_HOME: path.join(home, "config"), XDG_CACHE_HOME: path.join(home, "cache"),
 		LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"),
 		LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "production",
@@ -47,7 +58,7 @@ export function formatProbeError(error, depth = 0) {
 }
 
 export function verifyDemoRuntime(standalone, runtime = process.execPath, browser = false) {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-demo-runtime-"));
+	const home = makeProbeHome("lh-demo-runtime-");
 	try {
 		fs.writeFileSync(path.join(home, "auth.json"), "{}\n", { mode: 0o600 });
 		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", path.resolve(standalone), ...(browser ? ["--browser"] : [])], {
