@@ -106,7 +106,7 @@ describe("desktop window chrome", () => {
 		assert.deepEqual(paint("win32", { color: "#14213a", symbolColor: "#ede6d6" }), ["background #14213a", "controls #14213a #ede6d6"]);
 		assert.deepEqual(paint("linux", { color: "#fff", symbolColor: "#000" }), ["background #fff", "controls #fff #000"]);
 		assert.deepEqual(paint("darwin", { color: "#14213a", symbolColor: "#ede6d6" }), ["background #14213a"], "macOS has no controls overlay");
-		for (const bad of [undefined, {}, { color: "red", symbolColor: "#000" }, { color: "#fff", symbolColor: "url(x)" }]) {
+		for (const bad of [undefined, {}, { color: "red", symbolColor: "#000" }, { color: "#fff", symbolColor: "url(x)" }, { color: ["#fff"], symbolColor: "#000" }]) {
 			assert.deepEqual(paint("win32", bad), [], `ignored: ${JSON.stringify(bad)}`);
 		}
 	});

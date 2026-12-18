@@ -288,7 +288,7 @@ const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 function applyPageColors(win, colors) {
 	const { color, symbolColor } = colors ?? {};
-	if (!win || !HEX_COLOR.test(color) || !HEX_COLOR.test(symbolColor)) return;
+	if (!win || typeof color !== "string" || typeof symbolColor !== "string" || !HEX_COLOR.test(color) || !HEX_COLOR.test(symbolColor)) return;
 	win.setBackgroundColor(color);
 	if (process.platform !== "darwin") win.setTitleBarOverlay({ color, symbolColor });
 }
@@ -728,7 +728,10 @@ async function main() {
 	// are log lines — this can never block boot.
 	setupAutoUpdater();
 	ipcMain.on("lh:update-install", () => installUpdateNow());
-	ipcMain.on("lh:title-bar-colors", (event, colors) => applyPageColors(BrowserWindow.fromWebContents(event.sender), colors));
+	ipcMain.on("lh:title-bar-colors", (event, colors) => {
+		const win = BrowserWindow.fromWebContents(event.sender);
+		if (trustedAppWindows.has(win) && !win.isDestroyed()) applyPageColors(win, colors);
+	});
 	ipcMain.handle("lh:update:get", (event) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
 		return updateState;

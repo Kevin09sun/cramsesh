@@ -1,6 +1,7 @@
 # Syncs the Cramsesh data folder (chats, graph, settings) with its private GitHub repo.
 # The folder is the desktop app's (%APPDATA%\Cramsesh\data) once its data was moved
 # there along with the backup's .git; otherwise this checkout's data/ (the web version).
+# Then the web version's start-up -PullOnly also pulls the app's folder, not data/.
 # On a conflict it stops and logs, leaving both versions in git. It never discards anything.
 param([switch]$PullOnly)
 
