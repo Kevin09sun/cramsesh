@@ -48,6 +48,8 @@ import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-sig
 import { useModelCatalog } from "@/components/model-catalog";
 import { savedSlotsConfigured } from "@/components/setup-cta";
 import { Hint } from "@/components/ui/hint";
+import type { HomeMode } from "@/components/home-modes";
+import { WELCOME_TITLE, WelcomeGuide, WelcomeHeader } from "@/components/welcome-guide";
 import { type ProviderKeyInfo, CUSTOM_PROVIDER_INFO, CustomEndpointSetup } from "@/components/settings/keys-section";
 import { ProviderMenuList } from "@/components/settings/model-menu";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
@@ -273,6 +275,10 @@ interface SetupDialogProps {
 	onClose: () => void;
 	/** Saving never sends the caller's draft. */
 	onDone: (models: ModelsSettings) => void;
+	/** First-run hosts end setup with the welcome guide: after a save the
+	 *  dialog shows it, and onDone fires when it is closed or a mode is
+	 *  picked (then this gets the mode). Without it, a save is the end. */
+	onPickMode?: (mode: HomeMode) => void;
 }
 
 export function SetupDialog(props: SetupDialogProps) {
@@ -281,8 +287,12 @@ export function SetupDialog(props: SetupDialogProps) {
 	return props.open ? <OpenSetupDialog {...props} /> : null;
 }
 
-function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
-	const backdropDismiss = useBackdropDismiss(onClose);
+function OpenSetupDialog({ onClose, onDone, onPickMode }: SetupDialogProps) {
+	// The saved models while the welcome guide shows; closing it then
+	// completes setup rather than abandoning it.
+	const [welcome, setWelcome] = useState<ModelsSettings | null>(null);
+	const dismiss = welcome ? () => onDone(welcome) : onClose;
+	const backdropDismiss = useBackdropDismiss(dismiss);
 	const { catalog, failed, refresh } = useModelCatalog();
 	const providerStageSeen = useRef(false);
 	const connectionCloseRequested = useRef(false);
@@ -348,7 +358,9 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	}, [catalog]);
 
 	const stage = setupStage(catalog?.providers ?? null);
-	const closeAfterConnection = stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
+	// The welcome guide holds the dialog open: the save it follows refreshes
+	// the catalog with every slot configured, which would otherwise close it.
+	const closeAfterConnection = welcome === null && stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
 	useEffect(() => {
 		if (stage === "keys") providerStageSeen.current = true;
 		if (closeAfterConnection && !connectionCloseRequested.current) {
@@ -375,7 +387,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 				return;
 			}
 			if (openMenu !== null) setOpenMenu(null);
-			else onClose();
+			else dismiss();
 		};
 		const onPointerDown = (e: PointerEvent) => {
 			if (!(e.target instanceof Element)) return;
@@ -396,7 +408,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 			document.removeEventListener("keydown", onKey);
 			document.removeEventListener("pointerdown", onPointerDown);
 		};
-	}, [onClose, openMenu, keyMenuOpen]);
+	}, [dismiss, openMenu, keyMenuOpen]);
 
 	// Do not briefly paint model pickers between successful connection and
 	// closing an already-configured setup. No saved model/thinking writes.
@@ -454,6 +466,11 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 			return;
 		}
 		notifySettingsSaved("models");
+		if (onPickMode) {
+			setSaving(false);
+			setWelcome(models);
+			return;
+		}
 		onDone(models);
 	}
 
@@ -482,11 +499,15 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 			<div
 				role="dialog"
 				aria-modal="true"
-				aria-label="Set up your models"
+				aria-label={welcome ? WELCOME_TITLE : "Set up your models"}
 				data-testid="setup-dialog"
 				className="settings-dialog-pop flex max-h-[85vh] w-[640px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-sm"
 				onClick={(e) => e.stopPropagation()}
 			>
+				{welcome && onPickMode ? (<>
+					<WelcomeHeader onClose={dismiss} />
+					<WelcomeGuide onPick={(mode) => { onDone(welcome); onPickMode(mode); }} />
+				</>) : (<>
 				<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
 					<h2 className="font-title text-2xl tracking-tight">Set up your models</h2>
 					<Hint label="Close" binding="escape" side="left">
@@ -656,6 +677,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 						</div>
 					</div>
 				)}
+				</>)}
 			</div>
 		</div>,
 		document.body,

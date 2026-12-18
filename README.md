@@ -56,7 +56,7 @@ The very first time, the window can take up to a minute to appear, so give it ti
 
 **What you need**
 
-- **An AI key.** When Cramsesh opens, click **Add a provider key**. No AI subscription? Click **Get a free key** and sign in with a Google account to make a free Gemini key. Paste it in, then pick the model marked **Suggested** in each of the three lists. See [Start free](docs/getting-started.md#start-free).
+- **An AI key.** When Cramsesh opens, click **Add a provider key**. No AI subscription? Click **Get a free key** and sign in with a Google account to make a free Gemini key. Paste it in, then pick the model marked **Suggested** in each of the three lists. A short guide to the study modes follows; the **?** beside the logo brings it back. See [Start free](docs/getting-started.md#start-free).
 - **Google Chrome**, only if you want Cramsesh to browse your class sites (Canvas, Schoology or Google Classroom). Everything else works without it.
 
 **Former LearnHarness desktop users:** quit and uninstall the old desktop app before launching Cramsesh. Cramsesh has its own app identity; it uses an existing LearnHarness profile only when no Cramsesh profile exists yet, so your sessions and settings stay where they are.

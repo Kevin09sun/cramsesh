@@ -18,17 +18,8 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
+import { HOME_MODES, HOME_MODE_LABELS, type HomeMode } from "@/components/home-modes";
 
-/** The composer's four session kinds (test prep joined Teach/Practice,
- *  2026-11-10; AP joined them 2026-11-13 — the course's setup session). */
-export const HOME_MODES = ["teach", "practice", "testprep", "ap"] as const;
-export type HomeMode = (typeof HOME_MODES)[number];
-export const HOME_MODE_LABELS: Record<HomeMode, string> = {
-	teach: "Teach",
-	practice: "Practice",
-	testprep: "Test prep",
-	ap: "AP",
-};
 
 /** The opening composer's placeholder per mode (pure — the render seam). */
 export function homePlaceholder(mode: HomeMode): string {
@@ -437,6 +428,12 @@ export function Home({
 				onDone={() => {
 					setSetupOpen(false);
 					// Save only saves: the draft waits in the composer.
+				}}
+				// Setup ends with the welcome guide; its pick switches this
+				// composer's mode, draft kept.
+				onPickMode={(picked) => {
+					setMode(picked);
+					requestAnimationFrame(() => topicInputRef.current?.focus());
 				}}
 				/>
 		</div>
