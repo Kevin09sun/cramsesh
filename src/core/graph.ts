@@ -75,21 +75,9 @@ import type { ChatStore, GraphStore } from "./ports.ts";
 export interface GraphDeps {
 	chatStore: ChatStore;
 	graphStore: GraphStore;
-	/** Tests / courses by id: the labels, readiness and last activity of
-	 *  study-group regions ("test:<id>" / "course:<id>", 2026-11-17).
-	 *  Absent: "Untitled ...", no readiness. */
-	studyGroups?: {
-		tests: Readonly<Record<string, StudyGroupInfo>>;
-		courses: Readonly<Record<string, StudyGroupInfo>>;
-	};
-}
-
-/** One test or AP course as a home-map island sees it. */
-export interface StudyGroupInfo {
-	title: string;
-	solid: number;
-	total: number;
-	updatedAt: string;
+	/** Test / course titles by id: the labels of study-group regions
+	 *  ("test:<id>" / "course:<id>", 2026-11-17). Absent: "Untitled ...". */
+	studyTitles?: { tests: Readonly<Record<string, string>>; courses: Readonly<Record<string, string>> };
 }
 
 /**
@@ -113,19 +101,11 @@ export function studyGroupOf(chatStore: Pick<ChatStore, "getChat">): (birthId: s
 	};
 }
 
-/** A study-group region's label, readiness and last activity, or
- *  undefined when `id` is not a group key. */
-function studyGroupRegion(
-	id: string,
-	groups: GraphDeps["studyGroups"],
-): Pick<Cluster, "label" | "readiness" | "lastActive"> | undefined {
-	const kind = id.startsWith("test:") ? "tests" : id.startsWith("course:") ? "courses" : null;
-	if (kind === null) return undefined;
-	const info = groups?.[kind][id.slice(id.indexOf(":") + 1)];
-	if (!info) {
-		return { label: kind === "tests" ? "Untitled test" : "Untitled course", readiness: null, lastActive: null };
-	}
-	return { label: info.title, readiness: { solid: info.solid, total: info.total }, lastActive: info.updatedAt };
+/** A study-group region's label, or undefined when `id` is not a group key. */
+function studyGroupLabel(id: string, titles: GraphDeps["studyTitles"]): string | undefined {
+	if (id.startsWith("test:")) return titles?.tests[id.slice("test:".length)] ?? "Untitled test";
+	if (id.startsWith("course:")) return titles?.courses[id.slice("course:".length)] ?? "Untitled course";
+	return undefined;
 }
 
 /** "n_" + 12 hex chars (contracts.ts GraphNode.id — store-assigned). */
@@ -589,20 +569,14 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	}
 	const sessions: Record<string, string> = {};
 	const fileSources: Record<string, string> = {};
-	// When each source was last active: a home-map island's "recent" order.
-	const activeAt: Record<string, string> = {};
 	for (const id of sourceIds) {
 		const chat = deps.chatStore.getChat(id);
 		if (chat) {
 			sessions[id] = chat.title;
-			activeAt[id] = chat.updatedAt;
 			continue;
 		}
 		const source = deps.graphStore.readSources().find((s) => s.id === id);
-		if (source) {
-			fileSources[id] = source.filePath;
-			activeAt[id] = source.importedAt;
-		}
+		if (source) fileSources[id] = source.filePath;
 	}
 
 	const nodeSessions: Record<string, string[]> = {};
@@ -629,15 +603,13 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	const clusters: Cluster[] = communities
 		.filter((community) => community.members.length >= MIN_CLUSTER_SIZE)
 		.map((community) => {
-			const group = studyGroupRegion(community.id, deps.studyGroups);
-			if (group !== undefined) return { id: community.id, ...group, members: community.members };
+			const group = studyGroupLabel(community.id, deps.studyTitles);
+			if (group !== undefined) return { id: community.id, label: group, members: community.members };
 			// Display names never replace the original provenance path.
 			const file = fileSources[community.id];
 			return {
 				id: community.id,
 				label: sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
-				readiness: null,
-				lastActive: activeAt[community.id] ?? null,
 				members: community.members,
 			};
 		});
