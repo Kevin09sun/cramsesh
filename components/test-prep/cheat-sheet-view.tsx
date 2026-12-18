@@ -254,9 +254,9 @@ export function CheatSheetView({
 	if (!test.planConfirmed) {
 		return (
 			<div className="mx-auto w-full max-w-2xl rounded-lg border bg-card p-6">
-				<h1 className="font-title text-2xl">Confirm the plan first</h1>
+				<h1 className="font-title text-2xl">Approve the plan first</h1>
 				<p className="mt-2 text-sm text-muted-foreground">
-					A cheat sheet is built from your confirmed plan. Confirm it in the chat, then come back.
+					A cheat sheet is built from your approved plan. Approve it in the chat, then come back.
 				</p>
 				<Button className="mt-4" size="sm" variant="outline" onClick={() => go(`/tests/${test.id}`)}>
 					Back to readiness
@@ -326,7 +326,7 @@ export function CheatSheetView({
 				<div className="mx-auto w-full max-w-2xl rounded-lg border bg-card p-6 print:hidden">
 					<h1 className="font-title text-2xl">Make a cheat sheet</h1>
 					<p className="mt-2 max-w-[58ch] text-sm leading-relaxed text-muted-foreground">
-						Your confirmed plan becomes one dense sheet: each section&apos;s core idea, the handful of
+						Your approved plan becomes one dense sheet: each section&apos;s core idea, the handful of
 						facts worth memorising, formulas, and the trap that section sets. Built from the materials
 						already read for this test.
 					</p>

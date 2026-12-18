@@ -57,7 +57,7 @@ export async function POST(
 	record = recoverInterruptedCheatSheet(record);
 
 	if (!record.planConfirmed) {
-		return Response.json({ error: "Confirm the plan before building a cheat sheet." }, { status: 409 });
+		return Response.json({ error: "Approve the plan before building a cheat sheet." }, { status: 409 });
 	}
 	if (record.cheatSheetBuild?.status === "running") {
 		return Response.json({ error: "A cheat sheet is already being built." }, { status: 409 });

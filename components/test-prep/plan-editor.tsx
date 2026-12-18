@@ -22,7 +22,7 @@ import type { PlanDraftItem, PlanDraftSection } from "@/src/core";
  * into the draft sent to onSave, so mergePlan keeps its status/history. New
  * sections and points are sent without ids and are minted by the store.
  *
- * PlanReviewCard confirms through this editor; Task 8's readiness view
+ * PlanReviewCard approves through this editor; Task 8's readiness view
  * reuses it for "Edit plan".
  */
 
@@ -46,13 +46,27 @@ function cloneDraft(sections: PlanDraftSection[]): PlanDraftSection[] {
 	}));
 }
 
+/** The draft as saved: without checklists (AP) a point is its own single
+ *  item, whose text follows the point text. Shared by the editor's button and
+ *  the approval pop-up, so both save the same thing. */
+export function draftForSave(sections: PlanDraftSection[], checklist: boolean): PlanDraftSection[] {
+	if (checklist) return sections;
+	return sections.map((section) => ({
+		...section,
+		points: section.points.map((point) => ({
+			...point,
+			items: [{ ...(point.items[0]?.id === undefined ? {} : { id: point.items[0].id }), text: point.text }],
+		})),
+	}));
+}
+
 export function PlanEditor({
 	initial,
 	draft,
 	onDraftChange,
 	onSave,
 	saving = false,
-	submitLabel = "Confirm plan",
+	submitLabel = "Approve plan",
 	sectionLabel = "section",
 	pointLabel = "point",
 	checklist = true,
@@ -67,7 +81,7 @@ export function PlanEditor({
 	onDraftChange?: (draft: PlanDraftSection[]) => void;
 	onSave: (sections: PlanDraftSection[], confirm: boolean) => void;
 	saving?: boolean;
-	/** The action's label — "Confirm plan" on a proposal, "Save plan" when
+	/** The action's label — "Approve plan" on a proposal, "Save plan" when
 	 *  the readiness view edits an already-confirmed plan. */
 	submitLabel?: string;
 	/** The record's own words for its two tiers. Defaults keep Test prep's
@@ -117,20 +131,7 @@ export function PlanEditor({
 	}
 
 	function save(): void {
-		if (checklist) {
-			onSave(sections, true);
-			return;
-		}
-		onSave(
-			sections.map((section) => ({
-				...section,
-				points: section.points.map((point) => ({
-					...point,
-					items: [{ ...(point.items[0]?.id === undefined ? {} : { id: point.items[0].id }), text: point.text }],
-				})),
-			})),
-			true,
-		);
+		onSave(draftForSave(sections, checklist), true);
 	}
 
 	return (

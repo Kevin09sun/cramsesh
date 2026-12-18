@@ -15,11 +15,11 @@ The agent reads the **outline first**. It reads the slides only when there is no
 - **Sections** are the outline's headings.
 - **Points** are the individual things the test covers under each heading.
 
-If neither the outline nor the slides yields a defensible scope, the agent asks what the test covers instead of inventing one. Nothing is diagnosed before you confirm the plan.
+If neither the outline nor the slides yields a defensible scope, the agent asks what the test covers instead of inventing one. Nothing is diagnosed before you approve the plan.
 
-## Review and confirm the plan
+## Review and approve the plan
 
-The proposed plan appears as a card in the conversation. Every point shows the outline line or slide it came from, in smaller text under it, so you can audit coverage and spot anything missing.
+When the plan is ready, a pop-up shows it in brief with an **Approve plan** button. Choose **Edit first** to close it and change the plan on its card in the conversation. Every point shows the outline line or slide it came from, in smaller text under it, so you can audit coverage and spot anything missing.
 
 In the card you can:
 
@@ -27,7 +27,7 @@ In the card you can:
 - remove a section or a point;
 - add points to a section, or add a new section.
 
-Then choose **Confirm plan**. Confirming saves the plan and starts the first sitting; the card collapses to a summary with a link to the test's readiness page. If the agent later proposes a revised plan, only the latest proposal is editable and earlier ones are marked as revised.
+Then choose **Approve plan**. Approving saves the plan and starts the first sitting; the card collapses to a summary with a link to the test's readiness page. If the agent later proposes a revised plan, only the latest proposal is editable and earlier ones are marked as revised.
 
 ## How questions work
 
@@ -75,9 +75,9 @@ A point fixed in one sitting becomes solid only when answered correctly in a dif
 
 ## Editing the plan later
 
-You can change the plan by talking to the tutor in a session's chat — at any point, including after confirmation and while a sitting is under way. Ask for the sections or points you want added, removed or reworded, and the tutor proposes a revised plan; confirm it on the card to apply it. Unchanged points keep their status and history, added points start `unchecked`, and removed points stop counting toward readiness. Answering pauses until you confirm the revision.
+You can change the plan by talking to the tutor in a session's chat — at any point, including after approval and while a sitting is under way. Ask for the sections or points you want added, removed or reworded, and the tutor proposes a revised plan; approve it to apply it. Unchanged points keep their status and history, added points start `unchecked`, and removed points stop counting toward readiness. Answering pauses until you approve the revision.
 
-**Edit plan** on the readiness page reopens the same plan editor on the confirmed plan. Saving always confirms the plan, so answering can continue immediately.
+**Edit plan** on the readiness page reopens the same plan editor on the approved plan. Saving always approves the plan, so answering can continue immediately.
 
 - Edited points keep their status and history.
 - Added points start `unchecked`.

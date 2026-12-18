@@ -258,7 +258,7 @@ describe("runCheatSheet", () => {
 				store: fake.store,
 				stages: { material: async () => MATERIAL, write: async () => draft },
 			}),
-			/Confirm the plan/,
+			/Approve the plan/,
 		);
 		assert.equal(fake.writes.length, 0);
 	});

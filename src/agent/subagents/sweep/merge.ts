@@ -6,10 +6,10 @@
  * The product owner's rule: one point for every kind of question that can be
  * asked on the test — across the whole material, never per topic — at most
  * 20 to 30 single-part questions, never more than 40 (planSizeProblems). The strong
- * merger model reads all candidates at once; when that input is
- * pathologically large (> 150k chars serialized) it is first deduped by fact
- * text, then merged in as few buckets as fit (whole files packed together)
- * and the bucket outputs are reconciled into one plan.
+ * merger model reads all candidates at once; when that input is past
+ * mergeMaxChars it is first deduped by fact text, then merged in as few
+ * buckets as fit (whole files packed together) and the bucket outputs are
+ * reconciled into one plan.
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
@@ -51,8 +51,19 @@ export interface MergeOptions {
 	onProgress?: (step: { part: number; total: number } | "joining") => void;
 }
 
-/** Serialized size past which the merger splits its work. */
-export const MERGE_MAX_CHARS = 150_000;
+/** Serialized size past which the merger splits its work. Read a page at a
+ *  time, a test folder's candidates usually fit in one call: one coherent
+ *  plan, and no part-by-part calls plus a join. Candidates run near 2 chars
+ *  per token (a 61-page folder's 416k chars plus its outline: a 194k-token
+ *  call), so this is for a model with a window of 1M tokens. */
+export const MERGE_MAX_CHARS = 480_000;
+
+/** The split point for this merger: MERGE_MAX_CHARS, or one char per token
+ *  of the model's context window when that is smaller (about half of it). */
+export function mergeMaxChars(engine?: PiEngine): number {
+	const window = engine?.model.contextWindow;
+	return window ? Math.min(MERGE_MAX_CHARS, window) : MERGE_MAX_CHARS;
+}
 
 const planSchema = Type.Object({
 	sections: Type.Array(
@@ -247,20 +258,20 @@ function combineOutputs(outputs: MergeOutput[]): MergeOutput {
 	return { sections: order.map((key) => byTitle.get(key)!), leftOut };
 }
 
-/** One bucket's serialized size, bounded by MERGE_MAX_CHARS (I6). */
+/** One bucket's serialized size, bounded by mergeMaxChars (I6). */
 function serializedLength(value: unknown): number {
 	return JSON.stringify(value).length;
 }
 
 /**
- * Split candidates into as few merge buckets as fit under MERGE_MAX_CHARS:
+ * Split candidates into as few merge buckets as fit under `limit`:
  * a file's candidates are never split across buckets unless the file alone
  * is over the limit (then it is cut into consecutive buckets), and whole
  * files are packed together in first-appearance order. Every bucket is one
  * strong-model call, so a folder of many small files must not become one
  * call per file.
  */
-export function bucketCandidates(candidates: Candidate[]): Candidate[][] {
+export function bucketCandidates(candidates: Candidate[], limit = MERGE_MAX_CHARS): Candidate[][] {
 	const groups = new Map<string, Candidate[]>();
 	for (const candidate of candidates) {
 		const file = sourceFileOf(candidate.source);
@@ -282,10 +293,10 @@ export function bucketCandidates(candidates: Candidate[]): Candidate[][] {
 		const groupSize = pieces.reduce((sum, piece) => sum + piece, 0);
 		// A file that fits in a bucket of its own is never split: start a
 		// fresh bucket for it when the current one has no room.
-		if (size + groupSize > MERGE_MAX_CHARS && groupSize + 2 <= MERGE_MAX_CHARS) close();
+		if (size + groupSize > limit && groupSize + 2 <= limit) close();
 		group.forEach((candidate, index) => {
 			const piece = pieces[index]!;
-			if (current.length > 0 && size + piece > MERGE_MAX_CHARS) close();
+			if (current.length > 0 && size + piece > limit) close();
 			current.push(candidate);
 			size += piece;
 		});
@@ -363,7 +374,7 @@ async function reconcileOutputs(
 		sections: outputs.flatMap((output) => output.sections),
 		leftOut: outputs.flatMap((output) => output.leftOut),
 	});
-	if (serialized > MERGE_MAX_CHARS) return combineOutputs(outputs);
+	if (serialized > mergeMaxChars(opts.engine)) return combineOutputs(outputs);
 
 	const value = await runSubmitAgent<SubmitValue>({
 		role: "sweepMerger",
@@ -397,16 +408,17 @@ async function reconcileOutputs(
  * clean plan within its turn budget.
  */
 export async function mergeCandidates(input: MergeInput, opts: MergeOptions): Promise<MergeOutput> {
+	const limit = mergeMaxChars(opts.engine);
 	let candidates = input.candidates;
-	if (serializedLength(candidates) > MERGE_MAX_CHARS) candidates = dedupeFacts(candidates);
+	if (serializedLength(candidates) > limit) candidates = dedupeFacts(candidates);
 
-	if (serializedLength(candidates) <= MERGE_MAX_CHARS) {
+	if (serializedLength(candidates) <= limit) {
 		// A single merge is one coherent judgment: an empty plan on a re-sweep
 		// means "nothing new", not a bucket that dropped its material.
 		return mergeOnce({ ...input, candidates }, opts);
 	}
 
-	const buckets = bucketCandidates(candidates);
+	const buckets = bucketCandidates(candidates, limit);
 	const outputs: MergeOutput[] = [];
 	for (const [index, bucket] of buckets.entries()) {
 		opts.onProgress?.({ part: index + 1, total: buckets.length });

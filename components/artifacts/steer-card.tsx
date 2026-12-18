@@ -9,7 +9,7 @@ import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { BrowserMapCard } from "@/components/browser-map-card";
-import { CoverageLine } from "@/components/test-prep/coverage-line";
+import { PlanReviewCard } from "@/components/test-prep/plan-review-card";
 
 /**
  * The sub-agent result delivery card (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -64,9 +64,9 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			// failure shape's own opening (`/^Indexing failed:/i`).
 			return <ApIndexBriefCard output={data.result} />;
 		case "sweep":
-			// Test material sweep: the plan itself lives on the test page in
-			// review; the steer is the transcript's quiet summary.
-			return <SweepSteerCard result={data.result as SweepResult} />;
+			// Test material sweep: the swept plan, reviewable and approvable
+			// in the chat, arrives with the result — however the sweep began.
+			return <SweepSteerCard result={data.result as SweepResult} toolCallId={sweepToolCallId(message)} />;
 		case "browse":
 			return <BrowseSteerCard result={data.result as BrowseResult} />;
 		case "demo":
@@ -243,7 +243,17 @@ export function BrowseSteerCard({ result }: { result: BrowseResult }) {
 	);
 }
 
-function SweepSteerCard({ result }: { result: SweepResult }) {
+/** The job's tool call id, carried on the steer's metadata: the plan card's
+ *  identity among the chat's plan proposals. */
+function sweepToolCallId(message: LhViewMessage): string {
+	const meta = (message.metadata as { subagentResult?: { toolCallId?: unknown } } | undefined)?.subagentResult;
+	return typeof meta?.toolCallId === "string" ? meta.toolCallId : message.id;
+}
+
+/** A finished sweep is a plan proposal: the SAME plan-review card
+ *  propose_plan renders (coverage line, editor, Left out, Approve, and the
+ *  approval pop-up). A failed sweep keeps its error. */
+function SweepSteerCard({ result, toolCallId }: { result: SweepResult; toolCallId: string }) {
 	if (isSubagentFailure("sweep", result)) {
 		return (
 			<div className="rounded-lg border bg-card p-4 text-card-foreground" data-testid="sweep-steer-card">
@@ -254,19 +264,7 @@ function SweepSteerCard({ result }: { result: SweepResult }) {
 			</div>
 		);
 	}
-	return (
-		<div className="rounded-lg border bg-card p-4 text-card-foreground" data-testid="sweep-steer-card">
-			<div className="mb-1 text-xs font-medium text-muted-foreground">
-				Materials swept
-			</div>
-			<div className="text-sm">
-				{result.points} points proposed · {result.leftOut} left out
-			</div>
-			<div className="mt-1">
-				<CoverageLine coverage={result.coverage} className="" />
-			</div>
-		</div>
-	);
+	return <PlanReviewCard part={{ type: "data-subagent-artifact", state: "output-available", toolCallId }} />;
 }
 
 /** Quiet one-liner, the dispatch-settled idiom — the lesson lives in the

@@ -200,7 +200,7 @@ test("an unconfirmed plan explains the gate and offers no build", async () => {
 	await mountView({ test: record({ planConfirmed: false }) });
 
 	const text = document.body.textContent ?? "";
-	assert.match(text, /Confirm the plan first/);
+	assert.match(text, /Approve the plan first/);
 	assert.equal(document.querySelector('[data-testid="build-cheat-sheet"]'), null);
 });
 
@@ -225,11 +225,11 @@ test("building posts once and shows the build in progress", async () => {
 });
 
 test("a failed launch shows the route's message", async () => {
-	await mountView({ post: { status: 409, error: "Confirm the plan before building a cheat sheet." } });
+	await mountView({ post: { status: 409, error: "Approve the plan before building a cheat sheet." } });
 
 	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="build-cheat-sheet"]')!.click());
 
-	assert.match(document.body.textContent ?? "", /Confirm the plan before building a cheat sheet\./);
+	assert.match(document.body.textContent ?? "", /Approve the plan before building a cheat sheet\./);
 });
 
 test("a stored sheet renders with print and rebuild actions", async () => {

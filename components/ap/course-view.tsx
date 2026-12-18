@@ -349,13 +349,13 @@ export function CourseView({
 					</div>
 					<p className="mb-3 text-sm text-muted-foreground">
 						Check every topic against your course description. Each one shows the page it came
-						from. Edit anything that is off, then confirm.
+						from. Edit anything that is off, then approve.
 					</p>
 					<PlanEditor
 						initial={toDraft(course.sections)}
 						onSave={save}
 						saving={saving}
-						submitLabel="Confirm units and topics"
+						submitLabel="Approve units and topics"
 						sectionLabel="unit"
 						pointLabel="topic"
 						checklist={false}

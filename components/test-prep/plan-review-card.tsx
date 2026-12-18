@@ -1,17 +1,19 @@
 "use client";
 
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { ChatActionsContext } from "@/components/chat";
 import { CoverageLine } from "@/components/test-prep/coverage-line";
 import { LeftOutList } from "@/components/test-prep/left-out-list";
-import { PlanEditor } from "@/components/test-prep/plan-editor";
-import { promoteIntoDraft } from "@/src/core";
+import { PlanApprovalDialog } from "@/components/test-prep/plan-approval-dialog";
+import { draftForSave, PlanEditor } from "@/components/test-prep/plan-editor";
+import { isSubagentFailure, promoteIntoDraft } from "@/src/core";
 import type {
 	ArtifactPartProps,
 	LeftOutItem,
 	LhViewMessage,
 	PlanDraftSection,
+	SweepResult,
 	TestSection,
 	TestRecord,
 } from "@/src/core";
@@ -28,13 +30,19 @@ import type {
  *
  * Each point shows the outline line/slide it came from in muted text, so
  * missing coverage is easy to spot. Editing lives in PlanEditor (reused by
- * the readiness view). Confirm sends ONE PUT (confirm:true) and then ONE
+ * the readiness view). Approve sends ONE PUT (confirm:true) and then ONE
  * learner message through the session's normal send path, which lets the
  * agent move on to the first sitting. A confirmed plan collapses to a
  * summary with a link back to the readiness page.
  *
+ * Approval pop-up (owner, 2026-12-18): while the latest proposal waits, a
+ * pop-up over the chat shows it in brief with a large Approve button, so the
+ * learner never has to hunt for the button at the card's foot. "Edit first"
+ * (or Esc, or a click on the scrim) closes it for this visit and scrolls the
+ * card into view; it opens again on the next visit, and for a revision.
+ *
  * Revisions: a later propose_plan supersedes every earlier proposal. Only
- * the latest propose_plan part may show the editor/Confirm while the plan is
+ * the latest proposal may show the editor/Approve while the plan is
  * unconfirmed (the record is the single latest saved revision, so an earlier
  * card showing it would let the learner "confirm" a scope that no longer
  * matches its own message); earlier parts collapse to one muted line.
@@ -52,12 +60,9 @@ type PlanRecord = Pick<
 >;
 
 export interface PlanReviewConfig {
-	/** The tool whose settled parts are the proposals. */
+	/** The tool whose settled parts are the proposals (a finished sweep's
+	 *  result message is one too). */
 	toolName: string;
-	/** Every tool part that supersedes an earlier proposal. Defaults to
-	 *  [toolName]; Test prep adds the sweep, which proposes a plan without
-	 *  calling propose_plan. */
-	proposalToolNames?: string[];
 	/** The chat record field carrying the linked record's id. */
 	chatKey: "testId" | "apCourseId";
 	/** e.g. "/api/tests" — the record's plan route base. */
@@ -70,6 +75,8 @@ export interface PlanReviewConfig {
 	 *  their own single item, so the AP card turns this off. */
 	checklist: boolean;
 	submitLabel: string;
+	/** The approval pop-up's heading. */
+	readyTitle: string;
 	proposedTitle: string;
 	confirmedTitle: string;
 	/** How to change a confirmed plan: the tutor revises it in chat. */
@@ -94,19 +101,17 @@ export interface PlanReviewConfig {
 
 export const TEST_PREP_PLAN_CONFIG: PlanReviewConfig = {
 	toolName: "propose_plan",
-	// A completed material sweep writes the same saved plan, so it is a
-	// proposal too: an earlier propose_plan card must collapse under it.
-	proposalToolNames: ["propose_plan", "sweep_materials"],
 	chatKey: "testId",
 	apiBase: "/api/tests",
 	pageBase: "/tests",
 	sectionLabel: "section",
 	pointLabel: "point",
 	checklist: true,
-	submitLabel: "Confirm plan",
+	submitLabel: "Approve plan",
+	readyTitle: "Your plan is ready",
 	proposedTitle: "Proposed plan",
-	confirmedTitle: "Plan confirmed",
-	confirmedHint: "To change it, ask the tutor in chat — it revises the plan and you confirm the revision.",
+	confirmedTitle: "Plan approved",
+	confirmedHint: "To change it, ask the tutor in chat — it revises the plan and you approve the revision.",
 	openPage: "Open readiness",
 	sheetPage: (id) => `/tests/${id}/cheat-sheet`,
 	sheetLabel: "Cheat sheet",
@@ -116,13 +121,26 @@ export const TEST_PREP_PLAN_CONFIG: PlanReviewConfig = {
 	loadError: "Could not load the test plan.",
 	unavailable: "The plan is unavailable.",
 	saveError: "The plan could not be saved.",
-	confirmMessage: "I've confirmed the plan.",
+	confirmMessage: "I've approved the plan.",
 	instruction:
 		"Check the plan against your outline — each kind of question shows where it came from, and its questions open under the count.",
 };
 
-/** The latest proposal call in the session view, or null when the context
- *  has no view (tests/previews keep the card interactive). */
+/** A finished sweep's result message proposes the plan it saved: its id is
+ *  the sweep job's tool call id (SweepSteerCard). A failed sweep proposes
+ *  nothing. */
+function sweepProposalId(message: LhViewMessage): string | null {
+	const artifact = message.parts.find((part) => part.type === "data-subagent-artifact") as
+		| { data?: { kind?: unknown; result?: unknown } }
+		| undefined;
+	if (artifact?.data?.kind !== "sweep" || isSubagentFailure("sweep", artifact.data.result as SweepResult)) return null;
+	const meta = (message.metadata as { subagentResult?: { toolCallId?: unknown } } | undefined)?.subagentResult;
+	return typeof meta?.toolCallId === "string" ? meta.toolCallId : message.id;
+}
+
+/** The latest proposal in the session view — a settled proposal tool call or
+ *  a finished sweep's result — or null when the context has no view
+ *  (tests/previews keep the card interactive). */
 function latestProposalCallId(
 	messages: readonly LhViewMessage[] | undefined,
 	toolNames: readonly string[],
@@ -130,7 +148,10 @@ function latestProposalCallId(
 	if (!messages) return null;
 	const types = new Set(toolNames.map((name) => `tool-${name}`));
 	for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
-		const parts = messages[messageIndex]?.parts ?? [];
+		const message = messages[messageIndex];
+		const swept = message ? sweepProposalId(message) : null;
+		if (swept !== null) return swept;
+		const parts = message?.parts ?? [];
 		for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
 			const candidate = parts[partIndex];
 			// Only a SETTLED call saved a revision; a failed/interrupted call
@@ -205,6 +226,13 @@ export function PlanReviewCard({
 	const [draft, setDraft] = useState<PlanDraftSection[] | null>(null);
 	/** Left-out items the learner promoted or dismissed in this card. */
 	const [hiddenLeftOut, setHiddenLeftOut] = useState<string[]>([]);
+	/** The approval pop-up was closed ("Edit first") during this visit. */
+	const [approvalClosed, setApprovalClosed] = useState(false);
+	const cardRef = useRef<HTMLDivElement>(null);
+	const editFirst = useCallback(() => {
+		setApprovalClosed(true);
+		cardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}, []);
 
 	useEffect(() => {
 		if (!chatId) {
@@ -270,7 +298,7 @@ export function PlanReviewCard({
 
 	const latestProposalId = latestProposalCallId(
 		actions?.messages,
-		config.proposalToolNames ?? [config.toolName],
+		[config.toolName],
 	);
 	const isLatestProposal = latestProposalId === null || latestProposalId === part.toolCallId;
 
@@ -392,9 +420,32 @@ export function PlanReviewCard({
 	const sweeping = record.sweep?.status === "running" && record.sections.length === 0;
 	const sweepFailed = record.sweep?.status === "error" && record.sections.length === 0;
 	const visibleLeftOut = (record.leftOut ?? []).filter((item) => !hiddenLeftOut.includes(item.id));
+	// A re-sweep running over a waiting plan is about to change it: no pop-up
+	// until it settles.
+	const awaitingApproval =
+		!approvalClosed &&
+		record.sweep?.status !== "running" &&
+		!sweepFailed &&
+		draft !== null &&
+		draft.some((section) => section.points.length > 0);
 
 	return (
-		<div data-testid="plan-review-card" className="my-1 rounded-lg border bg-card p-4">
+		<div ref={cardRef} data-testid="plan-review-card" className="my-1 scroll-mt-4 rounded-lg border bg-card p-4">
+			{awaitingApproval && draft && (
+				<PlanApprovalDialog
+					title={record.title}
+					readyTitle={config.readyTitle}
+					countLine={countLine(config, draft)}
+					sections={draft}
+					checklist={config.checklist}
+					sectionLabel={config.sectionLabel}
+					submitLabel={config.submitLabel}
+					saving={saving}
+					error={error}
+					onApprove={() => void save(draftForSave(draft, config.checklist), true)}
+					onEdit={editFirst}
+				/>
+			)}
 			<div className="mb-1 text-xs font-medium text-muted-foreground">
 				{config.proposedTitle}
 			</div>
