@@ -280,7 +280,7 @@ describe("desktop packaging policy", () => {
 	it("deb has public maintainer metadata and a matching desktop identity", () => {
 		const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 		assert.equal(pkg.name, "cramsesh");
-		assert.equal(pkg.version, "1.0.0");
+		assert.match(pkg.version, /^\d+\.\d+\.\d+$/, "a plain release version (bumped per release)");
 		assert.equal(pkg.description, "Cramsesh — AP prep made EZ. A study buddy that teaches, quizzes, and checks your thinking.");
 		assert.equal(pkg.author.name, "Hongyi Sun");
 		assert.equal(pkg.author.email, "37144566+Kevin09sun@users.noreply.github.com");
