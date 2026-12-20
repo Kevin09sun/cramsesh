@@ -443,25 +443,37 @@ export function edgePathD(
 // and the current node carries a faint yellow glow (a blurred yellow fill
 // bleeding over the edges). The IN-CHAT block is monochrome white instead
 // — no status language; the popup/window show the progression.
+//
+// Every ink is a theme PAIR (issue #101): white vanished on the light
+// cream page, so light mode draws in the page's ink-blue and dark mode
+// keeps the owner's white. The gray "not yet" look is a mid ink-gray on
+// light (the cream border token is invisible on cream) and the border
+// token on dark; the current node's glow is a stronger amber on light.
+const INK_STROKE = "stroke-foreground dark:stroke-white";
+const INK_FILL = "fill-foreground dark:fill-white";
+const DIM_STROKE = "stroke-muted-foreground/80 dark:stroke-border";
+const DIM_FILL = "fill-muted-foreground/80 dark:fill-border";
+const GLOW_FILL = "fill-amber-400/50 dark:fill-yellow-400/25";
 const BOX: Record<PlanNodeStatus, string> = {
 	// 50%-opacity app background instead of true transparency: a routed
 	// edge passing behind the box composites UNDER the fill — dimmed to
 	// half, not shown straight through (owner, round 9).
-	visited: "fill-background/50 stroke-white",
-	current: "fill-background/50 stroke-white",
-	// The grayed-out not-yet-visited look stays as-is (owner).
-	upcoming: "fill-card stroke-border",
+	visited: `fill-background/50 ${INK_STROKE}`,
+	current: `fill-background/50 ${INK_STROKE}`,
+	// The grayed-out not-yet-visited look (owner).
+	upcoming: `fill-card ${DIM_STROKE}`,
 };
 const TEXT: Record<PlanNodeStatus, string> = {
-	visited: "fill-white text-xs",
-	current: "fill-white text-xs font-medium",
-	upcoming: "fill-muted-foreground/80 text-xs",
+	visited: `${INK_FILL} text-xs`,
+	current: `${INK_FILL} text-xs font-medium`,
+	// Full muted ink on light: the /80 fade falls under 4.5:1 on cream.
+	upcoming: "fill-muted-foreground dark:fill-muted-foreground/80 text-xs",
 };
 // The in-chat block speaks the dock language now (owner, plan-hug
 // round 2026-10-07): boxes in the lighter background variant like
 // the composer/dock shells — but the outlines STAY white (owner
 // follow-up: the gray fill is good, white box edges).
-const MONO_BOX = "fill-card stroke-white";
+const MONO_BOX = `fill-card ${INK_STROKE}`;
 const MONO_TEXT = "fill-foreground text-xs";
 
 /** The diagram itself: positioned nodes + bezier edges. Pure-ish render —
@@ -555,7 +567,7 @@ export function PlanDiagram({
 				>
 					{/* The owner's arrowhead. The mouth (x 27.2) sits at refX so the
 					    line ends AT the notch — the tip beyond it is solid fill. */}
-					<path d={ARROW_HEAD} className="fill-white" />
+					<path d={ARROW_HEAD} className={INK_FILL} />
 				</marker>
 				{/* Same head, grayed — arrows into not-yet-visited nodes are
 				    grayed out like the nodes themselves (owner, round 6). */}
@@ -569,7 +581,7 @@ export function PlanDiagram({
 					markerUnits="userSpaceOnUse"
 					orient="auto"
 				>
-					<path d={ARROW_HEAD} className="fill-border" />
+					<path d={ARROW_HEAD} className={DIM_FILL} />
 				</marker>
 				{/* The current node's highlight: a faint yellow fill BLURRED so it
 				    bleeds out over the node's edges (owner). Generous filter region
@@ -604,7 +616,7 @@ export function PlanDiagram({
 					<path
 						key={`${e.from}->${e.to}`}
 						d={edgePathD(pts, target)}
-						className={dim ? "fill-none stroke-border" : "fill-none stroke-white"}
+						className={`fill-none ${dim ? DIM_STROKE : INK_STROKE}`}
 						strokeWidth={STROKE_W}
 						markerEnd={`url(#${markerId}${dim ? "-dim" : ""})`}
 					/>
@@ -644,7 +656,7 @@ export function PlanDiagram({
 								y={-GLOW_MARGIN}
 								width={w + 2 * GLOW_MARGIN}
 								height={h + 2 * GLOW_MARGIN}
-								className="fill-yellow-400/25"
+								className={GLOW_FILL}
 								filter={`url(#${markerId}-glow)`}
 							/>
 						)}

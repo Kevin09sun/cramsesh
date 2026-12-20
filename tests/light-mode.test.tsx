@@ -125,6 +125,34 @@ describe("surfaces that assumed a dark page", () => {
 		assert.equal(mermaidThemeForMode("light").theme, "default");
 		assert.equal(mermaidThemeForMode("dark").theme, "dark");
 	});
+
+	it("no drawing paints fixed white ink on the light page", async () => {
+		// Issue #101: the plan diagram's white outlines, arrows and titles were
+		// invisible on cream. White ink is dark-mode only.
+		const { readdirSync } = await import("node:fs");
+		const files = readdirSync(new URL("../components", import.meta.url), { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f));
+		const bare: string[] = [];
+		for (const f of files) {
+			const source = readFileSync(new URL(`../components/${f.replaceAll("\\", "/")}`, import.meta.url), "utf8");
+			for (const m of source.matchAll(/(^|[^\w:/-])((?:stroke|fill)-white)\b/g)) bare.push(`${f}: ${m[2]}`);
+		}
+		assert.deepEqual(bare, [], "pair white ink with the page's ink instead, e.g. `stroke-foreground dark:stroke-white`");
+	});
+
+	it("the plan's grayed-out lines stay visible on the light page", () => {
+		// The plan's "not yet" outlines and arrows are muted ink at a fade; on
+		// light they must clear 3:1 (non-text contrast) on the page and on the
+		// box fill they border. The cream border token they used before is ~1.2:1.
+		const source = readFileSync(new URL("../components/plan-block.tsx", import.meta.url), "utf8");
+		const fade = Number(source.match(/"stroke-muted-foreground\/(\d+) dark:stroke-border"/)?.[1]) / 100;
+		assert.ok(fade > 0 && fade <= 1, "the plan's dim stroke is muted ink with a fade");
+		const light = block(":root:not(.dark)");
+		const over = (ink: string, under: string) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(ink.slice(i, i + 2), 16) * fade + parseInt(under.slice(i, i + 2), 16) * (1 - fade)).toString(16).padStart(2, "0")).join("");
+		for (const surface of [light["--background"]!, light["--card"]!]) {
+			const c = contrast(over(light["--muted-foreground"]!, surface), surface);
+			assert.ok(c >= 3, `dim plan ink on ${surface}: ${c.toFixed(2)}:1`);
+		}
+	});
 });
 
 describe("Settings mode control", () => {
