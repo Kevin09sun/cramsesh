@@ -66,6 +66,8 @@ export * from "./observability.ts";
 export * from "./model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sameOriginAuthorized, sameOriginReadAuthorized } from "./same-origin.ts";
+export { uploadResponse } from "./uploads.ts";
+export { applyPhoneAccess, phoneAccessEnabled, phoneAccessStatus, type PhoneAccessStatus } from "./phone-access.ts";
 export {
 	BrowserUnavailableError,
 	browserDriver,

@@ -175,7 +175,7 @@ Chats and graph-family files have separate version guards; absent stamps read as
 
 ## Host and providers
 
-Packaged Electron launches a private standalone Next child on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. [Desktop releases](desktop-release.md) covers tracing/packaging checks.
+Packaged Electron launches a private standalone Next child on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. [`proxy.ts`](../proxy.ts) gates every page and API request: the desktop server's pages answer loopback host names only. **Use on your phone** ([`phone-access.ts`](../src/server/phone-access.ts)) runs `tailscale serve` (tailnet only) from `https://<host>.ts.net:8443` to the loopback port at each server start; requests for that host must carry the owner's `Tailscale-User-Login` (set by Tailscale, client values dropped), and API requests must also be `Sec-Fetch-Site: same-origin`, so other sites open on the phone cannot ride the owner's identity. Phone attachments go through `POST /api/uploads` into local app data. [Desktop releases](desktop-release.md) covers tracing/packaging checks.
 
 [`models.ts`](../src/agent/models.ts) composes Pi providers and app bridges. Strong/Cheap/Vision slots have no factory model pins. Sessions retain explicit choices; background roles resolve independently. Missing configuration/readiness refuses rather than silently choosing another provider.
 

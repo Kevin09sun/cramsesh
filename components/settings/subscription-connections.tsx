@@ -7,8 +7,10 @@ import { ConnectionDialog, ConnectionFooter, ConnectionRow } from "./connection-
 import { ChatGPTConnection } from "./chatgpt-connection";
 import { Toggle } from "./controls";
 import { useNativeSubscriptionBridge } from "./subscription-client";
+import { useOnOtherDevice } from "@/components/other-device";
 
 export const COPILOT_POLICY_NOTICE = "Pi's native Copilot sign-in may enable additional models whose policy is not yet configured. Models explicitly disabled by policy are not enabled. Organization restrictions still apply.";
+export const SUBSCRIPTIONS_ON_COMPUTER = "Connect subscriptions in Cramsesh on your computer. This device uses the same connections.";
 export const SUBSCRIPTION_BACKGROUND_HINT = "Allow Cramsesh helper agents and automatic follow-ups to use this connection.";
 export function subscriptionNotice(label: string, web = false): string { return `Your prompts, tool results, and relevant session context are sent to ${label} to run the work you select. Credentials are stored ${web ? "on the machine running Cramsesh" : "locally"} in an owner-only plaintext file. Provider terms, data-use policies, and plan limits apply. This connection never falls back to an API key.`; }
 export function subscriptionDisconnectCopy(label: string, web = false): string { return `Disconnect ${label} from Cramsesh? This stops work using this connection and removes its saved credentials from ${web ? "the machine running Cramsesh" : "this device"}. It does not cancel your subscription or revoke access at the provider. Saved model choices will remain unavailable until you reconnect or change them.`; }
@@ -128,9 +130,12 @@ export function NativeSubscriptionConnection({ providerId, labelClassName }: { p
 	</div>;
 }
 export function SubscriptionConnections({ setup = false }: { setup?: boolean }) {
+	const otherDevice = useOnOtherDevice();
 	// Providers uses ordinary settings-label typography. The setup surface
 	// keeps its existing compact labels; dialogs and actions are untouched.
 	const labelClassName = setup ? undefined : "font-prose text-(length:--lh-prose-size) text-foreground";
+	// Sign-in windows open on the computer; another device uses its connections.
+	if (otherDevice) return <p className="text-xs text-muted-foreground" data-testid="subscription-connections">{SUBSCRIPTIONS_ON_COMPUTER}</p>;
 	return <div className="space-y-3" data-testid="subscription-connections"><ChatGPTConnection setup={setup} labelClassName={labelClassName} />{NATIVE_SUBSCRIPTIONS.map((p) => <NativeSubscriptionConnection key={p.providerId} providerId={p.providerId} labelClassName={labelClassName} />)}</div>;
 }
 export function NativeSubscriptionBackgroundAccess({ provider }: { provider: string | undefined }) {

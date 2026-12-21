@@ -10,7 +10,7 @@ after(() => rmSync(testData, { recursive: true, force: true }));
 const { SETTINGS_FILE } = await import("../config.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const { sanitizeUserSettings, providerKeyMissing } = await import("../src/core/settings.ts");
-const { parseClaudeCodeSettingsBody } = await import("../src/server/settings-body.ts");
+const { parseEnabledSettingsBody } = await import("../src/server/settings-body.ts");
 const { claudeCodeAvailable, claudeCodeEnabled } = await import("../src/server/claude-code-config.ts");
 const { claudeCodeInstallationResponse } = await import("../src/server/claude-code.ts");
 const { modelCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
@@ -41,10 +41,10 @@ async function save(body: unknown) {
 }
 
 test("opt-in parses strictly and malformed stored values never enable the CLI", () => {
-	assert.deepEqual(parseClaudeCodeSettingsBody({}), { ok: true, settings: {} });
-	assert.deepEqual(parseClaudeCodeSettingsBody({ enabled: true, ignored: true }), { ok: true, settings: { enabled: true } });
-	assert.deepEqual(parseClaudeCodeSettingsBody({ enabled: false }), { ok: true, settings: { enabled: false } });
-	for (const raw of [true, null, [], "on", { enabled: "true" }, { enabled: 1 }]) assert.equal(parseClaudeCodeSettingsBody(raw).ok, false);
+	assert.deepEqual(parseEnabledSettingsBody({}), { ok: true, settings: {} });
+	assert.deepEqual(parseEnabledSettingsBody({ enabled: true, ignored: true }), { ok: true, settings: { enabled: true } });
+	assert.deepEqual(parseEnabledSettingsBody({ enabled: false }), { ok: true, settings: { enabled: false } });
+	for (const raw of [true, null, [], "on", { enabled: "true" }, { enabled: 1 }]) assert.equal(parseEnabledSettingsBody(raw).ok, false);
 	for (const raw of [null, [], true, "on", { enabled: "true" }, { enabled: 1 }]) {
 		assert.notEqual(sanitizeUserSettings({ version: 1, claudeCode: raw })?.claudeCode?.enabled, true);
 	}

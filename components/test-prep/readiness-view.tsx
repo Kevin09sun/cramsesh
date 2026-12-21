@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { FilePickerBusy, PICKER_BUSY_NOTICE, requestNativePaths } from "@/components/attach-files-button";
+import { FilePickerBusy, FOLDER_NEEDS_COMPUTER, FolderNeedsComputer, PICKER_BUSY_NOTICE, requestNativePaths } from "@/components/attach-files-button";
 import { SidebarToggle } from "@/components/sidebar";
 import { SessionStarter } from "@/components/start-session";
 import { StudySessionList } from "@/components/study-session-list";
@@ -366,7 +366,7 @@ export function ReadinessView({
 			if (path === null) return; // Native cancellation changes nothing.
 			if (await resweep(path)) setChosenFolder(path);
 		} catch (reason) {
-			setError(reason instanceof FilePickerBusy ? PICKER_BUSY_NOTICE : "Could not choose a folder. Try again.");
+			setError(reason instanceof FilePickerBusy ? PICKER_BUSY_NOTICE : reason instanceof FolderNeedsComputer ? FOLDER_NEEDS_COMPUTER : "Could not choose a folder. Try again.");
 		} finally {
 			setChoosing(false);
 		}

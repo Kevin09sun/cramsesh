@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { NextRequest } from "next/server";
 // Installed Next 16.3.2 retains the old test-helper export despite proxy.md's new name.
 import { unstable_doesMiddlewareMatch as unstable_doesProxyMatch } from "next/experimental/testing/server";
-import { desktopAPIAuthorized } from "../src/server/desktop-access.ts";
+import { desktopAPIAuthorized, phoneRequestAuthorized } from "../src/server/desktop-access.ts";
+import { sameOriginAuthorized, sameOriginReadAuthorized } from "../src/server/same-origin.ts";
 import { proxy, config } from "../proxy.ts";
 import { browserServiceSpawnEnv } from "../src/agent/subagents/headless.ts";
 const require = createRequire(import.meta.url);
@@ -45,7 +46,7 @@ test("desktop capability injects only trusted app mainframe exact-origin API req
 	assert.equal(desktopAPIHeaders(details, origin, null, [win])[HEADER], undefined, "externally launched desktop dev receives no packaged capability");
 });
 
-test("all methods fail closed for desktop missing/wrong secret; API-only matcher covers SSE/settings/spending", () => {
+test("all methods fail closed for desktop missing/wrong secret; matcher covers pages, SSE, settings and spending", () => {
 	assert(desktopAPIAuthorized(new Headers(), {}), "browser-only API-key mode unchanged");
 	assert(!desktopAPIAuthorized(new Headers({ [HEADER]: secret }), { LH_DESKTOP_SERVER: "1" }), "missing server secret must not disable authorization");
 	for (const value of [undefined, "", "wrong", secret + ", " + secret]) {
@@ -53,7 +54,8 @@ test("all methods fail closed for desktop missing/wrong secret; API-only matcher
 	}
 	assert(desktopAPIAuthorized(new Headers({ [HEADER]: secret }), { LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret }));
 	for (const pathname of ["/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown"]) assert(unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + pathname }));
-	assert(!unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + "/chat/new" }));
+	assert(unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + "/chat/new" }), "pages too: the phone address must not serve them to other accounts");
+	assert(!unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + "/_next/static/chunks/app.js" }));
 	const originalMarker = process.env.LH_DESKTOP_SERVER;
 	const originalSecret = process.env.LH_DESKTOP_API_SECRET;
 	try {
@@ -91,4 +93,58 @@ test("renderer controls have no lease or general token bridge, and require the t
 	mainFrame.url = "https://thirdparty.invalid/";
 	assert(!trustedSender({ sender: contents, senderFrame: mainFrame }, origin, BrowserWindow));
 	assert.equal(browserServiceSpawnEnv({ LH_DESKTOP_API_SECRET: secret, LH_DESKTOP_SERVER: "1" }).LH_DESKTOP_API_SECRET, undefined);
+});
+
+const phoneHost = "pc.tail-fixture.ts.net:8443";
+const owner = "owner@example.test";
+
+function withEnv(values: Record<string, string | undefined>, run: () => void) {
+	const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+	try {
+		for (const [key, value] of Object.entries(values)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+		run();
+	} finally {
+		for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+	}
+}
+
+const phone = (path: string, headers: Record<string, string> = {}) =>
+	new NextRequest(`http://127.0.0.1:12345${path}`, { headers: { host: phoneHost, "tailscale-user-login": owner, ...headers } });
+const passes = (response: Response) => response.headers.get("x-middleware-next") === "1";
+
+test("phone address admits only the owner's Tailscale account, and data requests only from the app's own pages", () => {
+	withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_PHONE_HOST: phoneHost, LH_PHONE_LOGIN: owner }, () => {
+		const page = proxy(phone("/chat/new"));
+		assert(passes(page), "owner opens pages");
+		assert.equal(page.headers.get("content-security-policy"), "frame-ancestors 'self'", "other sites cannot frame it");
+		assert(passes(proxy(phone("/api/settings", { "sec-fetch-site": "same-origin" }))), "owner's own pages fetch data");
+		for (const site of ["cross-site", "same-site", "none"]) assert.equal(proxy(phone("/api/settings", { "sec-fetch-site": site })).status, 403, `sec-fetch-site ${site}`);
+		assert.equal(proxy(phone("/api/settings")).status, 403, "no Sec-Fetch-Site is refused");
+		for (const login of ["someone@example.test", ""]) {
+			assert.equal(proxy(phone("/chat/new", { "tailscale-user-login": login })).status, 403, `login ${login || "missing"}`);
+			assert.equal(proxy(phone("/api/settings", { "tailscale-user-login": login, "sec-fetch-site": "same-origin" })).status, 403);
+		}
+		// Route-level guards accept the same phone requests and nothing looser.
+		const fetchHeaders = new Headers({ host: phoneHost, "tailscale-user-login": owner, "sec-fetch-site": "same-origin" });
+		assert(desktopAPIAuthorized(fetchHeaders));
+		assert(sameOriginAuthorized(new Request("http://127.0.0.1:12345/api/x", { method: "POST", headers: fetchHeaders })));
+		assert(sameOriginReadAuthorized(new Request("http://127.0.0.1:12345/api/x", { headers: fetchHeaders })));
+		assert(!phoneRequestAuthorized(new Headers({ host: "evil.example:8443", "tailscale-user-login": owner, "sec-fetch-site": "same-origin" }), "api"));
+		// The computer itself is unchanged; other host names get no pages.
+		assert(passes(proxy(new NextRequest("http://127.0.0.1:12345/chat/new", { headers: { host: "127.0.0.1:12345" } }))));
+		assert(passes(proxy(new NextRequest("http://localhost:12345/chat/new", { headers: { host: "localhost:12345" } }))));
+		assert.equal(proxy(new NextRequest("http://127.0.0.1:12345/chat/new", { headers: { host: "rebind.example:12345" } })).status, 403);
+	});
+});
+
+test("with phone access off, the phone address is refused even if Tailscale still forwards it", () => {
+	withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_PHONE_HOST: undefined, LH_PHONE_LOGIN: undefined }, () => {
+		assert.equal(proxy(phone("/chat/new")).status, 403);
+		assert.equal(proxy(phone("/api/settings", { "sec-fetch-site": "same-origin" })).status, 403);
+		assert(!desktopAPIAuthorized(new Headers({ host: phoneHost, "tailscale-user-login": owner, "sec-fetch-site": "same-origin" })));
+	});
+	withEnv({ LH_DESKTOP_SERVER: undefined, LH_DESKTOP_API_SECRET: undefined, LH_PHONE_HOST: phoneHost, LH_PHONE_LOGIN: owner }, () => {
+		assert.equal(proxy(phone("/chat/new", { "tailscale-user-login": "someone@example.test" })).status, 403, "browser build: same phone gate");
+		assert(passes(proxy(new NextRequest("http://localhost:3000/chat/new", { headers: { host: "localhost:3000" } }))), "browser build pages unchanged");
+	});
 });

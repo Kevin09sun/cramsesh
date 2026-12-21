@@ -241,6 +241,18 @@ export function apPulledLocation(
 	return path.join(root, checkedId(courseId, "course id"), unitId === null ? "general" : checkedId(unitId, "unit id"));
 }
 
+/**
+ * Files uploaded from another device (a phone): local app data, never the
+ * synced data folder. LH_UPLOADS_DIR relocates the root (tests).
+ */
+export function uploadsLocation(
+	env: Record<string, string | undefined> = process.env,
+	platform: NodeJS.Platform = process.platform,
+	home: string = os.homedir(),
+): string {
+	return env.LH_UPLOADS_DIR ? path.resolve(env.LH_UPLOADS_DIR) : path.join(localAppRoot(env, platform, home), "uploads");
+}
+
 export const AUTH_FILE = process.env.LH_AUTH_FILE
 	? path.resolve(process.env.LH_AUTH_FILE)
 	: path.join(ROOT, "auth.json");

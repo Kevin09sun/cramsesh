@@ -5,7 +5,7 @@
  * discipline, same as the per-chat and defaults routes); sections are
  * independent, so partial writes can never clobber each other.
  *
- *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation | claudeCode | browser
+ *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation | claudeCode | phone | browser
  *   Body: the complete desired section object. Parse + validate strictly
  *   (server/settings-body.ts): a bad shape/type is a 400 carrying the
  *   supported list where one exists. The chat and models sections
@@ -33,6 +33,7 @@
 import type { AgentSettings, ChatSettings, ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
+	applyPhoneAccess,
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
@@ -130,6 +131,8 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// along untouched (other sections, unknown keys — sanitize preserves).
 	const next = { ...record, [section]: sectionOut };
 	const stored = writeSettingsRecord(next);
+	// The phone switch takes effect before the response: the link is up (or refused) when the UI reads it.
+	if (section === "phone") await applyPhoneAccess(stored.phone?.enabled === true);
 	const fileAccessError = fileAccessConfigurationError();
 	return Response.json({ settings: stored, ...(fileAccessError ? { fileAccessError } : {}) });
 }
