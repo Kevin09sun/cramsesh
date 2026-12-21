@@ -62,7 +62,7 @@ type Runner = (bin: string, args: string[]) => Promise<RunResult>;
 
 const run: Runner = (bin, args) => new Promise((resolve) => {
 	// `serve` waits for the owner when Serve is not yet enabled for the tailnet.
-	execFile(bin, args, { timeout: 15_000, windowsHide: true }, (error, stdout, stderr) => {
+	execFile(bin, args, { timeout: 15_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
 		resolve({ ok: !error, stdout: String(stdout), stderr: String(stderr) });
 	});
 });
@@ -105,7 +105,8 @@ export async function applyOnce(
 		if (!off.ok && !/handler does not exist/i.test(off.stderr + off.stdout)) console.warn(`[phone] could not remove the Tailscale link: ${off.stderr.trim()}`);
 		return { state: "off" };
 	}
-	const status = await runner(options.bin, ["status", "--json"]);
+	// Without peers: a large tailnet's full listing is megabytes.
+	const status = await runner(options.bin, ["status", "--json", "--peers=false"]);
 	const identity = tailnetIdentity(status.stdout);
 	if (!identity) return { state: "signed-out" };
 	const serve = await runner(options.bin, ["serve", "--bg", `--https=${PHONE_PORT}`, `http://127.0.0.1:${options.port}`]);
@@ -122,8 +123,9 @@ export async function applyOnce(
 /** Serialized: a quick off→on never interleaves two Tailscale commands. */
 export function applyPhoneAccess(enabled: boolean): Promise<PhoneAccessStatus> {
 	const current = state();
+	// Synchronously, so a status read right after start-up never queues a second apply.
+	if (enabled) current.status = { state: "starting" };
 	const next = current.queue.then(async () => {
-		current.status = enabled ? { state: "starting" } : current.status;
 		current.status = await applyOnce(enabled, { port: process.env.PORT ?? "3000", bin: tailscaleBinary() });
 		return current.status;
 	});

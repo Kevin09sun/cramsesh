@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { desktopAPIAuthorized, desktopServer, loopbackHost, phoneHostRequest, phoneRequestAuthorized } from "./src/server/desktop-access.ts";
+import { desktopAPIAuthorized, desktopServer, forwardedRequest, loopbackHost, phoneHostRequest, phoneRequestAuthorized } from "./src/server/desktop-access.ts";
 
 function forbidden(api: boolean, message: string) {
 	const headers = { "Cache-Control": "no-store" };
@@ -9,11 +9,13 @@ function forbidden(api: boolean, message: string) {
 /** Every page and API method, including SSE and spending/settings routes.
  * No public callback or worker bypass: internal jobs call server functions,
  * and any legitimate self-HTTP request must carry the private capability.
- * The phone address (Tailscale, src/server/phone-access.ts) admits only the
- * owner's account; the desktop server's pages answer loopback names only. */
+ * Requests through Tailscale (src/server/phone-access.ts) must be addressed
+ * to the phone address from the owner's account; the desktop server's own
+ * pages answer loopback names only. */
 export function proxy(request: NextRequest) {
 	const api = request.nextUrl.pathname === "/api" || request.nextUrl.pathname.startsWith("/api/");
-	if (phoneHostRequest(request.headers)) {
+	// Anything Tailscale delivered is the phone path, whatever Host it claims.
+	if (phoneHostRequest(request.headers) || forwardedRequest(request.headers)) {
 		if (!phoneRequestAuthorized(request.headers, api ? "api" : "page")) return forbidden(api, "This Cramsesh link only opens on your own Tailscale devices.");
 		// Another site open on the phone must not frame the owner's page and steer its taps.
 		const response = NextResponse.next();

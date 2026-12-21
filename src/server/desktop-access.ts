@@ -34,6 +34,21 @@ export function phoneHostRequest(headers: Headers, env: Env = process.env): bool
 	return Boolean(host) && headers.get("host")?.toLowerCase() === host!.toLowerCase();
 }
 
+/** Came through a proxy (Tailscale) rather than straight from this computer,
+ * whatever Host it claims: Tailscale keeps the client's Host header, so a
+ * peer can send "Host: localhost". Tailscale always adds its own
+ * X-Forwarded-For (the peer's tailnet address) and, for signed-in users,
+ * tailscale-* identity headers; a peer cannot remove either. Next fills in
+ * X-Forwarded-For with the socket address (loopback) only when absent. The
+ * desktop server is never behind another proxy; a browser-build deployment
+ * behind one keeps working unless it turns phone access on. */
+export function forwardedRequest(headers: Headers, env: Env = process.env): boolean {
+	for (const name of headers.keys()) if (name.startsWith("tailscale-")) return true;
+	if (!desktopServer(env) && !env.LH_PHONE_HOST) return false;
+	const client = headers.get("x-forwarded-for")?.split(",")[0]?.trim().toLowerCase();
+	return Boolean(client) && !/^(?:127(?:\.\d{1,3}){3}|::1|::ffff:127(?:\.\d{1,3}){3})$/.test(client!);
+}
+
 /** Delivered by Tailscale from the owner's own account to the phone
  * address. Tailscale sets tailscale-user-login itself and drops a value a
  * client sends; a page on another site cannot address this host name.

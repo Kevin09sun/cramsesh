@@ -28,7 +28,7 @@ test("turning on points Tailscale at this launch's port and opens the gate; fail
 	const ok = (stdout = "") => ({ ok: true, stdout, stderr: "" });
 	const result = await applyOnce(true, { port: "51234", bin: "tailscale", env, runner: async (_bin, args) => { calls.push(args); return args[0] === "status" ? ok(status()) : ok(); } });
 	assert.deepEqual(result, { state: "on", url: `https://pc.tail-fixture.ts.net:${PHONE_PORT}` });
-	assert.deepEqual(calls, [["status", "--json"], ["serve", "--bg", `--https=${PHONE_PORT}`, "http://127.0.0.1:51234"]]);
+	assert.deepEqual(calls, [["status", "--json", "--peers=false"], ["serve", "--bg", `--https=${PHONE_PORT}`, "http://127.0.0.1:51234"]]);
 	assert.deepEqual(env, { LH_PHONE_HOST: `pc.tail-fixture.ts.net:${PHONE_PORT}`, LH_PHONE_LOGIN: "owner@example.test" });
 
 	assert.deepEqual(await applyOnce(true, { port: "1", bin: null, env }), { state: "not-installed" });

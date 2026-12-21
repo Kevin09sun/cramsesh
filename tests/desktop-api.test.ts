@@ -137,6 +137,30 @@ test("phone address admits only the owner's Tailscale account, and data requests
 	});
 });
 
+test("anything Tailscale delivered must pass the phone gate, whatever Host it claims", () => {
+	const forwarded = { "x-forwarded-for": "100.101.102.103" };
+	withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_PHONE_HOST: phoneHost, LH_PHONE_LOGIN: owner }, () => {
+		for (const host of ["localhost", "localhost:12345", "127.0.0.1:12345"]) {
+			// Another account's device, and the owner's own device, both claiming to be this computer.
+			for (const login of ["someone@example.test", owner]) {
+				assert.equal(proxy(phone("/tests", { host, "tailscale-user-login": login, ...forwarded })).status, 403, `${host} ${login}`);
+				assert.equal(proxy(phone("/api/settings", { host, "tailscale-user-login": login, "sec-fetch-site": "same-origin", ...forwarded, [HEADER]: secret })).status, 403, `${host} ${login} api`);
+			}
+			// A tagged device: no identity headers, only Tailscale's forwarding address.
+			assert.equal(proxy(new NextRequest("http://127.0.0.1:12345/tests", { headers: { host, ...forwarded } })).status, 403, `${host} tagged`);
+		}
+		// Next's own loopback fill-in is this computer.
+		assert(passes(proxy(new NextRequest("http://127.0.0.1:12345/tests", { headers: { host: "127.0.0.1:12345", "x-forwarded-for": "127.0.0.1" } }))));
+		assert(passes(proxy(new NextRequest("http://127.0.0.1:12345/tests", { headers: { host: "127.0.0.1:12345", "x-forwarded-for": "::ffff:127.0.0.1" } }))));
+	});
+	withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_PHONE_HOST: undefined, LH_PHONE_LOGIN: undefined }, () => {
+		assert.equal(proxy(new NextRequest("http://127.0.0.1:12345/tests", { headers: { host: "localhost", ...forwarded } })).status, 403, "a stale Tailscale share with phone access off");
+	});
+	withEnv({ LH_DESKTOP_SERVER: undefined, LH_DESKTOP_API_SECRET: undefined, LH_PHONE_HOST: undefined, LH_PHONE_LOGIN: undefined }, () => {
+		assert(passes(proxy(new NextRequest("http://example.test/tests", { headers: { host: "example.test", "x-forwarded-for": "10.0.0.5" } }))), "browser build behind its own proxy unchanged");
+	});
+});
+
 test("with phone access off, the phone address is refused even if Tailscale still forwards it", () => {
 	withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_PHONE_HOST: undefined, LH_PHONE_LOGIN: undefined }, () => {
 		assert.equal(proxy(phone("/chat/new")).status, 403);
