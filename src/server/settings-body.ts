@@ -104,8 +104,8 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 	return { ok: true, settings };
 }
 
-/** claudeCode: explicit app-wide opt-in. Empty section resets to off. */
-export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
+/** claudeCode, phone: explicit app-wide opt-ins. Empty section resets to off. */
+export function parseEnabledSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	if (raw.enabled === undefined) return { ok: true, settings: {} };
@@ -495,7 +495,8 @@ export const SETTINGS_SECTIONS = {
 	compaction: parseCompactionSettingsBody,
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
-	claudeCode: parseClaudeCodeSettingsBody,
+	claudeCode: parseEnabledSettingsBody,
+	phone: parseEnabledSettingsBody,
 	browser: parseBrowserSettingsBody,
 } as const;
 

@@ -6,17 +6,76 @@ import { PaperclipIcon } from "lucide-react";
 import { directoryReferencePath, quoteFilePath } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
+import { onOtherDevice } from "@/components/other-device";
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE } from "@/lib/upload-limits";
 
 export const PICKER_UNAVAILABLE_NOTICE = "The file picker is not available on this system. You can paste a full path instead.";
 export const PICKER_BUSY_NOTICE = "A file picker is already open. It may be behind this window.";
+
+export const FOLDER_NEEDS_COMPUTER = "Choose folders in Cramsesh on your computer.";
+export const UPLOAD_FAILED = "Couldn’t upload that file. Try again.";
 
 /** Distinguishes a 409 from other failures, so the notice can explain where
  *  the picker went. */
 export class FilePickerBusy extends Error {}
 
+/** A folder was asked for on another device: only the computer can choose one. */
+export class FolderNeedsComputer extends Error {}
+
+/** An upload was refused part-way. `paths` are the files that did arrive. */
+export class UploadRefused extends Error {
+	constructor(message: string, readonly paths: string[]) { super(message); }
+}
+
+/** Saves each file on the computer (POST /api/uploads) and returns the saved
+ *  paths, which attach like any local file. */
+export async function uploadFiles(files: File[], send: typeof fetch = fetch): Promise<string[]> {
+	const paths: string[] = [];
+	for (const file of files) {
+		if (file.size > MAX_UPLOAD_BYTES) throw new UploadRefused(UPLOAD_TOO_LARGE, paths);
+		const body = new FormData();
+		body.append("file", file);
+		let saved: unknown = null;
+		let error = UPLOAD_FAILED;
+		try {
+			const response = await send("/api/uploads", { method: "POST", body });
+			const payload = await response.json().catch(() => null) as { path?: unknown; error?: unknown } | null;
+			if (response.ok) saved = payload?.path;
+			else if (typeof payload?.error === "string") error = payload.error;
+		} catch { /* network failure: the generic notice */ }
+		if (typeof saved !== "string") throw new UploadRefused(error, paths);
+		paths.push(saved);
+	}
+	return paths;
+}
+
+/** The device's own picker (on a phone: photo library, camera or files).
+ *  Must start inside the tap that asked for it, so nothing awaits first. */
+function pickAndUpload(): Promise<string[]> {
+	return new Promise((resolve, reject) => {
+		const input = document.createElement("input");
+		input.type = "file";
+		input.multiple = true;
+		input.hidden = true;
+		document.body.append(input);
+		input.addEventListener("cancel", () => { input.remove(); resolve([]); });
+		input.addEventListener("change", () => {
+			const files = Array.from(input.files ?? []);
+			input.remove();
+			uploadFiles(files).then(resolve, reject);
+		});
+		input.click();
+	});
+}
+
 /** The browser case: a browser File has no local path, so the server (on this
- *  same machine) shows the native dialog. null = this OS has no dialog. */
+ *  same machine) shows the native dialog. null = this OS has no dialog. On
+ *  another device, files are uploaded to the computer instead. */
 export async function requestNativePaths(mode: "files" | "folder"): Promise<string[] | null> {
+	if (onOtherDevice()) {
+		if (mode === "folder") throw new FolderNeedsComputer();
+		return pickAndUpload();
+	}
 	const response = await fetch("/api/path-picker", {
 		method: "POST",
 		headers: { "Content-Type": "application/json", "x-learnharness-path-picker": "1" },
@@ -123,11 +182,19 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 		const editor = editorRef.current;
 		choosing.current = true;
 		try {
-			const chosen = await requestNativePaths(mode);
-			if (chosen === null) { setNotice(PICKER_UNAVAILABLE_NOTICE); return; }
-			const paths = mode === "folder" ? chosen.map(directoryReferencePath) : chosen;
-			// Cancelling is an empty list and leaves the draft intact.
-			if (paths.length > 0 && editor?.isConnected && editor === editorRef.current) editor.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+			const insert = (paths: string[]) => {
+				// Cancelling is an empty list and leaves the draft intact.
+				if (paths.length > 0 && editor?.isConnected && editor === editorRef.current) editor.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+			};
+			try {
+				const chosen = await requestNativePaths(mode);
+				if (chosen === null) { setNotice(PICKER_UNAVAILABLE_NOTICE); return; }
+				insert(mode === "folder" ? chosen.map(directoryReferencePath) : chosen);
+			} catch (error) {
+				if (!(error instanceof UploadRefused)) throw error;
+				insert(error.paths);
+				setNotice(error.message);
+			}
 		} catch (error) { setNotice(error instanceof FilePickerBusy ? PICKER_BUSY_NOTICE : "Could not open the file picker. Try again."); }
 		finally { choosing.current = false; }
 	};
@@ -175,7 +242,12 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 					aria-haspopup="menu"
 					aria-expanded={open}
 					data-testid="attach-files"
-					onClick={() => { setNotice(""); setOpen(!open); }}
+					onClick={() => {
+						setNotice("");
+						// Another device has no folders to offer: go straight to its picker.
+						if (onOtherDevice()) { void chooseInBrowser("files"); return; }
+						setOpen(!open);
+					}}
 					className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
 				>
 					<PaperclipIcon className="size-4" />

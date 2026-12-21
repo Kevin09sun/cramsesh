@@ -505,6 +505,8 @@ export interface UserSettings {
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
+	/** Opens this app to the owner's other Tailscale devices; absent/invalid is off. */
+	phone?: { enabled?: boolean };
 	/** The owner's own browser: the places the tutor starts from. */
 	browser?: BrowserSettings;
 	agent?: AgentSettings;
@@ -861,6 +863,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.claudeCode !== undefined) {
 		const raw = r.claudeCode;
 		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
+			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.phone !== undefined) {
+		const raw = r.phone;
+		out.phone = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
 	}

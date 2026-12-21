@@ -1,0 +1,7 @@
+/** Server start hooks (Next calls register once per server instance). */
+export async function register() {
+	if (process.env.NEXT_RUNTIME !== "nodejs") return;
+	// "Use on your phone": re-point the Tailscale link at this launch's port.
+	const { startPhoneAccess } = await import("./src/server/phone-access.ts");
+	startPhoneAccess();
+}

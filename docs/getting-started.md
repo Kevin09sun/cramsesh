@@ -46,7 +46,7 @@ Audio streams from your browser directly to Deepgram using a short-lived token. 
 
 ## Use local files in a session
 
-In the desktop app, use the paperclip's **Files** or **Folder** choice, or drag files/folders into the content area, to insert their local paths. Files supports any file type and multiple selections; Folder attaches one directory path, including an empty folder, without expanding or reading its contents. Newly picked or dropped known folders get a trailing directory separator so their Folder icon survives saved messages and reloads; files stay unchanged. Older unmarked paths are not retrospectively classified. The agent can then locate/read supported content on the machine running Cramsesh under the existing file-access guards; attaching a path does not grant permissions. This is **not an upload**: originals stay where they are. Ordinary browsers cannot expose these local paths through the picker or drag-and-drop; you can paste a full path instead.
+In the desktop app, use the paperclip's **Files** or **Folder** choice, or drag files/folders into the content area, to insert their local paths. Files supports any file type and multiple selections; Folder attaches one directory path, including an empty folder, without expanding or reading its contents. Newly picked or dropped known folders get a trailing directory separator so their Folder icon survives saved messages and reloads; files stay unchanged. Older unmarked paths are not retrospectively classified. The agent can then locate/read supported content on the machine running Cramsesh under the existing file-access guards; attaching a path does not grant permissions. This is **not an upload**: originals stay where they are. Ordinary browsers on the same computer cannot expose these local paths through the picker or drag-and-drop; you can paste a full path instead. On your phone or another device (see below), the paperclip opens that device's own picker and **uploads** each file (25 MB max) to the computer, then attaches the saved copy.
 
 The teacher can show a local raster image or request an annotated visual based on it. Displayed/annotated pictures are saved as session-owned snapshots, so those saved results no longer depend on the original file. This does not snapshot every file attachment. Offline regression tests cover snapshot/payload behavior, not the quality of model-generated annotations.
 
@@ -62,6 +62,18 @@ For lessons, attach material to a session instead. Use the graph's **Extract fil
 - Completed chunks survive later failures. Retry is explicit and reprocesses the file; unchanged content is not automatically skipped. The file queue does not survive a page reload.
 
 The graph stores propositions and reasoning chains with source provenance, **not mastery scores**. A proposition's presence is not proof that you understood or retained it. Automatic session extraction can be disabled independently of graph rendering.
+
+## Use Cramsesh on your phone
+
+Your phone can open the Cramsesh running on your computer through [Tailscale](https://tailscale.com/download), with nothing else to install on the phone. You see the same sessions, settings, and models.
+
+1. Install Tailscale on the computer and the phone, and sign in to the same account on both.
+2. In Cramsesh on the computer, turn on **Settings → General → Use on your phone**. It shows your link, which stays the same: `https://<computer-name>.<tailnet>.ts.net:8443`.
+3. On the phone, connect Tailscale and open the link. In Safari you can use **Share → Add to Home Screen**.
+
+The link works while the computer is awake and Cramsesh is open. Only devices signed in to your Tailscale account can open it; other sites open on the phone cannot use it. If Tailscale asks you to turn on HTTPS sharing for your account, the setting links to that page.
+
+From the phone you cannot sign in to ChatGPT or subscriptions, or choose folders; do those on the computer. Uploaded files are saved on the computer under `%LOCALAPPDATA%\Cramsesh\uploads` on Windows (next to the browser profile on other systems).
 
 ## Data, privacy, and usage
 

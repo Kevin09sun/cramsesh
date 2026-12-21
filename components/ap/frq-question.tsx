@@ -13,6 +13,7 @@ import {
 	PICKER_BUSY_NOTICE,
 	PICKER_UNAVAILABLE_NOTICE,
 	requestNativePaths,
+	UploadRefused,
 } from "@/components/attach-files-button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -397,17 +398,28 @@ function FrqSheet({
 		choosing.current = true;
 		setNotice("");
 		try {
-			const chosen = await requestNativePaths("files");
+			const add = (chosen: string[]) => {
+				const next = [...photosRef.current];
+				for (const path of chosen) {
+					if (next.length >= MAX_PHOTOS) break;
+					if (!next.includes(path)) next.push(path);
+				}
+				setPhotoList(next);
+			};
+			let chosen: string[] | null;
+			try {
+				chosen = await requestNativePaths("files");
+			} catch (error) {
+				if (!(error instanceof UploadRefused)) throw error;
+				add(error.paths);
+				setNotice(error.message);
+				return;
+			}
 			if (chosen === null) {
 				setNotice(PICKER_UNAVAILABLE_NOTICE);
 				return;
 			}
-			const next = [...photosRef.current];
-			for (const path of chosen) {
-				if (next.length >= MAX_PHOTOS) break;
-				if (!next.includes(path)) next.push(path);
-			}
-			setPhotoList(next);
+			add(chosen);
 		} catch (error) {
 			setNotice(error instanceof FilePickerBusy ? PICKER_BUSY_NOTICE : "Could not open the file picker. Try again.");
 		} finally {
