@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyOnce, PHONE_PORT, tailnetIdentity, tailscaleBinary } from "../src/server/phone-access.ts";
-import { uploadFiles, UploadRefused } from "../components/attach-files-button.tsx";
+import { UPLOAD_FAILED, uploadFiles, UploadRefused } from "../components/attach-files-button.tsx";
 import { onOtherDevice } from "../components/other-device.ts";
 import { phoneStatusText } from "../components/settings/phone-access.tsx";
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE } from "../lib/upload-limits.ts";
@@ -80,7 +80,7 @@ test("uploads return saved paths in order; a refusal keeps the files that arrive
 		error instanceof UploadRefused && error.message === "That file is empty." && error.paths.join() === "C:\\uploads\\a.jpg");
 	assert.equal(sent.includes("c.jpg"), false, "stops at the first refusal");
 	await assert.rejects(uploadFiles([new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], "big.mov")], send), (error: unknown) => error instanceof UploadRefused && error.message === UPLOAD_TOO_LARGE);
-	await assert.rejects(uploadFiles([new File(["a"], "a.jpg")], (async () => { throw new TypeError("offline"); }) as typeof fetch), (error: unknown) => error instanceof UploadRefused && error.message === "Could not upload that file. Try again.");
+	await assert.rejects(uploadFiles([new File(["a"], "a.jpg")], (async () => { throw new TypeError("offline"); }) as typeof fetch), (error: unknown) => error instanceof UploadRefused && error.message === UPLOAD_FAILED);
 });
 
 test("settings copy names the next step for every link state", () => {

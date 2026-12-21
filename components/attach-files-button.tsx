@@ -13,7 +13,7 @@ export const PICKER_UNAVAILABLE_NOTICE = "The file picker is not available on th
 export const PICKER_BUSY_NOTICE = "A file picker is already open. It may be behind this window.";
 
 export const FOLDER_NEEDS_COMPUTER = "Choose folders in Cramsesh on your computer.";
-export const UPLOAD_FAILED = "Could not upload that file. Try again.";
+export const UPLOAD_FAILED = "Couldn’t upload that file. Try again.";
 
 /** Distinguishes a 409 from other failures, so the notice can explain where
  *  the picker went. */
