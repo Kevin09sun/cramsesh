@@ -153,7 +153,7 @@ export function dismissAppends(record: { messages: LhMessage[] }, input: Dismiss
 	if (input.answer.kind !== toolQuestionKind(pending.tool)) {
 		throw new ChatInputError("dismiss input's answer kind does not match the question");
 	}
-	return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
+	return [newAnswerResult(input.toolCallId, pending.tool, input.answer, pending)];
 }
 
 /** A malformed input event (the honest 400 — the orphan-trap discipline). */
@@ -223,7 +223,7 @@ export function inputAppends(
 			if (!pending || pending.toolCallId !== input.toolCallId) {
 				throw new ChatInputError("answer input targets no pending question call");
 			}
-			return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
+			return [newAnswerResult(input.toolCallId, pending.tool, input.answer, pending)];
 		}
 		case "continue":
 			return dismissalConclusion(record);
@@ -268,8 +268,8 @@ export function questionRecoveryAppends(
 	if (!target || target.status !== "malformed") throw new ChatInputError("This malformed question is no longer available to retry. Refresh the session.");
 	if (calls.some(call => call.status === "answerable")) throw new ChatInputError("Answer or discard the remaining question before retrying this one.");
 	return calls.filter(call => call.status === "malformed").map(call => ({
-		id: newMessageId(), role: "toolResult", toolCallId: call.toolCallId, toolName: call.tool,
-		content: [{ type: "text", text: `Tool call "${call.tool}" could not be displayed as a complete question. The learner requested a replacement, not an answer. Re-issue the question with complete, valid arguments.` }],
+		id: newMessageId(), role: "toolResult", toolCallId: call.toolCallId, toolName: call.callName,
+		content: [{ type: "text", text: `Tool call "${call.callName}" could not be displayed as a complete question. The learner requested a replacement, not an answer. Re-issue the question with complete, valid arguments.` }],
 		details: { questionRecovery: true }, isError: true, timestamp: Date.now(),
 	}));
 }

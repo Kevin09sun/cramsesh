@@ -68,6 +68,13 @@ function rows(html: string): string[][] {
 }
 
 describe("FrqScoreCard", () => {
+	it("shows what was read from the photos and why points were lost, when recorded", () => {
+		const doc = documentOf(renderScoreCard({ ...PREVIEW, photoReading: "You wrote u = 2x.", explanation: "(b) needs units." }));
+		assert.match(doc.querySelector('[data-testid="score-photo-reading"]')?.textContent ?? "", /You wrote u = 2x\./);
+		assert.match(doc.querySelector('[data-testid="score-explanation"]')?.textContent ?? "", /needs units/);
+		assert.equal(documentOf(renderScoreCard(PREVIEW)).querySelector('[data-testid="score-explanation"]'), null);
+	});
+
 	it("renders the preview's 6/9 card: header, then each part's points, topic and outcome", () => {
 		const html = renderScoreCard(PREVIEW);
 		assert.ok(html.length > 0, "a valid result renders the card");

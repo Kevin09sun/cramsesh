@@ -642,7 +642,7 @@ async function mountUnitsCard() {
 	let current = reviewRecord();
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-		if (url === "/api/chats/chat_1") return Response.json({ id: "chat_1", apCourseId: "ap_1" });
+		if (url === "/api/chats/chat_1?messages=none") return Response.json({ id: "chat_1", apCourseId: "ap_1" });
 		if (url === "/api/ap/ap_1/plan" && (init?.method ?? "GET") === "GET") return Response.json(current);
 		if (url === "/api/ap/ap_1/plan" && init?.method === "PUT") {
 			const body = JSON.parse(String(init.body)) as { sections: ApCourseRecord["sections"]; confirm: boolean };
@@ -714,11 +714,10 @@ test("UnitsReviewCard renders units and topics and targets the AP plan route", a
 
 // ─── registry, headlines and activity labels ───────────────────────────────
 
-test("the renderer registry maps propose_units to the units card and the six AP trace tools to ToolCallCard", () => {
+test("the renderer registry maps propose_units to the units card and the five AP trace tools to ToolCallCard", () => {
 	assert.equal(artifactRenderers.propose_units, UnitsReviewCard);
 	for (const tool of [
 		"ap_progress",
-		"ap_record_result",
 		"ap_save_document",
 		"pdf_info",
 		"pdf_extract",
@@ -726,7 +725,7 @@ test("the renderer registry maps propose_units to the units card and the six AP 
 	]) {
 		assert.equal(artifactRenderers[tool], ToolCallCard, `${tool} renders the tool-call card`);
 	}
-	assert.equal(artifactRenderers.ap_mcq, undefined, "ap_mcq is the dock's question, never a raw-tool card");
+	assert.equal(artifactRenderers.ap_question, undefined, "ap_question is the dock's question, never a raw-tool card");
 });
 
 test("the tool-call card headlines the AP tools' subject argument", () => {

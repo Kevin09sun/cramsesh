@@ -242,7 +242,7 @@ export function PlanReviewCard({
 		let alive = true;
 		(async () => {
 			try {
-				const chatResponse = await fetch(`/api/chats/${chatId}`);
+				const chatResponse = await fetch(`/api/chats/${chatId}?messages=none`);
 				if (!chatResponse.ok) throw new Error("Could not load this session.");
 				const chat = (await chatResponse.json()) as Record<string, unknown>;
 				const id = chat[config.chatKey];

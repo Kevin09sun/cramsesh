@@ -81,9 +81,9 @@ export interface GraphCostSummary {
 /** What the fold reads: already-collected run records, front-door-tagged. */
 export interface CostSummaryInput {
 	/** Chat-front-door runs: chat title + the record's usage log. */
-	chats: { title: string; extractions: ExtractionRunUsage[] }[];
+	chats: { title: string; extractions: readonly ExtractionRunUsage[] }[];
 	/** Notes-front-door runs: imported file path + the source's usage log. */
-	sources: { filePath: string; extractions: ExtractionRunUsage[] }[];
+	sources: { filePath: string; extractions: readonly ExtractionRunUsage[] }[];
 	recentCap?: number;
 }
 

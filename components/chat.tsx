@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useChatSession } from "@/components/session";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -56,6 +56,7 @@ import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog"
 import { ArrowRightIcon, ClipboardListIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
 import Link from "next/link";
 import type { PlanBlockData } from "@/src/core";
+import { LastAnswerLine } from "@/components/ap/last-answer-line";
 import { QuestionDock } from "@/components/question-dock";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
@@ -77,6 +78,11 @@ import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
 	pendingQuestionOf,
+	apGenQuestionId,
+	isWrittenAheadKey,
+	lastApAnswerOf,
+	type LastApAnswer,
+	upcomingQuestionOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
 	endsInFailedTurn,
@@ -251,6 +257,22 @@ function SystemLine({ children, testId }: { children: React.ReactNode; testId?: 
 			{children}
 		</div>
 	);
+}
+
+/** Parts the first paint shows: about three screens of a test session. */
+export const RECENT_PARTS = 30;
+const TRANSCRIPT_TOP = { message: 0, part: 0 };
+
+/** Where the first paint starts. A whole test sitting is ONE assistant message
+ *  with hundreds of parts, so the cut falls between parts, not messages. Pure. */
+export function recentStart(messages: readonly Pick<LhViewMessage, "parts">[], keep = RECENT_PARTS): { message: number; part: number } {
+	let left = keep;
+	for (let message = messages.length - 1; message >= 0; message--) {
+		const count = messages[message]!.parts.length;
+		if (count >= left) return { message, part: count - left };
+		left -= count;
+	}
+	return TRANSCRIPT_TOP;
 }
 
 function isSubagentSteer(m: LhViewMessage): boolean {
@@ -531,12 +553,19 @@ export function Chat({
 		// mount-only by design (turnInFlight read at initial value)
 	}, []);
 
-	const pending = findPendingToolCall(messages, pendingQuestionOf(nativeMessages));
+	const localStream = status === "submitted" || status === "streaming";
+	const busy = localStream || turnInFlight;
+	const posed = findPendingToolCall(messages, pendingQuestionOf(nativeMessages));
+	// Test prep writes one question ahead: it shows the moment an answer is
+	// sent, while the tutor is still grading that answer. The call that owns it
+	// lands with the same key, so the form and its text stay put.
+	const pending = posed ?? (busy ? upcomingQuestionOf(nativeMessages) : null);
 	const malformedQuestions = malformedQuestionsOf(nativeMessages);
 	// The abort handler reads the pending question from a ref (the window
 	// listener is mount-scoped; the value it needs is render-scoped).
-	const pendingRef = useRef(pending);
-	pendingRef.current = pending;
+	// Only a posed question can be dismissed or skipped.
+	const pendingRef = useRef(posed);
+	pendingRef.current = posed;
 
 	// THE ACTIVE PRACTICE PROBLEM (practice sessions, 2026-10-04): the
 	// same dock-ownership rule as a pending question — an active problem
@@ -546,8 +575,6 @@ export function Chat({
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
 
-	const localStream = status === "submitted" || status === "streaming";
-	const busy = localStream || turnInFlight;
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
 	// The attach handoff (stream-reattach wave): the moment a resumed
@@ -658,6 +685,39 @@ export function Chat({
 		submitAnswer(p.tool, p.toolCallId, reading ? { ...answer, readingThinking: reading } : answer, p.key);
 	}, [testId, submitAnswer, clearReadingThinking]);
 
+	// An answer given before the tutor has finished with the last one waits here
+	// and goes out as soon as the turn ends. If the turn ends without posing
+	// this question, its text stays saved under the question's key.
+	// Kept in the tab's storage too: a reload or a look at another session must
+	// not lose an answer the learner has already sent.
+	const [heldAnswer, setHeldAnswer] = useState<{ key: string; output: QuestionAnswerData } | null>(null);
+	const holdAnswer = useCallback((held: { key: string; output: QuestionAnswerData } | null) => {
+		setHeldAnswer(held);
+		try {
+			if (held) sessionStorage.setItem(`lh-held-answer:${chatId}`, JSON.stringify(held));
+			else sessionStorage.removeItem(`lh-held-answer:${chatId}`);
+		} catch { /* storage off: the held answer still lives in this view */ }
+	}, [chatId]);
+	useEffect(() => {
+		try {
+			const saved = sessionStorage.getItem(`lh-held-answer:${chatId}`);
+			if (saved) setHeldAnswer(JSON.parse(saved));
+		} catch { /* nothing usable was held */ }
+	}, [chatId]);
+	useEffect(() => {
+		if (heldAnswer === null || busy) return;
+		holdAnswer(null);
+		if (posed?.key !== heldAnswer.key) return;
+		// A question the tutor wrote is named after the call that showed it,
+		// which did not exist yet when this answer was given.
+		const output = posed.tool === "ap_frq_gen" && heldAnswer.output.frq
+			? { ...heldAnswer.output, frq: { ...heldAnswer.output.frq, questionId: apGenQuestionId(posed.toolCallId) } }
+			: heldAnswer.output;
+		submitAnswer(posed.tool, posed.toolCallId, output, posed.key);
+	}, [heldAnswer, busy, posed, submitAnswer, holdAnswer]);
+
+	const lastAnswer = useMemo(() => (kind === "ap" ? lastApAnswerOf(nativeMessages) : null), [kind, nativeMessages]);
+
 	const pendingQuestionId = pending?.key ?? null;
 	useLayoutEffect(() => {
 		// Different calls never share a draft; a failed submission of THIS
@@ -675,6 +735,13 @@ export function Chat({
 	// color-coded dotted divider at each boundary; the header chip reads the
 	// session's current phase.
 	const phases = useMemo(() => phaseTimeline(messages), [messages]);
+
+	// NEWEST FIRST: a long session opens on its last screens; everything above
+	// is drawn right after, in the background, so find, links into the session
+	// and scrolling up have the whole transcript a moment later.
+	const [wholeTranscript, setWholeTranscript] = useState(false);
+	useEffect(() => startTransition(() => setWholeTranscript(true)), []);
+	const start = wholeTranscript ? TRANSCRIPT_TOP : recentStart(messages);
 
 	const [composerDraftRevision, setComposerDraftRevision] = useState(0);
 	/* The composer draft ref is synchronous, so sends and dictation flushes
@@ -1057,7 +1124,7 @@ export function Chat({
 	const [dockReserve, setDockReserve] = useState(208);
 	const syncTurns = useCallback(async () => {
 		try {
-			const res = await fetch(`/api/chats/${chatId}`);
+			const res = await fetch(`/api/chats/${chatId}?messages=none`);
 			if (!res.ok) return;
 			const record = (await res.json()) as { turns?: TurnUsage[]; pricing?: SessionPricing; tokens?: TokenTotals | null };
 			if (Array.isArray(record.turns)) setTurns(record.turns);
@@ -1128,7 +1195,7 @@ export function Chat({
 		let cancelled = false;
 		void (async () => {
 			try {
-				const res = await fetch(`/api/chats/${chatId}`);
+				const res = await fetch(`/api/chats/${chatId}?messages=none`);
 				if (!res.ok || cancelled) return;
 				const record = (await res.json()) as { turnInFlight?: boolean };
 				if (cancelled) return;
@@ -1544,7 +1611,7 @@ export function Chat({
 							)}
 
 							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
+								mi < start.message ? null : m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
@@ -1658,6 +1725,7 @@ export function Chat({
 									<Message from="assistant" className="max-w-full">
 									<MessageContent className="w-full">
 											{m.parts.map((part, pi) => {
+												if (mi === start.message && pi < start.part) return null;
 												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
 												// The step boundary where teaching begins (round 8): when
 												// the teach flip happens in a LATER step, its PhaseDivider
@@ -1832,7 +1900,9 @@ export function Chat({
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
-					onSkip={kind === "testprep" && testId !== undefined ? skipPendingPoint : undefined}
+					onSkip={kind === "testprep" && testId !== undefined && posed ? skipPendingPoint : undefined}
+					answerHeld={pending !== null && heldAnswer?.key === pending.key}
+					lastAnswer={lastAnswer}
 					onModelChange={setSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 					onOpenPlan={() => setPlanOpen(true)}
@@ -1906,7 +1976,12 @@ export function Chat({
 						const reading = readingThinkingRef.current.trim() || undefined;
 						// The pending-id effect clears this only when the question
 						// actually leaves. An offline preflight keeps the draft visible.
-						submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
+						const answer = reading ? { ...output, readingThinking: reading } : output;
+						if (!posed || localStream) {
+							holdAnswer({ key: pending.key, output: answer });
+							return;
+						}
+						submitAnswer(posed.tool, posed.toolCallId, answer, posed.key);
 					}}
 				/>
 				</Conversation>
@@ -2082,6 +2157,8 @@ function DockOverlay({
 	onSubmitAnswer,
 	chatId,
 	onSkip,
+	answerHeld,
+	lastAnswer,
 	onModelChange,
 	onReserve,
 	plan,
@@ -2128,6 +2205,10 @@ function DockOverlay({
 	/** Test prep's Skip (issue #13): present only in a test-prep sitting —
 	 *  the dock offers it on a check_point question. */
 	onSkip?: () => Promise<void>;
+	/** The shown question's answer is in and waits for the running turn to end. */
+	answerHeld: boolean;
+	/** How the last answer went, shown on top of the next question (AP). */
+	lastAnswer: LastApAnswer | null;
 	onModelChange: (model: string | undefined) => void;
 	/** Reports the dock's settled height (block + gradient) — ChatView's
 	 *  dockReserve state feeds the transcript's spacer from it. */
@@ -2274,11 +2355,18 @@ function DockOverlay({
 
 	// The reserve grows immediately, but never shrinks while a question or
 	// practice problem owns the dock: shrinking flow space could pin a nearby
-	// learner back to the bottom. Composer mode may give space back.
+	// learner back to the bottom. Composer mode may give space back, and so
+	// may a new question: it can replace the last one directly, and a tall
+	// card's leftover space would push the last answer's verdict out of view.
 	const reserveRef = useRef(0);
+	const reserveModeRef = useRef(mode);
+	const modeRef = useRef(mode);
+	modeRef.current = mode;
 	const offer = useCallback((blockH: number) => {
 		const next = blockH + GRADIENT_H;
-		if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
+		const newQuestion = reserveModeRef.current !== modeRef.current && expandedRef.current;
+		if (next <= reserveRef.current + 0.5 && pendingRef.current && !newQuestion) return;
+		reserveModeRef.current = modeRef.current;
 		// Stamp growth at the source, including child-only field resizes, so
 		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
 		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
@@ -2537,10 +2625,23 @@ function DockOverlay({
 							key={mode}
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
+							{pending && expanded && lastAnswer && (
+								<LastAnswerLine
+									answer={lastAnswer}
+									onOpen={() => {
+										// Fold the question first: the verdict sits behind it.
+										setExpanded(false);
+										[...(scrollRef.current?.querySelectorAll('[data-testid="frq-score-card"],[data-testid="verdict"]') ?? [])]
+											.at(-1)
+											?.scrollIntoView({ block: "start" });
+									}}
+								/>
+							)}
 							{pending ? (
 								<QuestionDock
 									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall" | "check_point" | "ap_mcq" | "ap_frq" | "ap_frq_gen"}
 									toolCallId={pending.toolCallId}
+									questionKey={pending.key}
 									input={pending.input as never}
 									apCourseId={apCourseId}
 									chatId={chatId}
@@ -2554,6 +2655,8 @@ function DockOverlay({
 									onEscape={dictationCancel}
 									dictationClaim={!revealPending}
 									compactionRunning={compactionRunning}
+									answerHeld={answerHeld}
+									writtenAhead={isWrittenAheadKey(pending.key)}
 									onSkip={onSkip}
 								/>
 							) : practice ? (

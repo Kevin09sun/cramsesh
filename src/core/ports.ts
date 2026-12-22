@@ -33,6 +33,13 @@ import type { ApLearnScope, ApSitting } from "./ap.ts";
 
 // ─── ChatStore — the session record's home (data/chats) ─────────────────────
 
+/** The money side of a session record (ChatStore.chatUsage). */
+export interface ChatUsageLog {
+	readonly title: string;
+	readonly turns: readonly TurnUsage[];
+	readonly extractions: readonly ExtractionRunUsage[];
+}
+
 export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" | "testprep" | "ap" marks a
@@ -51,6 +58,10 @@ export interface ChatStore {
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
 	listChats(): ChatSummary[];
+	/** A session's title and usage logs without its messages, or null if
+	 *  unknown. Remembered between calls, so cheap to ask for every session;
+	 *  shared, so read-only. */
+	chatUsage(id: string): ChatUsageLog | null;
 	/** Persist the full native message list (the record IS the agent
 	 * state — Wave B, owner-approved 2026-09-26). */
 	saveMessages(id: string, messages: LhMessage[]): void;
@@ -183,7 +194,8 @@ export interface JobStore {
 	listJobs(chatId: string): JobRecord[];
 	/** Every job record in one read, grouped by chatId (each group newest
 	 *  activity first, same order as listJobs). For callers that need many
-	 *  chats at once — the sessions list — so the jobs dir is read once. */
+	 *  chats at once — the sessions list — so the jobs dir is read once.
+	 *  Records are remembered between calls and shared: read-only. */
 	listJobsByChat(): Map<string, JobRecord[]>;
 	/** The job fulfilling a given tool part, if any (spawn-hook dedup). */
 	findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | null;

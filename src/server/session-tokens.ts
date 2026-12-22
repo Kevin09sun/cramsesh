@@ -6,6 +6,6 @@ import { stores } from "./stores.ts";
  *  `jobs` lets a caller pass the already-read job list (the sessions list
  *  reads the whole jobs dir once); omitted, this chat's jobs are read here. */
 export function chatTokens(chatId: string, jobs?: readonly Pick<JobRecord, "usage">[]): TokenTotals | null {
-	const chat = stores.chatStore.getChat(chatId);
-	return chat ? sessionTokens(chat, jobs ?? stores.jobStore.listJobs(chatId)) : null;
+	const usage = stores.chatStore.chatUsage(chatId);
+	return usage ? sessionTokens(usage, jobs ?? stores.jobStore.listJobs(chatId)) : null;
 }

@@ -600,6 +600,7 @@ export async function handleChatInput(
 							record: (courseId, attempt, topics) =>
 								stores.apCourseStore.recordRealAttempt(courseId, attempt, topics),
 						},
+						record: () => stores.chatStore.getChat(chatId)?.messages ?? [],
 						// Derived from THIS turn's message list — the write-ahead
 						// record plus the answer that re-enters this turn.
 						answeredFrq: (questionId) => answeredFrqFrom(agentMessages, questionId),
@@ -638,6 +639,7 @@ export async function handleChatInput(
 						// The record guard above refuses a testprep turn without a testId.
 						testId: record.testId!,
 						tests: stores.testStore,
+						record: () => stores.chatStore.getChat(chatId)?.messages ?? [],
 						// The rarely-needed set, wired exactly like practice's: the
 						// research + pdf jobs. Outlines and slides are usually PDFs,
 						// so the pdf job is load-bearing for scoping a test.

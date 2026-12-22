@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { ArtifactPartProps } from "@/src/core";
+import { TRACE_TOOLS, type ArtifactPartProps } from "@/src/core";
 import { DemoCard } from "@/components/artifacts/demo-card";
 import { ApIndexJobCard, SweepMaterialsJobCard } from "@/components/artifacts/dispatch-card";
 import { BrowseJobCard, JobCard, PdfJobCard } from "@/components/artifacts/job-card";
@@ -9,6 +9,7 @@ import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
 import { PlanReviewCard } from "@/components/test-prep/plan-review-card";
+import { VerdictCard } from "@/components/test-prep/verdict-card";
 import { UnitsReviewCard } from "@/components/ap/units-review-card";
 import { FrqScoreCard } from "@/components/ap/frq-score-card";
 
@@ -39,62 +40,43 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// The probe conclusion: the assessment belongs to the learner as much as
 	// to the transcript (docs/archive/probe-teach-split.md §2). Plain v1 card.
 	probe_done: ProbeDoneCard,
-	// The learner-filesystem set (sources v1): one quiet expandable
-	// tool-call card each — collapsed one-liner (tool name + headline
-	// argument), full input/output on expand.
-	read: ToolCallCard,
-	ls: ToolCallCard,
-	find: ToolCallCard,
-	grep: ToolCallCard,
+	// Trace-only tools (file reads, graph lookups, web lookups, progress
+	// reviews, paper tools): one quiet expandable card each — collapsed
+	// one-liner (tool name + headline argument), full input/output on expand.
+	// The list lives in core because the record leaves their long outputs on
+	// the server until the card opens.
+	...Object.fromEntries(TRACE_TOOLS.map((tool) => [tool, ToolCallCard])),
 	// The practice pair (2026-10-04): the pose renders the statement ONLY
 	// (the commitment lives in the call's arguments and never renders);
 	// the conclusion carries the outcome + verdict + the reveal.
 	problem: ProblemCard,
 	conclude: ConcludeCard,
-	// The prober's graph tools (wave 7): same quiet expandable card —
-	// collapsed one-liner (tool name + the session id for
-	// list_propositions), the tool's own compact row-per-line output
-	// (name / level / date) verbatim on expand, exactly the read/ls
-	// discipline (their results are pre-formatted strings too).
-	list_sessions: ToolCallCard,
-	list_propositions: ToolCallCard,
-	// The conversation tutors' web lookups (2026-11-12): the same quiet
-	// expandable card — the query / URL headlines the collapsed line.
-	web_search: ToolCallCard,
-	web_fetch: ToolCallCard,
 	// Test prep (2026-11-10): the proposed plan is the one artifact the
-	// learner acts on — it edits and confirms it inline. The rest of the
-	// toolset is trace-only, in the quiet expanded-card register.
+	// learner acts on — it edits and confirms it inline.
 	propose_plan: PlanReviewCard,
-	test_progress: ToolCallCard,
-	record_result: ToolCallCard,
+	// The ✓ or explanation for each answer. A Learn session linked to an AP
+	// course records without one and keeps the trace card.
+	record_result: VerdictCard,
+	ap_record_result: VerdictCard,
 	// The material sweep (2026-11-20): the ack drives the same live dispatch
 	// card as pdf/research; the plan summary arrives via the steer.
 	sweep_materials: SweepMaterialsJobCard,
 	// AP prep (2026-11-13): the units-and-topics proposal is the course's
-	// plan-review artifact (the same card, AP words and endpoints). Every
-	// other AP tool is trace-only in the quiet expanded-card register. The
-	// MCQ card is deliberately NOT here: ap_mcq renders through the
-	// question dock so no raw tool input reaches the transcript.
+	// plan-review artifact (the same card, AP words and endpoints). The
+	// question tool is deliberately NOT here: ap_question renders through
+	// the question dock so no raw tool input reaches the transcript.
 	propose_units: UnitsReviewCard,
-	ap_progress: ToolCallCard,
-	ap_record_result: ToolCallCard,
-	ap_save_document: ToolCallCard,
 	ap_index_papers: ApIndexJobCard,
-	ap_retag_part: ToolCallCard,
-	pdf_info: ToolCallCard,
-	pdf_extract: ToolCallCard,
-	pdf_search: ToolCallCard,
 	// AP prep stage 2 (2026-11-14): the ONE verdict surface for a released
 	// free-response answer — it renders from ap_record_frq's result details
-	// only. ap_frq renders through the question dock; ap_rubric and
+	// only. The question renders through the question dock; ap_rubric and
 	// ap_view_photo stay UNREGISTERED on purpose, so neither prints its raw
 	// input or output (the rubric and the learner's photo never reach the
 	// transcript).
 	ap_record_frq: FrqScoreCard,
 	// AP prep stage 3 (2026-11-15): a generated question is graded by the same
-	// card, which renders from ap_record_gen's result details only. ap_frq_gen
-	// renders through the question dock; ap_view_figure stays UNREGISTERED on
+	// card, which renders from ap_record_gen's result details only.
+	// The question renders through the question dock; ap_view_figure stays UNREGISTERED on
 	// purpose, so neither prints its raw input or output (the committed rubric
 	// points and the viewed figure never reach the transcript).
 	ap_record_gen: FrqScoreCard,

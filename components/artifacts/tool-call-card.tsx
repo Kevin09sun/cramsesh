@@ -1,7 +1,9 @@
 "use client";
 
+import { useContext, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { ArtifactPartProps } from "@/src/core";
+import { ChatActionsContext } from "@/components/chat";
+import { deferredOutputId, type ArtifactPartProps } from "@/src/core";
 
 /**
  * The generic tool-call card (sources v1, 2026-09-19): a quiet, collapsed
@@ -84,13 +86,35 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 	const p = part as ToolCallPart;
 	const tool = p.type.replace(/^tool-/, "");
 	const arg = headlineArg(tool, p.input);
-	const out = outputText(p.output);
+	// A long output stays on the server until the card is opened.
+	const chatId = useContext(ChatActionsContext)?.chatId;
+	const deferred = deferredOutputId(p.output);
+	const [fetched, setFetched] = useState<{ output?: unknown; failed?: boolean } | null>(null);
+	const loadOutput = async () => {
+		if (deferred === null || chatId === undefined || (fetched !== null && !fetched.failed)) return;
+		setFetched({});
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/output/${encodeURIComponent(deferred)}`);
+			if (!res.ok) throw new Error(String(res.status));
+			setFetched({ output: ((await res.json()) as { output: unknown }).output });
+		} catch {
+			setFetched({ failed: true });
+		}
+	};
+	const out = deferred === null
+		? outputText(p.output)
+		: fetched?.failed
+			? "Could not load this. Close and open it to try again."
+			: fetched && "output" in fetched ? outputText(fetched.output) : "Loading…";
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
 	return (
 		<details
 			data-testid="tool-call-card"
 			data-tool={tool}
 			className="group my-1 w-full max-w-2xl select-none"
+			onToggle={(e) => {
+				if (e.currentTarget.open) void loadOutput();
+			}}
 		>
 			<summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
 				<span className={`font-medium ${failed ? "text-red-500" : ""}`}>

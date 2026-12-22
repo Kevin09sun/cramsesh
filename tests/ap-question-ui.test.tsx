@@ -50,6 +50,7 @@ function renderDock(initialDraft?: QuestionFormDraft) {
 		<QuestionDock
 			toolName="ap_mcq"
 			toolCallId="ap1"
+			questionKey="ap1"
 			input={apMcqInput as never}
 			expanded={true}
 			onExpand={() => {}}
@@ -90,11 +91,32 @@ describe("AP: the live ap_mcq dock", () => {
 		assert.ok(!html.includes('data-testid="confidence-track"'), "no confidence rail on an AP question");
 	});
 
+	it("keeps the options where they are when the call that shows a waiting question lands", () => {
+		const order = (toolCallId: string, questionKey: string) => {
+			const html = renderToStaticMarkup(
+				<QuestionDock
+					toolName="ap_mcq"
+					toolCallId={toolCallId}
+					questionKey={questionKey}
+					input={apMcqInput as never}
+					expanded={true}
+					onExpand={() => {}}
+					onSubmit={() => {}}
+				/>,
+			);
+			return apMcqInput.options.map((option) => html.indexOf(option.label));
+		};
+		const calls = Array.from({ length: 12 }, (_, i) => `call_${i}`);
+		for (const id of calls) assert.deepEqual(order(id, "next:c1"), order("c1", "next:c1"));
+		assert.ok(new Set(calls.map((id) => order(id, id).join())).size > 1, "the order still varies between questions");
+	});
+
 	it("labels the collapsed bar AP, generated", () => {
 		const html = renderToStaticMarkup(
 			<QuestionDock
 				toolName="ap_mcq"
 				toolCallId="ap1"
+				questionKey="ap1"
 				input={apMcqInput as never}
 				expanded={false}
 				onExpand={() => {}}

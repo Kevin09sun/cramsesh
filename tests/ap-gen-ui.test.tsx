@@ -168,6 +168,7 @@ describe("AP: the live ap_frq_gen form", () => {
 			<QuestionDock
 				toolName="ap_frq_gen"
 				toolCallId="gen1"
+				questionKey="gen1"
 				input={generatedInput as never}
 				chatId="chat1"
 				expanded={true}
@@ -189,6 +190,7 @@ describe("AP: the live ap_frq_gen form", () => {
 			<QuestionDock
 				toolName="ap_frq_gen"
 				toolCallId="gen1"
+				questionKey="gen1"
 				input={generatedInput as never}
 				chatId="chat1"
 				expanded={false}
@@ -278,6 +280,7 @@ describe("AP: ap_mcq with a figure", () => {
 			<QuestionDock
 				toolName="ap_mcq"
 				toolCallId="ap1"
+				questionKey="ap1"
 				input={{ ...apMcqInput, figure: "fig_1" } as never}
 				chatId="chat1"
 				expanded={true}
@@ -314,6 +317,7 @@ describe("AP: ap_mcq with a figure", () => {
 				<QuestionDock
 					toolName="ap_mcq"
 					toolCallId="ap1"
+					questionKey="ap1"
 					input={apMcqInput as never}
 					expanded={true}
 					onExpand={() => {}}

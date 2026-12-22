@@ -119,7 +119,7 @@ async function mount(
 	let current = initial;
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-		if (url === "/api/chats/chat_1") return Response.json({ id: "chat_1", testId: initial.id });
+		if (url === "/api/chats/chat_1?messages=none") return Response.json({ id: "chat_1", testId: initial.id });
 		if (url === `/api/tests/${initial.id}/plan` && (init?.method ?? "GET") === "GET") {
 			planGets++;
 			return Response.json(current);
@@ -623,7 +623,7 @@ async function mountSweep(
 	];
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-		if (url === "/api/chats/chat_1") return Response.json({ id: "chat_1", testId: initial.id });
+		if (url === "/api/chats/chat_1?messages=none") return Response.json({ id: "chat_1", testId: initial.id });
 		if (url === `/api/tests/${initial.id}/plan` && (init?.method ?? "GET") === "GET") {
 			return Response.json(initial);
 		}

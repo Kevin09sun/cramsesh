@@ -51,10 +51,17 @@ describe("testprep prompt composition", () => {
 		const prompt = composeInstructions("testprep");
 		assert.ok(
 			prompt.includes(
-				"The learner's answer arrives as the result of your `check_point` call; grade it in that turn (`record_result`, then ✓ or explanation + fresh question) — never re-pose the same question or treat it as unanswered.",
+				"Grade it in that turn, in ONE reply: `record_result`, then `check_point`, and no other text — never re-pose the same question or treat it as unanswered.",
 			),
 			"missing the check_point answer-arrival doctrine",
 		);
+	});
+
+	it("keeps one question written ahead, with a missed item back one question later", () => {
+		const doctrine = promptText("testprep/10-doctrine.md");
+		assert.ok(doctrine.includes("The first `check_point` of a sitting carries both `ask` and `next`."));
+		assert.ok(doctrine.includes("A missed item goes into `next` at once, so it comes back one question later."));
+		assert.doesNotMatch(doctrine, /`details` field/, "the explanation belongs to the answer's result, never to the next question");
 	});
 
 	it("tells the agent a skipped check_point is not an answer to grade", () => {

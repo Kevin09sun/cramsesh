@@ -31,7 +31,7 @@ for (const reusedId of [false, true]) {
 		const render = async (messages: LhMessage[]) => {
 			const pending = pendingQuestionOf(messages)!;
 			await act(async () => root.render(<QuestionDock key={`question:${pending.key}`}
-				toolName="quiz" toolCallId={pending.toolCallId} input={pending.input as QuizToolInput}
+				toolName="quiz" toolCallId={pending.toolCallId} questionKey={pending.toolCallId} input={pending.input as QuizToolInput}
 				expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />));
 		};
 		try {
@@ -61,7 +61,7 @@ test("live question validation → turn_end placeholder → canonical sync keeps
 		const state = model.getState();
 		const pending = findPendingToolCall(state.messages, pendingQuestionOf(state.nativeMessages));
 		root.render(pending ? <QuestionDock key={`question:${pending.key}`}
-			toolName="quiz" toolCallId={pending.toolCallId} input={pending.input as QuizToolInput}
+			toolName="quiz" toolCallId={pending.toolCallId} questionKey={pending.toolCallId} input={pending.input as QuizToolInput}
 			expanded onExpand={() => {}} onSubmit={answer => { submitted = answer; }} dictationClaim={false} /> : null);
 	};
 	model.onChange = render;
@@ -116,7 +116,7 @@ test("saving a unique live question preserves its mounted form and selection", a
 	const render = async (messages: LhMessage[]) => {
 		const pending = pendingQuestionOf(messages)!;
 		await act(async () => root.render(<QuestionDock key={`question:${pending.key}`}
-			toolName="quiz" toolCallId={pending.toolCallId} input={pending.input as QuizToolInput}
+			toolName="quiz" toolCallId={pending.toolCallId} questionKey={pending.toolCallId} input={pending.input as QuizToolInput}
 			expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />));
 	};
 	try {

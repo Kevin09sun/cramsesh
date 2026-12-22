@@ -1,13 +1,15 @@
 "use client";
 
+import { MessageResponse } from "@/components/ai-elements/message";
 import type { ArtifactPartProps } from "@/src/core";
 
 /**
  * The free-response score card (AP prep stage 2, Task 11): the ONE verdict
- * surface for a released question, rendered from `ap_record_frq`'s result
+ * surface for a free-response question, rendered from the recorded result's
  * details and from nothing else. The header names the question and the score;
  * each row carries a part's points, its topic (when the part is tagged) and
- * the outcome word. The tutor's reply explains the score — the card does not.
+ * the outcome word. Under them, what the tutor read from any photos and why
+ * points were lost.
  *
  * A refused call returns the invalid-input details (`{ tool, problems }`), and
  * an unfinished part has no details yet; anything that does not satisfy the
@@ -31,6 +33,10 @@ export interface FrqScoreDetails {
 	earned: number;
 	total: number;
 	parts: FrqScorePartDetails[];
+	/** What the tutor read from the learner's photos. */
+	photoReading?: string;
+	/** The correct answers and why points were lost. */
+	explanation?: string;
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -94,6 +100,17 @@ export function FrqScoreCard({ part }: ArtifactPartProps) {
 					</li>
 				))}
 			</ul>
+			{details.photoReading && (
+				<div data-testid="score-photo-reading" className="mt-3 text-sm">
+					<div className="mb-1 text-xs font-medium text-muted-foreground">What I read from your photos</div>
+					<MessageResponse>{details.photoReading}</MessageResponse>
+				</div>
+			)}
+			{details.explanation && (
+				<div data-testid="score-explanation" className="mt-3 text-sm">
+					<MessageResponse>{details.explanation}</MessageResponse>
+				</div>
+			)}
 		</div>
 	);
 }

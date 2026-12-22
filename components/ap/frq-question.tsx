@@ -241,9 +241,14 @@ interface FrqSheetFormProps {
 	onEscape?: () => void;
 	dictationClaim?: boolean;
 	compactionRunning?: boolean;
+	/** The answer is in and goes out once the last one is graded. */
+	answerHeld?: boolean;
 }
 
 export interface FrqQuestionFormProps extends FrqSheetFormProps {
+	/** Came up while the last answer was being graded: it stays in the dock,
+	 *  because the full screen would hide that answer's score. */
+	writtenAhead?: boolean;
 	apCourseId?: string;
 	question: ApFrqQuestionView;
 	details?: string;
@@ -275,6 +280,8 @@ interface FrqSheetProps extends FrqSheetFormProps {
 	/** True for a released question: its paper pages and answer boxes can open
 	 *  as a full-screen two-pane workspace (issue #7 — pages left, boxes right). */
 	expandable?: boolean;
+	/** False keeps the workspace closed until the learner opens it. */
+	opensExpanded?: boolean;
 	buildRequest: (answers: { parts: Record<string, string>; photos: string[]; dontKnow: boolean }) => AnswerRequest;
 	toolName: "ap_frq" | "ap_frq_gen";
 }
@@ -290,6 +297,7 @@ function FrqSheet({
 	intro,
 	present,
 	expandable = false,
+	opensExpanded = true,
 	absent,
 	buildRequest,
 	toolName,
@@ -299,6 +307,7 @@ function FrqSheet({
 	onEscape,
 	dictationClaim = true,
 	compactionRunning = false,
+	answerHeld = false,
 }: FrqSheetProps) {
 	const [texts, setTexts] = useState<Record<string, string>>(() => readFrqDraft(initialDraft).parts);
 	const [photos, setPhotos] = useState<string[]>(() => readFrqDraft(initialDraft).photos);
@@ -320,8 +329,8 @@ function FrqSheet({
 	useEffect(() => {
 		// A new question (its title) reopens the workspace; closing it keeps it
 		// closed for the question on screen.
-		if (expandable && present) setStage(true);
-	}, [expandable, present, title]);
+		if (expandable && present && opensExpanded) setStage(true);
+	}, [expandable, present, opensExpanded, title]);
 	useEffect(() => {
 		if (!stage) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -391,6 +400,7 @@ function FrqSheet({
 	const canSubmit =
 		present &&
 		!compactionRunning &&
+		!answerHeld &&
 		(dontKnow || photos.length > 0 || parts.some((part) => (texts[part.label] ?? "").trim().length > 0));
 
 	const attachPhoto = async () => {
@@ -439,7 +449,7 @@ function FrqSheet({
 	};
 
 	const doSubmit = () => {
-		if (!present || compactionRunning) return;
+		if (!present || compactionRunning || answerHeld) return;
 		const attached = [...photosRef.current];
 		const req = buildRequest({
 			parts: textsRef.current,
@@ -463,7 +473,7 @@ function FrqSheet({
 	};
 
 	const answerSheet = (
-		<>
+		<div inert={answerHeld}>
 			{parts.map((part, index) => (
 				<div key={part.label} className="mb-3">
 					<div className="mb-1 flex items-baseline gap-2">
@@ -560,7 +570,7 @@ function FrqSheet({
 					</p>
 				)}
 			</div>
-		</>
+		</div>
 	);
 
 	const actions = (
@@ -575,6 +585,7 @@ function FrqSheet({
 				<button
 					type="button"
 					onClick={() => toggleDontKnow()}
+					disabled={answerHeld}
 					aria-pressed={dontKnow}
 					className={cn(
 						"flex items-start gap-3 rounded-lg border border-dashed px-3 py-2 text-left text-sm outline-none transition-colors",
@@ -591,13 +602,16 @@ function FrqSheet({
 					</span>
 					<span>I don't know</span>
 				</button>
-				<div className="flex items-center justify-end">
+				<div className="flex items-center justify-between gap-2">
+					{answerHeld && (
+						<span className="min-w-0 truncate pl-1.5 text-xs text-muted-foreground">checking your last answer first…</span>
+					)}
 					<Button
 						type="submit"
 						disabled={!canSubmit}
 						className="ml-auto h-9 rounded-md px-3.5 text-sm font-medium"
 					>
-						Submit answer
+						{answerHeld ? "Submitting…" : "Submit answer"}
 					</Button>
 				</div>
 			</div>
@@ -688,7 +702,7 @@ function FrqSheet({
 }
 
 /** The form body — exported so the render tests can pose a loaded question. */
-export function FrqQuestionForm({ apCourseId, question, details, ...form }: FrqQuestionFormProps) {
+export function FrqQuestionForm({ apCourseId, question, details, writtenAhead = false, ...form }: FrqQuestionFormProps) {
 	return (
 		<FrqSheet
 			header="AP, released"
@@ -706,6 +720,7 @@ export function FrqQuestionForm({ apCourseId, question, details, ...form }: FrqQ
 			}
 			present={question.present}
 			expandable
+			opensExpanded={!writtenAhead}
 			absent={
 				<div className="mb-3 rounded-lg border border-dashed bg-muted/40 p-3 text-sm">
 					This paper is not on this computer. Download it from the course page.{" "}

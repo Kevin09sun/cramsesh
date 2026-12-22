@@ -22,6 +22,8 @@ import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+
+import { asking } from "./helpers/ap-asking.ts";
 import { createFauxCore } from "@earendil-works/pi-ai";
 
 import type { ApCourseRecord, ApSitting } from "../src/core/ap.ts";
@@ -193,6 +195,7 @@ function ctxOf(
 		skippedFrq: () => false,
 		generatedFrqs: [],
 		figures,
+		record: () => [],
 		viewedFigures: options.viewed ?? new Set<string>(),
 	};
 }
@@ -237,7 +240,7 @@ describe("apTools and the drawing tool", () => {
 
 		const off = apTools({ ...ctx, jobs: JOBS }, { visual: false });
 		assert.equal(off.visual, undefined, "the Settings switch removes the drawing tool");
-		assert.ok(off.ap_mcq, "the rest of the registry is untouched");
+		assert.ok(off.ap_question, "the rest of the registry is untouched");
 	});
 
 	it("registers ap_view_figure in the AP registry", () => {
@@ -324,7 +327,7 @@ describe("ap_view_figure", () => {
 		assert.equal((looked.content[0] as { text: string }).text, "the drawing could not be rasterised");
 		assert.equal(looked.content.length, 1, "no image part");
 
-		const question = await tools.ap_mcq!.execute("call_q", { ...MCQ_INPUT, figure: "fig_ready" } as never);
+		const question = await asking(tools, "mcq").execute("call_q", { ...MCQ_INPUT, figure: "fig_ready" } as never);
 		assert.equal(question.isError, true, "the failed look did not mark the figure viewed");
 		assert.deepEqual(problemsOf(question as { details: unknown }), [
 			"look at figure fig_ready with ap_view_figure before using it",
@@ -337,7 +340,7 @@ describe("ap_view_figure", () => {
 describe("ap_mcq with a figure", () => {
 	it("REFUSES an id that is not a drawing of this session", async () => {
 		const { figures } = fakeFigures({});
-		const result = await apTools(ctxOf(figures)).ap_mcq!.execute("call_q", {
+		const result = await asking(apTools(ctxOf(figures)), "mcq").execute("call_q", {
 			...MCQ_INPUT,
 			figure: "fig_other",
 		} as never);
@@ -349,7 +352,7 @@ describe("ap_mcq with a figure", () => {
 
 	it("REFUSES a drawing that is not finished yet, telling the tutor to ask a question without one", async () => {
 		const { figures } = fakeFigures({ fig_pending: "pending" });
-		const result = await apTools(ctxOf(figures)).ap_mcq!.execute("call_q", {
+		const result = await asking(apTools(ctxOf(figures)), "mcq").execute("call_q", {
 			...MCQ_INPUT,
 			figure: "fig_pending",
 		} as never);
@@ -361,7 +364,7 @@ describe("ap_mcq with a figure", () => {
 
 	it("REFUSES a drawing that could not be drawn", async () => {
 		const { figures } = fakeFigures({ fig_failed: "failed" });
-		const result = await apTools(ctxOf(figures)).ap_mcq!.execute("call_q", {
+		const result = await asking(apTools(ctxOf(figures)), "mcq").execute("call_q", {
 			...MCQ_INPUT,
 			figure: "fig_failed",
 		} as never);
@@ -371,7 +374,7 @@ describe("ap_mcq with a figure", () => {
 
 	it("REFUSES a ready figure the tutor has not looked at", async () => {
 		const { figures } = fakeFigures({ fig_ready: "ready" });
-		const result = await apTools(ctxOf(figures)).ap_mcq!.execute("call_q", {
+		const result = await asking(apTools(ctxOf(figures)), "mcq").execute("call_q", {
 			...MCQ_INPUT,
 			figure: "fig_ready",
 		} as never);
@@ -383,7 +386,7 @@ describe("ap_mcq with a figure", () => {
 
 	it("accepts a figure viewed earlier in this chat's saved record", async () => {
 		const { figures } = fakeFigures({ fig_ready: "ready" });
-		const result = await apTools(ctxOf(figures, { viewed: new Set(["fig_ready"]) })).ap_mcq!.execute("call_q", {
+		const result = await asking(apTools(ctxOf(figures, { viewed: new Set(["fig_ready"]) })), "mcq").execute("call_q", {
 			...MCQ_INPUT,
 			figure: "fig_ready",
 		} as never);
@@ -398,23 +401,13 @@ describe("ap_mcq with a figure", () => {
 		const looked = await tools.ap_view_figure!.execute("call_v", { figure: "fig_ready" } as never);
 		assert.equal(looked.isError, undefined);
 
-		const result = await tools.ap_mcq!.execute("call_q", { ...MCQ_INPUT, figure: "fig_ready" } as never);
+		const result = await asking(tools, "mcq").execute("call_q", { ...MCQ_INPUT, figure: "fig_ready" } as never);
 		assert.equal(result.isError, undefined, "the look happened this turn, before the saved record knows");
-	});
-
-	it("runs the post-miss diagnosis gate before the figure checks", async () => {
-		// The post-miss diagnosis gate runs before the figure state gate.
-		const { figures } = fakeFigures({});
-		const result = await apTools(
-			ctxOf(figures, { course: withLastAttempt("wrong", "chat_now") }),
-		).ap_mcq!.execute("call_q", { ...MCQ_INPUT, figure: "fig_other" } as never);
-		assert.equal(result.isError, true);
-		assert.match(problemsOf(result as { details: unknown })[0]!, /after a miss/);
 	});
 
 	it("without a figure behaves exactly as before and consults no figure", async () => {
 		const scripted = fakeFigures({});
-		const result = await apTools(ctxOf(scripted.figures)).ap_mcq!.execute("call_q", MCQ_INPUT as never);
+		const result = await asking(apTools(ctxOf(scripted.figures)), "mcq").execute("call_q", MCQ_INPUT as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.details, null);
 		assert.deepEqual(scripted.stateCalls, [], "no figure → no figure lookup");

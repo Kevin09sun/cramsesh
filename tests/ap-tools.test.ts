@@ -15,6 +15,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+
+import { asking } from "./helpers/ap-asking.ts";
 import { createFauxCore } from "@earendil-works/pi-ai";
 
 import { applyPointResult, mergePlan } from "../src/core/test-prep.ts";
@@ -227,6 +229,7 @@ function ctxOf(
 	return {
 		chatId: "chat_now",
 		courseId: "ap_course_1",
+		record: () => [],
 		courses,
 		papers,
 		// Stage 2 seams: an empty index, no recorded attempts and no answers.
@@ -349,9 +352,7 @@ describe("apTools registry", () => {
 			"pdf_search",
 			"propose_units",
 			"ap_progress",
-			"ap_mcq",
-			"ap_frq",
-			"ap_frq_gen",
+			"ap_question",
 			"ap_rubric",
 			"ap_view_photo",
 			"ap_view_figure",
@@ -1062,7 +1063,7 @@ describe("ap_mcq", () => {
 		const fake = fakeCourses(courseOf());
 		fake.courses.get = () => null;
 		const papers = fakePapers();
-		const tool = apTools(ctxOf(fake.courses, papers.papers, WEAK)).ap_mcq!;
+		const tool = asking(apTools(ctxOf(fake.courses, papers.papers, WEAK)), "mcq");
 		const result = await tool.execute("call_q", MCQ_INPUT as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /not found/i);
@@ -1072,7 +1073,7 @@ describe("ap_mcq", () => {
 	it("REFUSES before the unit and topic list is confirmed", async () => {
 		const fake = fakeCourses(courseOf({ planConfirmed: false }));
 		const papers = fakePapers();
-		const tool = apTools(ctxOf(fake.courses, papers.papers, WEAK)).ap_mcq!;
+		const tool = asking(apTools(ctxOf(fake.courses, papers.papers, WEAK)), "mcq");
 		const result = await tool.execute("call_q", MCQ_INPUT as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /not confirmed/i);
@@ -1082,7 +1083,7 @@ describe("ap_mcq", () => {
 	it("REFUSES in the setup session", async () => {
 		const fake = fakeCourses(courseOf());
 		const papers = fakePapers();
-		const tool = apTools(ctxOf(fake.courses, papers.papers)).ap_mcq!;
+		const tool = asking(apTools(ctxOf(fake.courses, papers.papers)), "mcq");
 		const result = await tool.execute("call_q", MCQ_INPUT as never);
 		assert.equal(result.isError, true);
 		assert.equal(
@@ -1095,7 +1096,7 @@ describe("ap_mcq", () => {
 	it("REFUSES a topic id not in the confirmed list", async () => {
 		const fake = fakeCourses(courseOf());
 		const papers = fakePapers();
-		const tool = apTools(ctxOf(fake.courses, papers.papers, WEAK)).ap_mcq!;
+		const tool = asking(apTools(ctxOf(fake.courses, papers.papers, WEAK)), "mcq");
 		const result = await tool.execute("call_q", { ...MCQ_INPUT, topicId: "t_ghost" } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /not in the confirmed list/);
@@ -1106,7 +1107,7 @@ describe("ap_mcq", () => {
 		const fake = fakeCourses(courseOf());
 		const papers = fakePapers();
 		const sitting: ApSitting = { scope: { type: "unit", unitId: "unit_limits" }, kind: "mcq" };
-		const tool = apTools(ctxOf(fake.courses, papers.papers, sitting)).ap_mcq!;
+		const tool = asking(apTools(ctxOf(fake.courses, papers.papers, sitting)), "mcq");
 		const result = await tool.execute("call_q", { ...MCQ_INPUT, topicId: "t_gap" } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /outside this sitting's scope/);
@@ -1116,44 +1117,23 @@ describe("ap_mcq", () => {
 	it("REFUSES an authoring-invalid question", async () => {
 		const fake = fakeCourses(courseOf());
 		const papers = fakePapers();
-		const tool = apTools(ctxOf(fake.courses, papers.papers, WEAK)).ap_mcq!;
+		const tool = asking(apTools(ctxOf(fake.courses, papers.papers, WEAK)), "mcq");
 		const result = await tool.execute("call_q", { ...MCQ_INPUT, options: MCQ_INPUT.options.slice(0, 3) } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /exactly four options/);
 		assertNoMutation(fake.calls);
 	});
 
-	it("REFUSES a fresh question after a miss this sitting without details", async () => {
-		for (const result of ["wrong", "dontKnow"] as const) {
-			const fake = fakeCourses(withLastAttempt(result, "chat_now"));
-			const papers = fakePapers();
-			const tool = apTools(ctxOf(fake.courses, papers.papers, WEAK)).ap_mcq!;
-			const refused = await tool.execute("call_q", MCQ_INPUT as never);
-			assert.equal(refused.isError, true);
-			assert.match((refused.details as { problems: string[] }).problems[0]!, /after a miss, put the short explanation/i);
-			assertNoMutation(fake.calls);
-		}
-	});
-
 	it("poses the pending question and ends the turn exactly like recall", async () => {
 		const fake = fakeCourses(courseOf());
 		const papers = fakePapers();
-		const tool = apTools(ctxOf(fake.courses, papers.papers, WEAK)).ap_mcq!;
+		const tool = asking(apTools(ctxOf(fake.courses, papers.papers, WEAK)), "mcq");
 		const result = await tool.execute("call_q", { ...MCQ_INPUT, details: "Factor first." } as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
 		assert.match((result.content[0] as { text: string }).text, /Question posed/);
 		assert.equal(tool.executionMode, "sequential");
 		assertNoMutation(fake.calls);
-	});
-
-	it("accepts the fresh question when details carries the post-miss diagnosis", async () => {
-		const fake = fakeCourses(withLastAttempt("wrong", "chat_now"));
-		const papers = fakePapers();
-		const tool = apTools(ctxOf(fake.courses, papers.papers, WEAK)).ap_mcq!;
-		const result = await tool.execute("call_q", { ...MCQ_INPUT, details: "The limit is 2, not 0." } as never);
-		assert.equal(result.isError, undefined);
-		assert.equal(result.terminate, true);
 	});
 });
 
@@ -1196,6 +1176,22 @@ describe("ap_record_result", () => {
 		const text = (result.content[0] as { text: string }).text;
 		assert.match(text, /solid/);
 		assert.match(text, /readiness/i);
+		assert.deepEqual(result.details, { text, result: "correct" }, "the learner sees a ✓ and no explanation");
+	});
+
+	it("REFUSES a miss without the explanation the learner reads, and hands it to them when given", async () => {
+		for (const outcome of ["wrong", "dontKnow"] as const) {
+			const fake = fakeCourses(courseOf());
+			const tool = apTools(ctxOf(fake.courses, fakePapers().papers, WEAK)).ap_record_result!;
+			const refused = await tool.execute("call_r", { topicId: "t_unchecked", result: outcome, explanation: " " } as never);
+			assert.equal(refused.isError, true);
+			assert.match((refused.details as { problems: string[] }).problems[0]!, /in `explanation`/);
+			assert.equal(fake.calls.recordResult.length, 0);
+
+			const told = await tool.execute("call_r", { topicId: "t_unchecked", result: outcome, explanation: "The limit is 2, not 0." } as never);
+			assert.equal((told.details as { explanation?: string }).explanation, "The limit is 2, not 0.");
+			assert.equal(fake.calls.recordResult.length, 1);
+		}
 	});
 });
 
@@ -1300,6 +1296,6 @@ describe("createApAgent", () => {
 		const off = createApAgent(ctx, { engine: fauxEngine(), toolToggles: { web: false } });
 		const offNames = off.state.tools.map((tool) => tool.name);
 		assert.ok(!offNames.includes("web_search") && !offNames.includes("web_fetch"));
-		assert.ok(offNames.includes("ap_mcq"));
+		assert.ok(offNames.includes("ap_question"));
 	});
 });

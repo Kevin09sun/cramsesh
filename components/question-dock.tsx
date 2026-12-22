@@ -74,6 +74,10 @@ import { CONFIDENCE_COLORS, confidenceRailStyle } from "@/components/confidence-
 export interface QuestionDockProps {
 	toolName: "quiz" | "probe" | "ask_user_question" | "explain" | "recall" | "check_point" | "ap_mcq" | "ap_frq" | "ap_frq_gen";
 	toolCallId: string;
+	/** What the option order is drawn from. A question written ahead keeps its
+	 *  key when the call that shows it lands and `toolCallId` changes: its
+	 *  options must not move under the learner's pick. */
+	questionKey: string;
 	input: QuizToolInput | AskToolInput | ExplainToolInput | ApMcqToolInput | ApFrqToolInput | ApFrqGenToolInput;
 	/** The AP course the question belongs to (ap_frq only): the form fetches
 	 *  the released question and its page images through the course's route. */
@@ -121,11 +125,17 @@ export interface QuestionDockProps {
 	 * Absent = no Skip affordance (every other tool and session kind).
 	 */
 	onSkip?: () => Promise<void>;
+	/** The answer is in and goes out once the tutor has finished with the last
+	 *  one (test prep and AP practice show their questions one ahead). */
+	answerHeld?: boolean;
+	/** This question came up while the last answer was still being graded. */
+	writtenAhead?: boolean;
 }
 
 export function QuestionDock({
 	toolName,
 	toolCallId,
+	questionKey,
 	input,
 	apCourseId,
 	chatId,
@@ -140,6 +150,8 @@ export function QuestionDock({
 	dictationClaim = true,
 	compactionRunning = false,
 	onSkip,
+	answerHeld = false,
+	writtenAhead = false,
 }: QuestionDockProps) {
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
@@ -235,6 +247,8 @@ export function QuestionDock({
 						onEscape={onEscape}
 						dictationClaim={dictationClaim}
 						compactionRunning={compactionRunning}
+						answerHeld={answerHeld}
+						writtenAhead={writtenAhead}
 					/>
 				) : toolName === "ap_frq_gen" ? (
 					// A generated question needs no fetch: the call carries the
@@ -250,6 +264,7 @@ export function QuestionDock({
 						onEscape={onEscape}
 						dictationClaim={dictationClaim}
 						compactionRunning={compactionRunning}
+						answerHeld={answerHeld}
 					/>
 				) : canonical === "ask_user_question" && ((parsed as AskToolInput).parts?.length ?? 0) > 0 ? (
 					// Issue #59: a multi-part form. The shared selection/dock
@@ -270,10 +285,11 @@ export function QuestionDock({
 					<QuestionDockForm
 						toolName={toolName}
 						toolCallId={toolCallId}
+						questionKey={questionKey}
 						input={parsed}
 						chatId={chatId}
 						phase={phase}
-						active={expanded}
+						active={expanded && !answerHeld}
 						onSubmit={onSubmit}
 						initialDraft={initialDraft}
 						onSaveDraft={onSaveDraft}
@@ -281,6 +297,7 @@ export function QuestionDock({
 						dictationClaim={dictationClaim}
 						compactionRunning={compactionRunning}
 						onSkip={onSkip}
+						answerHeld={answerHeld}
 					/>
 				)}
 			</div>
@@ -370,6 +387,7 @@ export function QuestionDockBar({
 function QuestionDockForm({
 	toolName,
 	toolCallId,
+	questionKey,
 	input,
 	chatId,
 	phase = "probe",
@@ -381,7 +399,8 @@ function QuestionDockForm({
 	dictationClaim = true,
 	compactionRunning = false,
 	onSkip,
-}: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
+	answerHeld = false,
+}: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal" | "writtenAhead">) {
 	const kind = toolQuestionKind(toolName);
 	// AP multiple choice is quiz-shaped mechanically, but the verdict is the
 	// tutor's (stage 1 global constraint): no confidence slider, and no
@@ -392,7 +411,7 @@ function QuestionDockForm({
 	const apFigure = toolName === "ap_mcq" ? (input as ApMcqToolInput).figure : undefined;
 
 	// Canonical QuestionData, built once per question. Quiz options are
-	// deterministically shuffled (seeded by toolCallId) so position never leaks
+	// deterministically shuffled (seeded by questionKey) so position never leaks
 	// correctness AND server/client render the same order (hydration-safe);
 	// the display order is snapshotted into the answer record at submit time.
 	const qd = useMemo<QuestionData>(() => {
@@ -413,7 +432,7 @@ function QuestionDockForm({
 		const options = normalizeOptions(
 			(quizInput?.options ?? askInput?.options ?? []) as { label: string; value?: string }[],
 		);
-		const ordered = kind === "quiz" && options.length > 0 ? shuffleOptions(options, seededRandom(toolCallId)) : options;
+		const ordered = kind === "quiz" && options.length > 0 ? shuffleOptions(options, seededRandom(questionKey)) : options;
 		const q: QuestionData = {
 			id: toolCallId,
 			kind,
@@ -440,7 +459,7 @@ function QuestionDockForm({
 			q.committedAnswer = explainInput.correctAnswer;
 		}
 		return q;
-	}, [toolCallId, kind, input]);
+	}, [toolCallId, questionKey, kind, input]);
 
 	// The selection state machine lives in question-core (pure, tested):
 	// single-select displaces, multi-select coexists — picking the ask
@@ -517,7 +536,7 @@ function QuestionDockForm({
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
 	const submit = () => {
-		if (!canSubmit || compactionRunning) return;
+		if (!canSubmit || compactionRunning || answerHeld) return;
 		/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while
 		 * a run is live with reasoning still in Deepgram's hands. Stop the
 		 * run, let the last finals land in the target field, and only then
@@ -737,7 +756,7 @@ function QuestionDockForm({
 				)}
 
 				{qd.mode !== "text" && (
-					<div className="flex flex-col gap-2 pb-2" role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
+					<div inert={answerHeld} className="flex flex-col gap-2 pb-2" role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
 						{qd.options.map((opt, i) => {
 							const isSel = sel.selected.has(i);
 							return (
@@ -994,6 +1013,7 @@ function QuestionDockForm({
 			>
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
+					inert={answerHeld}
 					className="rounded-md border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium text-muted-foreground">
@@ -1072,7 +1092,7 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="min-w-0 truncate pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits, ⇧↵ newline"}
+								{compactionRunning ? "compacting session…" : answerHeld ? "checking your last answer first…" : "↵ submits, ⇧↵ newline"}
 						</span>
 						<div className="flex shrink-0 items-center gap-1.5">
 							{canSkip && (
@@ -1091,10 +1111,10 @@ function QuestionDockForm({
 							)}
 							<Button
 								type="submit"
-								disabled={!canSubmit || compactionRunning}
+								disabled={!canSubmit || compactionRunning || answerHeld}
 								className="ml-auto h-9 rounded-md px-3.5 text-sm font-medium"
 							>
-								Submit answer
+								{answerHeld ? "Submitting…" : "Submit answer"}
 							</Button>
 						</div>
 					</div>

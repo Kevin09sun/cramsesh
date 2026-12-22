@@ -18,6 +18,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { asking } from "./helpers/ap-asking.ts";
+
 import { applyPointResult } from "../src/core/test-prep.ts";
 import type { AnswerResult, TestPoint } from "../src/core/test-prep.ts";
 import type { ApCourseRecord, ApSitting } from "../src/core/ap.ts";
@@ -261,6 +263,7 @@ function harness(options: HarnessOptions = {}) {
 	const ctx: ApToolContext = {
 		chatId: "chat_now",
 		courseId: course.id,
+		record: () => [],
 		courses: stores.courses,
 		papers: fakePapers(options.missingPapers ?? []),
 		index,
@@ -364,7 +367,7 @@ describe("generatedFrqsFrom", () => {
 describe("ap_frq_gen", () => {
 	it("REFUSES before the list is confirmed, before the setup-session refusal", async () => {
 		const h = harness({ course: courseOf({ planConfirmed: false }), sitting: MCQ });
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, true);
 		assert.match(problemsOf(result)[0]!, /not confirmed/i);
 		assert.equal(h.attempts.records.length, 0);
@@ -372,7 +375,7 @@ describe("ap_frq_gen", () => {
 
 	it("REFUSES in the setup session", async () => {
 		const h = harness();
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, true);
 		assert.match(problemsOf(result)[0]!, /setup session/);
 		assert.equal(h.attempts.records.length, 0);
@@ -380,7 +383,7 @@ describe("ap_frq_gen", () => {
 
 	it("REFUSES in a multiple-choice sitting", async () => {
 		const h = harness({ sitting: MCQ });
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["this sitting is multiple-choice only"]);
 		assert.equal(h.attempts.records.length, 0);
@@ -400,7 +403,7 @@ describe("ap_frq_gen", () => {
 				},
 			],
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", input as never);
+		const result = await asking(h.tools, "written").execute("call_g", input as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["title must not be blank"]);
 	});
@@ -418,7 +421,7 @@ describe("ap_frq_gen", () => {
 				},
 			],
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", input as never);
+		const result = await asking(h.tools, "written").execute("call_g", input as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ['part "a": unknown topic t_ghost']);
 		assert.equal(h.attempts.records.length, 0);
@@ -437,7 +440,7 @@ describe("ap_frq_gen", () => {
 				},
 			],
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", input as never);
+		const result = await asking(h.tools, "written").execute("call_g", input as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ['part "a": unknown topic ']);
 	});
@@ -455,7 +458,7 @@ describe("ap_frq_gen", () => {
 				},
 			],
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", input as never);
+		const result = await asking(h.tools, "written").execute("call_g", input as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["this question tests nothing in this sitting's scope"]);
 		assert.equal(h.attempts.records.length, 0);
@@ -469,7 +472,7 @@ describe("ap_frq_gen", () => {
 			["ready", "look at figure fig_x with ap_view_figure before using it"],
 		] as const) {
 			const h = harness({ sitting: FRQ, figures: { fig_x: state } });
-			const result = await h.tools.ap_frq_gen!.execute("call_g", { ...genInput(), figure: "fig_x" } as never);
+			const result = await asking(h.tools, "written").execute("call_g", { ...genInput(), figure: "fig_x" } as never);
 			assert.equal(result.isError, true, state);
 			assert.deepEqual(problemsOf(result), [message], state);
 			assert.equal(h.attempts.records.length, 0, state);
@@ -478,31 +481,31 @@ describe("ap_frq_gen", () => {
 
 	it("accepts a figure seen earlier in the saved record and earlier in this turn", async () => {
 		const saved = harness({ sitting: FRQ, figures: { fig_x: "ready" }, viewed: new Set(["fig_x"]) });
-		const fromRecord = await saved.tools.ap_frq_gen!.execute("call_g", { ...genInput(), figure: "fig_x" } as never);
+		const fromRecord = await asking(saved.tools, "written").execute("call_g", { ...genInput(), figure: "fig_x" } as never);
 		assert.equal(fromRecord.isError, undefined);
 
 		const sameTurn = harness({ sitting: FRQ, figures: { fig_x: "ready" } });
 		await sameTurn.tools.ap_view_figure!.execute("call_v", { figure: "fig_x" } as never);
-		const result = await sameTurn.tools.ap_frq_gen!.execute("call_g", { ...genInput(), figure: "fig_x" } as never);
+		const result = await asking(sameTurn.tools, "written").execute("call_g", { ...genInput(), figure: "fig_x" } as never);
 		assert.equal(result.isError, undefined, "the look happened this turn, before the saved record knows");
 	});
 
 	it("REFUSES while an unused released question covers a part's topic", async () => {
 		const h = harness({ sitting: FRQ, index: indexOf(releasedQuestion("2023-1", "t_limits")) });
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), [
-			"a released question covers 1.1 Introducing Calculus: ask 2023-1 with ap_frq first",
+			"a released question covers 1.1 Introducing Calculus: ask 2023-1 as `released` first",
 		]);
 		assert.equal(h.attempts.records.length, 0);
 	});
 
 	it("REFUSES when the covered topic is in a later part", async () => {
 		const h = harness({ sitting: FRQ, index: indexOf(releasedQuestion("2023-1", "t_deriv")) });
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), [
-			"a released question covers 2.1 Definition of the Derivative: ask 2023-1 with ap_frq first",
+			"a released question covers 2.1 Definition of the Derivative: ask 2023-1 as `released` first",
 		]);
 	});
 
@@ -521,7 +524,7 @@ describe("ap_frq_gen", () => {
 			sitting: FRQ,
 			index: indexOf(releasedQuestion("2023-1", "t_limits")),
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, undefined, "a recorded attempt makes the released question used");
 	});
 
@@ -531,7 +534,7 @@ describe("ap_frq_gen", () => {
 			index: indexOf(releasedQuestion("2023-1", "t_limits")),
 			missingPapers: ["frq-2023.pdf"],
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(
 			result.isError,
 			undefined,
@@ -546,7 +549,7 @@ describe("ap_frq_gen", () => {
 			sitting: FRQ,
 			index: indexOf(releasedQuestion("2023-1", "t_limits")),
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, undefined, "a miss this sitting is retried with a written question");
 		assert.equal(result.terminate, true);
 	});
@@ -557,10 +560,10 @@ describe("ap_frq_gen", () => {
 			sitting: FRQ,
 			index: indexOf(releasedQuestion("2023-1", "t_limits")),
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), [
-			"a released question covers 1.1 Introducing Calculus: ask 2023-1 with ap_frq first",
+			"a released question covers 1.1 Introducing Calculus: ask 2023-1 as `released` first",
 		]);
 	});
 
@@ -570,7 +573,7 @@ describe("ap_frq_gen", () => {
 			index: indexOf(releasedQuestion("2023-1", "t_limits")),
 			answeredFrqCount: (questionId) => (questionId === "2023-1" ? 1 : 0),
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, undefined);
 	});
 
@@ -580,7 +583,7 @@ describe("ap_frq_gen", () => {
 			index: indexOf(releasedQuestion("2023-1", "t_limits")),
 			skippedFrq: (questionId) => questionId === "2023-1",
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, undefined, "a skipped released question no longer blocks its topic");
 	});
 
@@ -590,21 +593,21 @@ describe("ap_frq_gen", () => {
 			index: indexOf(releasedQuestion("2023-1", "t_limits"), releasedQuestion("2023-2", "t_limits")),
 			skippedFrq: (questionId) => questionId === "2023-1",
 		});
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), [
-			"a released question covers 1.1 Introducing Calculus: ask 2023-2 with ap_frq first",
+			"a released question covers 1.1 Introducing Calculus: ask 2023-2 as `released` first",
 		]);
 	});
 
 	it("poses the question as a pending question and ends the turn", async () => {
 		const h = harness({ sitting: FRQ });
-		const result = await h.tools.ap_frq_gen!.execute("call_g", genInput() as never);
+		const result = await asking(h.tools, "written").execute("call_g", genInput() as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
 		assert.match((result.content[0] as { text: string }).text, /Question posed/);
 		assert.equal(result.details, null, "no card: nothing reaches the UI");
-		assert.equal(h.tools.ap_frq_gen!.executionMode, "sequential");
+		assert.equal(asking(h.tools, "written").executionMode, "sequential");
 		assert.equal(h.attempts.records.length, 0, "posing records nothing");
 	});
 });
@@ -677,6 +680,7 @@ describe("ap_record_gen", () => {
 				{ label: "a", earned: ["a1"] },
 				{ label: "b", earned: [] },
 			],
+			explanation: "The rate is −3; (b) lost its sign point.",
 		} as never);
 		assert.equal(result.isError, undefined);
 		assert.deepEqual(h.attempts.records[0]!.topics, [
@@ -716,6 +720,7 @@ describe("ap_record_gen", () => {
 				{ label: "a", earned: ["a1"] },
 				{ label: "b", earned: [] },
 			],
+			explanation: "The rate is −3; (b) lost its sign point.",
 		} as never);
 		assert.equal(result.isError, undefined);
 		assert.deepEqual(h.attempts.records[0]!.topics, [{ topicId: "t_limits", result: "wrong" }]);
@@ -738,7 +743,7 @@ describe("ap_record_gen", () => {
 
 	it("fills every part with nothing earned when the learner did not know", async () => {
 		const h = harness({ sitting: FRQ, generated: GENERATED() });
-		const result = await h.tools.ap_record_gen!.execute("call_r", { dontKnow: true } as never);
+		const result = await h.tools.ap_record_gen!.execute("call_r", { dontKnow: true, explanation: "The rate is −3; (b) lost its sign point." } as never);
 		assert.equal(result.isError, undefined);
 		const recorded = h.attempts.records[0]!;
 		assert.equal(recorded.attempt.dontKnow, true);
@@ -972,21 +977,21 @@ describe("pulled practice problems (browser agent stage 6)", () => {
 
 	it("ap_frq_gen is refused for a unit with pulled problems until they are read this turn", async () => {
 		const h = harness({ sitting: FRQ, pulled: fakePulled({ unit_limits: [{ name: "problems-unit-1.md", text: "## 1\n\nFind lim x->0 sin x / x." }] }) });
-		const refused = await h.tools.ap_frq_gen!.execute("call_1", genInput() as never);
+		const refused = await asking(h.tools, "written").execute("call_1", genInput() as never);
 		assert.deepEqual(problemsOf(refused), [PULLED_FIRST]);
 		const read = await h.tools.ap_pulled_examples!.execute("call_2", { unitId: "unit_limits" } as never);
 		const text = (read.content[0] as { text: string }).text;
 		assert.match(text, /^Practice problems pulled for Unit 1 Limits:/);
 		assert.ok(text.includes("Find lim x->0 sin x / x."));
 		assert.ok(text.includes("Other saved files for this unit: Unit 1 worksheet.pdf"));
-		const posed = await h.tools.ap_frq_gen!.execute("call_3", genInput() as never);
+		const posed = await asking(h.tools, "written").execute("call_3", genInput() as never);
 		assert.equal(posed.isError, undefined);
 		assert.equal(posed.terminate, true);
 	});
 
 	it("units without pulled problems are not gated; an unknown unit is refused", async () => {
 		const h = harness({ sitting: FRQ, pulled: fakePulled({ unit_other: [{ name: "x.md", text: "x" }] }) });
-		const posed = await h.tools.ap_frq_gen!.execute("call_1", genInput() as never);
+		const posed = await asking(h.tools, "written").execute("call_1", genInput() as never);
 		assert.equal(posed.terminate, true);
 		const unknown = await h.tools.ap_pulled_examples!.execute("call_2", { unitId: "unit_nope" } as never);
 		assert.deepEqual(problemsOf(unknown), ["unknown unit unit_nope"]);

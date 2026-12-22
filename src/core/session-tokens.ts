@@ -1,4 +1,4 @@
-import type { CallUsage, ChatRecord, TokenTotals } from "./contracts/chat.ts";
+import type { CallUsage, ExtractionRunUsage, TokenTotals, TurnUsage } from "./contracts/chat.ts";
 import type { JobRecord } from "./contracts/jobs.ts";
 
 export type { TokenTotals };
@@ -16,7 +16,7 @@ function add(totals: TokenTotals, u: Pick<CallUsage, "inputTokens" | "outputToke
 /** Folds the session's usage logs: teacher turns (compaction lands there
  *  too), graph extraction runs, and its background jobs' running totals. */
 export function sessionTokens(
-	record: Pick<ChatRecord, "turns" | "extractions">,
+	record: { readonly turns?: readonly TurnUsage[]; readonly extractions?: readonly ExtractionRunUsage[] },
 	jobs: readonly Pick<JobRecord, "usage">[] = [],
 ): TokenTotals {
 	const totals: TokenTotals = { total: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };

@@ -5,16 +5,16 @@
  * the three pdf readers over the course's local papers folder,
  * `propose_units` (author the unit/topic list for learner review),
  * `ap_progress` (session kind, readiness, documents, the scoped queue),
- * `ap_mcq` (pose one multiple-choice question; terminates the turn exactly
- * like recall) and `ap_record_result` (apply the graded outcome), plus the
- * read-only learner-filesystem set.
+ * `ap_question` (show one question and write the one after it; terminates the
+ * turn exactly like check_point), the recording tools the learner reads each
+ * verdict from, plus the read-only learner-filesystem set.
  *
  * The gating law mirrors Test prep's Review Focus 1/5: nothing asks a
  * question or records a result until the learner has confirmed the unit and
  * topic list, the session is a practice sitting, and the topic id is inside
  * the sitting's scope — refusals are retryable tool errors and never call a
  * mutating store method. The committed answer and option notes stay hidden:
- * the app never marks an answer, the tutor's reply is the verdict.
+ * the app never marks an answer, the tutor's recorded result is the verdict.
  *
  * Mechanics-only descriptions (the doctrine ruling): the AP method lives in
  * the system prompt (prompts/ap/).
@@ -23,16 +23,20 @@
 import * as path from "node:path";
 import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { apFrqGenInputProblems, apMcqInputProblems } from "../../core/question-core.ts";
+import type { ApFrqGenToolInput, ApFrqToolInput, ApMcqToolInput } from "../../core/question-core.ts";
 import {
-	apFrqGenInputObject,
-	apFrqGenInputProblems,
-	apFrqInputObject,
-	apMcqInputObject,
-	apMcqInputProblems,
-} from "../../core/question-core.ts";
-import type { ApFrqGenToolInput } from "../../core/question-core.ts";
+	AP_QUESTION_TOOL,
+	apQuestionInputObject,
+	apQuestionOf,
+	askedQuestions,
+	callKey,
+	healApQuestionArguments,
+	upcomingQuestionOf,
+	type QuestionFold,
+} from "../../core/question-ahead.ts";
 import { planProblems, readiness, readinessPercent } from "../../core/test-prep.ts";
-import type { AnswerResult, PlanDraftSection } from "../../core/test-prep.ts";
+import type { AnswerResult, PlanDraftSection, RecordedVerdict } from "../../core/test-prep.ts";
 import { scopedQueue, sittingLabel, sittingScopeProblem, topicInScope } from "../../core/ap.ts";
 import type { ApCourseRecord, ApDocument, ApSitting } from "../../core/ap.ts";
 import {
@@ -50,7 +54,7 @@ import type {
 	ApRealAttempt,
 	ApRealQuestion,
 } from "../../core/ap-frq.ts";
-import { parseApFrqGenInput } from "../../core/tool-parts.ts";
+import { parseApFrqGenInput, parseQuestionInput } from "../../core/tool-parts.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import { filterEnabledTools, type EnabledTools } from "../../core/pending.ts";
@@ -150,6 +154,8 @@ export interface ApToolContext {
 	index: ApIndexPort;
 	/** The graded free-response attempts (stage 2). */
 	attempts: ApAttemptsPort;
+	/** The chat record as it stands, this turn's calls included. */
+	record: () => readonly LhMessage[];
 	/** Derived from the chat record's messages (answeredFrqFrom). */
 	answeredFrq: (questionId: string) => ApFrqAnswerState;
 	/** How many real answered poses of this question the chat record holds
@@ -160,7 +166,7 @@ export interface ApToolContext {
 	 *  (skippedFrqFrom). A skipped released question no longer blocks its
 	 *  topic in the released-question availability rule. */
 	skippedFrq: (questionId: string) => boolean;
-	/** Every ap_frq_gen pose in this chat, oldest first (generatedFrqsFrom).
+	/** Every question the tutor wrote and showed in this chat, oldest first (generatedFrqsFrom).
 	 *  ap_record_gen grades the newest answered one. */
 	generatedFrqs: { toolCallId: string; input: ApFrqGenToolInput; answered: boolean }[];
 	/** The finished-drawing port (stage 3), injected by the composition
@@ -292,21 +298,31 @@ interface FrqCall {
 	messageIndex: number;
 }
 
-function frqCalls(messages: readonly LhMessage[], toolName: string): FrqCall[] {
-	const calls: FrqCall[] = [];
-	messages.forEach((message, messageIndex) => {
-		if (message.role !== "assistant") return;
-		for (const part of message.content) {
-			if (part.type !== "toolCall" || part.name !== toolName) continue;
-			const args = part.arguments as { questionId?: unknown } | undefined;
-			calls.push({
-				toolCallId: part.id,
-				questionId: typeof args?.questionId === "string" ? args.questionId : null,
-				messageIndex,
-			});
-		}
+/** The calls that showed one kind of question, whichever call wrote it. A call
+ *  cut off mid-generation never ran, so it showed nothing: counting it as the
+ *  latest pose would hide the answer already given to the same question. */
+function callsShowing(
+	messages: readonly LhMessage[],
+	kind: ApQuestion["tool"],
+): { toolCallId: string; input: unknown; messageIndex: number }[] {
+	const { asked } = askedQuestions(messages);
+	return messages.flatMap((message, messageIndex) =>
+		message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted"
+			? []
+			: message.content.flatMap((part, contentIndex) => {
+					const shown = asked.get(callKey(message.id, contentIndex));
+					return part.type === "toolCall" && shown?.tool === kind
+						? [{ toolCallId: part.id, input: shown.input, messageIndex }]
+						: [];
+				}),
+	);
+}
+
+function frqCalls(messages: readonly LhMessage[]): FrqCall[] {
+	return callsShowing(messages, "ap_frq").map(({ toolCallId, input, messageIndex }) => {
+		const questionId = (input as { questionId?: unknown } | undefined)?.questionId;
+		return { toolCallId, questionId: typeof questionId === "string" ? questionId : null, messageIndex };
 	});
-	return calls;
 }
 
 interface FrqResult {
@@ -334,7 +350,7 @@ function lastAnswer(messages: readonly LhMessage[], questionId: string): {
 	call: FrqCall;
 	result: FrqResult | null;
 } | null {
-	const call = frqCalls(messages, "ap_frq")
+	const call = frqCalls(messages)
 		.filter((candidate) => candidate.questionId === questionId)
 		.at(-1);
 	return call === undefined ? null : { call, result: frqResult(messages, call.toolCallId) };
@@ -352,22 +368,22 @@ function realFrqAnswer(details: unknown): boolean {
 	);
 }
 
-/** How many ap_frq poses of this question in this chat carry a real,
+/** How many poses of this released question in this chat carry a real,
  *  non-dismissed answer. Every answered pose counts, so a later refusal or
  *  dismissal cannot hide an earlier answer. */
 export function answeredFrqCountFrom(messages: readonly LhMessage[], questionId: string): number {
-	return frqCalls(messages, "ap_frq").filter((call) => {
+	return frqCalls(messages).filter((call) => {
 		if (call.questionId !== questionId) return false;
 		const result = frqResult(messages, call.toolCallId);
 		return result !== null && !result.isError && realFrqAnswer(result.details);
 	}).length;
 }
 
-/** Whether any ap_frq pose of this question in this chat was skipped: its
+/** Whether any pose of this released question in this chat was skipped: its
  *  result is not an error and carries the dismissal record. A later re-pose
  *  does not undo an earlier skip. */
 export function skippedFrqFrom(messages: readonly LhMessage[], questionId: string): boolean {
-	return frqCalls(messages, "ap_frq").some((call) => {
+	return frqCalls(messages).some((call) => {
 		if (call.questionId !== questionId) return false;
 		const result = frqResult(messages, call.toolCallId);
 		return result !== null && !result.isError && isDismissed(result.details);
@@ -385,29 +401,19 @@ export function answeredFrqFrom(messages: readonly LhMessage[], questionId: stri
 	return answeredFrqCountFrom(messages, questionId) > 0 ? "answered" : "none";
 }
 
-/** Every ap_frq_gen pose in this chat, oldest first, with whether its result
+/** Every question the tutor wrote and showed in this chat, oldest first, with whether its result
  *  is a real (non-dismissed) free-response answer. A generated question's
  *  data lives only in the posing call's arguments; a call the authoring
  *  contract rejects is unparseable and skipped. */
 export function generatedFrqsFrom(
 	messages: readonly LhMessage[],
 ): { toolCallId: string; input: ApFrqGenToolInput; answered: boolean }[] {
-	const generated: { toolCallId: string; input: ApFrqGenToolInput; answered: boolean }[] = [];
-	for (const message of messages) {
-		if (message.role !== "assistant") continue;
-		for (const part of message.content) {
-			if (part.type !== "toolCall" || part.name !== "ap_frq_gen") continue;
-			const input = parseApFrqGenInput(part.arguments);
-			if (!input) continue;
-			const result = frqResult(messages, part.id);
-			generated.push({
-				toolCallId: part.id,
-				input,
-				answered: result !== null && !result.isError && realFrqAnswer(result.details),
-			});
-		}
-	}
-	return generated;
+	return callsShowing(messages, "ap_frq_gen").flatMap(({ toolCallId, input: raw }) => {
+		const input = parseApFrqGenInput(raw);
+		if (!input) return [];
+		const result = frqResult(messages, toolCallId);
+		return [{ toolCallId, input, answered: result !== null && !result.isError && realFrqAnswer(result.details) }];
+	});
 }
 
 /** The caption of a successful ap_view_figure result. It is the only shape
@@ -653,7 +659,7 @@ function proposeUnitsTool(ctx: ApToolContext): AgentTool<typeof proposeUnitsInpu
 			"ap_save_document and is present on this computer. Saves the list UNCONFIRMED and ends your move: say " +
 			"nothing further that assumes scope, wait for the learner to review and confirm. Call it again whenever " +
 			"the learner asks for changes — at any point, including after the list is confirmed and during a " +
-			"practice sitting; a revision is unconfirmed again, so ap_mcq and ap_record_result refuse (and the " +
+			"practice sitting; a revision is unconfirmed again, so ap_question and ap_record_result refuse (and the " +
 			"sitting waits) until the learner confirms it.",
 		parameters: proposeUnitsInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, proposeUnitsInputObject) as never,
@@ -679,7 +685,7 @@ function proposeUnitsTool(ctx: ApToolContext): AgentTool<typeof proposeUnitsInpu
 			const topics = saved.sections.reduce((total, unit) => total + unit.points.length, 0);
 			return textResult(
 				`Units proposed with ${saved.sections.length} unit(s) and ${topics} topic(s). ` +
-					"The list is UNCONFIRMED: end your turn now and wait for the learner to review it — ap_mcq and " +
+					"The list is UNCONFIRMED: end your turn now and wait for the learner to review it — ap_question and " +
 					"ap_record_result refuse until the learner confirms, so a practice sitting pauses here. If the learner " +
 					"asks for changes, call propose_units again with the revised units; the revision is unconfirmed again.",
 			);
@@ -813,7 +819,7 @@ function apProgressTool(ctx: ApToolContext): AgentTool<typeof apProgressInputObj
 
 					// The topics the tutor must write its own question for: no
 					// unused released question covers them. A question answered in
-					// this chat counts as used, exactly as ap_frq treats it, and so
+					// this chat counts as used, exactly as ap_question treats it, and so
 					// do one skipped in this chat and one whose paper is missing on
 					// this computer.
 					const uncovered: string[] = [];
@@ -839,7 +845,7 @@ function apProgressTool(ctx: ApToolContext): AgentTool<typeof apProgressInputObj
 /** The figure gate (stage 3): a figure must be a finished drawing of this
  *  chat that the tutor has actually looked at — in the saved record, or
  *  earlier in this same turn (the registry's per-turn set). Null = the
- *  figure may be used. Shared by ap_mcq and ap_frq_gen so the refusals can
+ *  figure may be used. Shared by both kinds that take a figure so the refusals can
  *  never drift. */
 function figureProblem(
 	ctx: ApToolContext,
@@ -856,155 +862,6 @@ function figureProblem(
 		return `look at figure ${figure} with ap_view_figure before using it`;
 	}
 	return null;
-}
-
-// ─── ap_mcq ─────────────────────────────────────────────────────────────────
-
-function apMcqTool(ctx: ApToolContext, viewedThisTurn: Set<string>): AgentTool<typeof apMcqInputObject> {
-	return {
-		name: "ap_mcq",
-		label: "ap_mcq",
-		description:
-			"Ask one multiple-choice question on one topic in this sitting's scope. Exactly four options, exactly " +
-			"one correct. correctAnswer and optionNotes (one line per option: why it is right or the specific error " +
-			"that leads to it) are your COMMITMENT, written before the learner answers and never revised; NEITHER " +
-			"is shown to the learner, and the app never marks the answer — your next reply is the verdict. topicId " +
-			"must name a topic in the confirmed list and inside this sitting's scope. ONE question per turn: pose, " +
-			"then end your turn. AFTER A MISS this sitting (the topic's last answer in this chat was wrong or " +
-			"\"I don't know\") the fresh question MUST carry the short diagnosis in `details` — the right answer and " +
-			"where the thinking went wrong; the call is rejected without it. `figure`, when given, is a finished " +
-			"drawing of this session that you have looked at with ap_view_figure; an id that is not a drawing of " +
-			"this session, a drawing that is not finished yet, a drawing that could not be drawn and a figure you " +
-			"have not looked at are refused.",
-		parameters: apMcqInputObject,
-		prepareArguments: (args: unknown) => healEncodedArguments(args, apMcqInputObject) as never,
-		executionMode: "sequential",
-		execute: async (_toolCallId, input) => {
-			const course = ctx.courses.get(ctx.courseId);
-			const sitting = ctx.sitting;
-			const listingProblems = listingGateProblems(course, sitting, ctx.courseId);
-			if (listingProblems.length > 0) return invalidInputResult("ap_mcq", listingProblems);
-			// The gates above return only when course and sitting are present.
-			const confirmedCourse = course!;
-			const confirmedSitting = sitting!;
-			const topicProblems = topicGateProblems(confirmedCourse, confirmedSitting, input.topicId);
-			if (topicProblems.length > 0) return invalidInputResult("ap_mcq", topicProblems);
-			const authoring = apMcqInputProblems(input);
-			if (authoring.length > 0) return invalidInputResult("ap_mcq", authoring);
-			// THE POST-MISS DIAGNOSIS: after a miss in THIS sitting the fresh
-			// question must carry the diagnosis on its visible `details`
-			// field. Earlier-sitting misses do not gate.
-			const located = locateTopic(confirmedCourse, input.topicId);
-			const last = located?.topic.history.at(-1);
-			const missedThisSitting =
-				last !== undefined &&
-				last.chatId === ctx.chatId &&
-				(last.result === "wrong" || last.result === "dontKnow");
-			if (missedThisSitting && (input.details ?? "").trim().length === 0) {
-				return invalidInputResult("ap_mcq", [
-					"after a miss, put the short explanation (including the right answer) in `details` — the learner sees it with the fresh question",
-				]);
-			}
-			// THE FIGURE GATE (stage 3): a figure must be a finished drawing
-			// of this chat that the tutor has actually looked at — in the
-			// saved record, or earlier in this same turn (the registry's set).
-			if (input.figure !== undefined) {
-				const problem = figureProblem(ctx, viewedThisTurn, input.figure);
-				if (problem !== null) return invalidInputResult("ap_mcq", [problem]);
-			}
-			return questionResult();
-		},
-	};
-}
-
-// ─── ap_frq ─────────────────────────────────────────────────────────────────
-
-function apFrqTool(ctx: ApToolContext): AgentTool<typeof apFrqInputObject> {
-	return {
-		name: "ap_frq",
-		label: "ap_frq",
-		description:
-			"Pose one REAL released free-response question from the course's synced question index, exactly as " +
-			"ap_progress lists it. The question's original paper pages and every part come from the index; " +
-			"questionId must be an id from ap_progress. ONE question per turn: pose it, then end your turn; the " +
-			"learner answers part by part and may attach photos of written work. `details`, when given, is shown to " +
-			"the learner with the question. Refused in the " +
-			"setup session, in a multiple-choice sitting, for an unknown id, for a question with no part in this " +
-			"sitting's scope, when its paper is not on this computer, and for an already answered question while an " +
-			"unused eligible one remains. The rubric is NEVER included here: fetch it with ap_rubric only after the " +
-			"learner has answered.",
-		parameters: apFrqInputObject,
-		prepareArguments: (args: unknown) => healEncodedArguments(args, apFrqInputObject) as never,
-		executionMode: "sequential",
-		execute: async (_toolCallId, input) => {
-			if ((input.questionId ?? "").trim().length === 0) {
-				return invalidInputResult("ap_frq", ["questionId must not be blank"]);
-			}
-			const course = ctx.courses.get(ctx.courseId);
-			const sitting = ctx.sitting;
-			const listingProblems = listingGateProblems(course, sitting, ctx.courseId);
-			if (listingProblems.length > 0) return invalidInputResult("ap_frq", listingProblems);
-			const confirmedCourse = course!;
-			const confirmedSitting = sitting!;
-			if (confirmedSitting.kind === "mcq") {
-				return invalidInputResult("ap_frq", ["this sitting is multiple-choice only"]);
-			}
-			const index = ctx.index.get(ctx.courseId);
-			if (!index) {
-				return invalidInputResult("ap_frq", [
-					"no released questions are indexed — save the released papers and index them with ap_index_papers first",
-				]);
-			}
-			const question = index.questions.find((candidate) => candidate.id === input.questionId);
-			if (!question) {
-				return invalidInputResult("ap_frq", [
-					`question "${input.questionId}" is not in the question index — use an id from ap_progress`,
-				]);
-			}
-			const inScope = question.parts.some(
-				(part) => part.topicId !== undefined && topicInScope(confirmedCourse, confirmedSitting.scope, part.topicId),
-			);
-			if (!inScope) {
-				return invalidInputResult("ap_frq", [
-					`question ${question.id} tests nothing in this sitting's scope`,
-				]);
-			}
-			const paperFile = documentFile(confirmedCourse, question.paperId);
-			if (!ctx.papers.present(ctx.courseId, paperFile)) {
-				return invalidInputResult("ap_frq", [
-					`${documentLabel(confirmedCourse, question.paperId)} is not on this computer — the learner can download it from the course page`,
-				]);
-			}
-			// The released paper is a one-time question while unused eligible
-			// questions remain. Only a used question with nothing else left may
-			// be asked again.
-			const eligible = eligibleRealQuestions(
-				confirmedCourse,
-				index,
-				confirmedSitting.scope,
-				ctx.chatId,
-				confirmedCourse.realAttempts ?? [],
-			);
-			// A question answered only in this chat (the course attempt is
-			// recorded later, during grading) counts as used, exactly like one
-			// the course record already has an attempt for.
-			const used =
-				(eligible.find((entry) => entry.question.id === question.id)?.used ?? false) ||
-				ctx.answeredFrqCount(question.id) > 0;
-			const nextUnused = eligible.find(
-				(entry) =>
-					!entry.used &&
-					entry.question.id !== question.id &&
-					ctx.answeredFrqCount(entry.question.id) === 0,
-			);
-			if (used && nextUnused) {
-				return invalidInputResult("ap_frq", [
-					`${question.id} was already answered; ask ${nextUnused.question.id} first`,
-				]);
-			}
-			return questionResult();
-		},
-	};
 }
 
 // ─── the released-question availability rule ────────────────────────────────
@@ -1026,9 +883,9 @@ function paperPresence(ctx: ApToolContext, course: ApCourseRecord): (paperId: st
 /** The released question still standing in for a topic, or undefined: it is
  *  unused, covers the topic, was neither answered nor skipped in this chat
  *  (owner decision 2026-11-15: a skip no longer blocks the topic), and its
- *  paper is on THIS computer (ap_frq refuses a missing paper, so a synced
+ *  paper is on THIS computer (ap_question refuses a missing paper, so a synced
  *  index on a computer without the PDFs must not block the written
- *  question). The cheap checks run first. Shared by ap_frq_gen's
+ *  question). The cheap checks run first. Shared by ap_question's
  *  released-first refusal and ap_progress's "no unused released question"
  *  line so the two can never disagree. */
 function unusedReleasedCovering(
@@ -1046,8 +903,6 @@ function unusedReleasedCovering(
 			paperPresent(entry.question.paperId),
 	);
 }
-
-// ─── ap_frq_gen ─────────────────────────────────────────────────────────────
 
 // ─── ap_pulled_examples (browser agent stage 6) ─────────────────────────────
 // Wording approved by the owner 2026-11-29.
@@ -1091,107 +946,284 @@ function apPulledExamplesTool(
 	};
 }
 
-function apFrqGenTool(
+// ─── ap_question ────────────────────────────────────────────────────────────
+
+/** One question the sitting can show, whichever kind it is. */
+type ApQuestion =
+	| { tool: "ap_mcq"; input: ApMcqToolInput }
+	| { tool: "ap_frq"; input: ApFrqToolInput }
+	| { tool: "ap_frq_gen"; input: ApFrqGenToolInput };
+
+/** What this turn has looked at so far; the saved record has only the turns
+ *  before it. */
+interface ThisTurn {
+	viewedFigures: ReadonlySet<string>;
+	pulledRead: ReadonlySet<string>;
+}
+
+interface QuestionCheck {
+	/** This question was checked when an earlier call wrote it: only what may
+	 *  have changed since is checked again. */
+	waiting?: boolean;
+	/** The question on screen before it: a released one there counts as used. */
+	shown?: ApQuestion;
+}
+
+/** Why this question cannot be shown to the learner; empty when it can. */
+function questionProblems(ctx: ApToolContext, turn: ThisTurn, question: ApQuestion, check: QuestionCheck = {}): string[] {
+	const course = ctx.courses.get(ctx.courseId);
+	const listingProblems = listingGateProblems(course, ctx.sitting, ctx.courseId);
+	if (listingProblems.length > 0) return listingProblems;
+	// The gate above returns only when course and sitting are present.
+	const sitting = ctx.sitting!;
+	const shownId = check.shown?.tool === "ap_frq" ? check.shown.input.questionId : undefined;
+	const seen: ApToolContext = shownId === undefined
+		? ctx
+		: { ...ctx, answeredFrqCount: (id) => ctx.answeredFrqCount(id) + (id === shownId ? 1 : 0) };
+	switch (question.tool) {
+		case "ap_mcq":
+			return mcqProblems(ctx, turn, course!, sitting, question.input);
+		case "ap_frq":
+			return releasedProblems(seen, course!, sitting, question.input);
+		case "ap_frq_gen":
+			return writtenProblems(seen, turn, course!, sitting, question.input, check.waiting === true);
+	}
+}
+
+function mcqProblems(
 	ctx: ApToolContext,
-	viewedThisTurn: ReadonlySet<string>,
-	pulledReadThisTurn: ReadonlySet<string> = new Set(),
-): AgentTool<typeof apFrqGenInputObject> {
+	turn: ThisTurn,
+	course: ApCourseRecord,
+	sitting: ApSitting,
+	input: ApMcqToolInput,
+): string[] {
+	const topicProblems = topicGateProblems(course, sitting, input.topicId);
+	if (topicProblems.length > 0) return topicProblems;
+	const authoring = apMcqInputProblems(input);
+	if (authoring.length > 0) return authoring;
+	const figure = input.figure === undefined ? null : figureProblem(ctx, turn.viewedFigures, input.figure);
+	return figure === null ? [] : [figure];
+}
+
+function releasedProblems(
+	ctx: ApToolContext,
+	course: ApCourseRecord,
+	sitting: ApSitting,
+	input: ApFrqToolInput,
+): string[] {
+	if (input.questionId.trim().length === 0) return ["questionId must not be blank"];
+	if (sitting.kind === "mcq") return ["this sitting is multiple-choice only"];
+	const index = ctx.index.get(ctx.courseId);
+	if (!index) {
+		return ["no released questions are indexed — save the released papers and index them with ap_index_papers first"];
+	}
+	const question = index.questions.find((candidate) => candidate.id === input.questionId);
+	if (!question) {
+		return [`question "${input.questionId}" is not in the question index — use an id from ap_progress`];
+	}
+	const inScope = question.parts.some(
+		(part) => part.topicId !== undefined && topicInScope(course, sitting.scope, part.topicId),
+	);
+	if (!inScope) return [`question ${question.id} tests nothing in this sitting's scope`];
+	const paperFile = documentFile(course, question.paperId);
+	if (!ctx.papers.present(ctx.courseId, paperFile)) {
+		return [
+			`${documentLabel(course, question.paperId)} is not on this computer — the learner can download it from the course page`,
+		];
+	}
+	// The released paper is a one-time question while unused eligible
+	// questions remain. Only a used question with nothing else left may
+	// be asked again.
+	const eligible = eligibleRealQuestions(course, index, sitting.scope, ctx.chatId, course.realAttempts ?? []);
+	// A question answered only in this chat (the course attempt is
+	// recorded later, during grading) counts as used, exactly like one
+	// the course record already has an attempt for.
+	const used =
+		(eligible.find((entry) => entry.question.id === question.id)?.used ?? false) ||
+		ctx.answeredFrqCount(question.id) > 0;
+	const nextUnused = eligible.find(
+		(entry) =>
+			!entry.used && entry.question.id !== question.id && ctx.answeredFrqCount(entry.question.id) === 0,
+	);
+	return used && nextUnused ? [`${question.id} was already answered; ask ${nextUnused.question.id} first`] : [];
+}
+
+function writtenProblems(
+	ctx: ApToolContext,
+	turn: ThisTurn,
+	course: ApCourseRecord,
+	sitting: ApSitting,
+	input: ApFrqGenToolInput,
+	waiting: boolean,
+): string[] {
+	if (sitting.kind === "mcq") return ["this sitting is multiple-choice only"];
+	const authoring = apFrqGenInputProblems(input);
+	if (authoring.length > 0) return authoring;
+
+	// Every part's topic must exist in the confirmed list; a blank id is
+	// not in it. The question then must touch the sitting's scope at
+	// least once.
+	const unknown = input.parts
+		.filter((part) => !locateTopic(course, part.topicId))
+		.map((part) => `part "${part.label.trim().toLowerCase()}": unknown topic ${part.topicId.trim()}`);
+	if (unknown.length > 0) return unknown;
+	if (!input.parts.some((part) => topicInScope(course, sitting.scope, part.topicId))) {
+		return ["this question tests nothing in this sitting's scope"];
+	}
+
+	if (input.figure !== undefined) {
+		const problem = figureProblem(ctx, turn.viewedFigures, input.figure);
+		if (problem !== null) return [problem];
+	}
+	// The two rules below decide what to write, so they were settled when a
+	// waiting question was written.
+	if (waiting) return [];
+
+	// PULLED PRACTICE FIRST (owner decision, browser agent stage 6): a
+	// unit with problems pulled from the learner's class sites is
+	// written in their style — read them this turn before writing.
+	const pulledUnits = new Set(ctx.pulled?.units(ctx.courseId) ?? []);
+	for (const part of input.parts) {
+		const unitId = locateTopic(course, part.topicId)!.unit.id;
+		if (pulledUnits.has(unitId) && !turn.pulledRead.has(unitId)) return [PULLED_FIRST];
+	}
+
+	// RELEASED FIRST (owner decision, stage 3): an unused released
+	// question covering a part's topic wins. A topic missed in THIS
+	// sitting is the retry the written question exists for. A released
+	// question answered in this chat counts as used, exactly as
+	// releasedProblems treats it, and so do one skipped in this chat (owner
+	// decision 2026-11-15) and one whose paper is missing on this computer
+	// (it could not be shown).
+	const eligible = eligibleRealQuestions(
+		course,
+		ctx.index.get(ctx.courseId),
+		sitting.scope,
+		ctx.chatId,
+		course.realAttempts ?? [],
+	);
+	const paperPresent = paperPresence(ctx, course);
+	for (const part of input.parts) {
+		const topic = locateTopic(course, part.topicId)!.topic;
+		if (topic.status === "gap" && topic.history.at(-1)?.chatId === ctx.chatId) continue;
+		const covering = unusedReleasedCovering(ctx, paperPresent, eligible, part.topicId);
+		if (covering) {
+			return [`a released question covers ${topic.text}: ask ${covering.question.id} as \`released\` first`];
+		}
+	}
+	return [];
+}
+
+/** Why `next` may not follow the question on screen: it would ask the same
+ *  thing again before the tutor knows how that one went. */
+function repeatProblems(shown: ApQuestion, next: ApQuestion, topicsOf: (question: ApQuestion) => string[]): string[] {
+	if (next.tool === "ap_frq") {
+		return shown.tool === "ap_frq" && shown.input.questionId === next.input.questionId
+			? [`${next.input.questionId} is the question being asked now — pick another, or leave \`next\` out when none is left`]
+			: [];
+	}
+	const asked = new Set(topicsOf(shown));
+	return topicsOf(next).every((topicId) => asked.has(topicId))
+		? ["it tests only what the question being asked now tests — pick another open topic, or leave `next` out when none is left"]
+		: [];
+}
+
+/** The learner's last answer must be on record before the sitting moves on:
+ *  asking ends the turn, so a result left for later would be lost. */
+function unrecordedAnswer(ctx: ApToolContext, answered: QuestionFold["answered"]): string[] {
+	const course = ctx.courses.get(ctx.courseId);
+	if (!answered || answered.dismissed || !course || !ctx.sitting) return [];
+	const attempts = (course.realAttempts ?? []).filter((attempt) => attempt.chatId === ctx.chatId);
+	const missing = (tool: string) => [
+		`the learner's last answer is not recorded — call ${tool} for it first, then ap_question again`,
+	];
+	if (answered.tool === "ap_frq") {
+		const { questionId } = answered.input as ApFrqToolInput;
+		// Gone from the index since: nothing left to grade it against.
+		if (!ctx.index.get(ctx.courseId)?.questions.some((question) => question.id === questionId)) return [];
+		const recorded = attempts.filter((attempt) => attempt.questionId === questionId).length;
+		return recorded >= ctx.answeredFrqCount(questionId) ? [] : missing("ap_record_frq");
+	}
+	if (answered.tool === "ap_frq_gen") {
+		const questionId = apGenQuestionId(answered.toolCallId);
+		return attempts.some((attempt) => attempt.questionId === questionId) ? [] : missing("ap_record_gen");
+	}
+	const { topicId } = answered.input as ApMcqToolInput;
+	// Gone from the list or the scope since: nothing left to record it on.
+	if (topicGateProblems(course, ctx.sitting, topicId).length > 0) return [];
+	const recorded = locateTopic(course, topicId)!.topic.history.some(
+		(attempt) => attempt.chatId === ctx.chatId && Date.parse(attempt.at) >= answered.at,
+	);
+	return recorded ? [] : missing("ap_record_result");
+}
+
+function apQuestionTool(ctx: ApToolContext, turn: ThisTurn): AgentTool<typeof apQuestionInputObject> {
+	const refuse = (problems: string[]) => invalidInputResult(AP_QUESTION_TOOL, problems);
+	const topicsOf = (question: ApQuestion): string[] => {
+		if (question.tool === "ap_mcq") return [question.input.topicId.trim()];
+		const parts = question.tool === "ap_frq_gen"
+			? question.input.parts
+			: (ctx.index.get(ctx.courseId)?.questions.find(({ id }) => id === question.input.questionId)?.parts ?? []);
+		return parts.flatMap((part) => (part.topicId === undefined ? [] : [part.topicId.trim()]));
+	};
 	return {
-		name: "ap_frq_gen",
-		label: "ap_frq_gen",
+		name: AP_QUESTION_TOOL,
+		label: AP_QUESTION_TOOL,
 		description:
-			"Write and pose one multi-part free-response question yourself on this sitting's scope, when no unused " +
-			"released question covers the topic: a title, a shared stem, and one to six parts (one or two for a " +
-			"retry after lost points), each with its prompt, one confirmed topicId, the committed answer and at " +
-			"least one committed rubric point. The committed answers and rubric points are NEVER shown to the " +
-			"learner — the question shows only the title, stem, part labels and prompts, `details` and the figure — " +
-			"and they are the standard you grade against later with ap_record_gen. Every part's topicId must be a " +
-			"confirmed topic, and at least one part must be inside this sitting's scope. ONE question per turn: " +
-			"pose it, then end your turn. Refused in the setup session, in a multiple-choice sitting, for an " +
-			"unknown or blank topic, for a question testing nothing in this sitting's scope, and while an unused " +
-			"released question still covers one of its topics — ask that released question with ap_frq first; a " +
-			"topic missed in this sitting may be retried here. `figure`, when given, is a finished drawing of this " +
-			"session that you have looked at with ap_view_figure; an id that is not a drawing of this session, a " +
-			"drawing that is not finished yet, a drawing that could not be drawn and a figure you have not looked " +
-			"at are refused.",
-		parameters: apFrqGenInputObject,
-		prepareArguments: (args: unknown) => healEncodedArguments(args, apFrqGenInputObject) as never,
+			"Show the learner one question and write the question after it. `ask` is the question shown now and `next` is " +
+			"the one after it, which they see the moment they answer. Once a question is waiting, leave `ask` out: the " +
+			"call shows the waiting question and you only write the new `next`, which must not test only what the " +
+			"question shown now tests. Each holds exactly one kind of question:\n" +
+			"- `mcq`: one multiple-choice question you write on one topic in this sitting's scope. Exactly four options, " +
+			"exactly one correct.\n" +
+			"- `released`: one REAL released free-response question, by an id from ap_progress. Its original paper pages " +
+			"and every part come from the index; the learner answers part by part and may attach photos of written work. " +
+			"Refused when its paper is not on this computer, and once answered while an unused eligible one remains. The " +
+			"rubric is NEVER included here: fetch it with ap_rubric after the learner has answered.\n" +
+			"- `written`: one free-response question you write, when no unused released question covers the topic: a " +
+			"title, a shared stem, and one to six parts (one or two for a retry after lost points), at least one of them " +
+			"inside this sitting's scope. Refused while an unused released question still covers one of its topics; a " +
+			"topic missed in this sitting may be retried here.\n" +
+			"THE COMMITMENT RULE: correctAnswer, optionNotes, and each part's answer and rubric points are written before " +
+			"the learner answers and never revised, and are NEVER shown to the learner. `figure`, when given, is a " +
+			"finished drawing of this session that you have looked at with ap_view_figure. " +
+			"ONE call per turn, after the last answer is recorded: call ap_question, then end your turn. Refused in the " +
+			"setup session; free-response questions are refused in a multiple-choice sitting.",
+		parameters: apQuestionInputObject,
+		prepareArguments: (args: unknown) => healApQuestionArguments(args) as never,
 		executionMode: "sequential",
-		execute: async (_toolCallId, input) => {
-			const course = ctx.courses.get(ctx.courseId);
-			const sitting = ctx.sitting;
-			const listingProblems = listingGateProblems(course, sitting, ctx.courseId);
-			if (listingProblems.length > 0) return invalidInputResult("ap_frq_gen", listingProblems);
-			const confirmedCourse = course!;
-			const confirmedSitting = sitting!;
-			if (confirmedSitting.kind === "mcq") {
-				return invalidInputResult("ap_frq_gen", ["this sitting is multiple-choice only"]);
-			}
-			const authoring = apFrqGenInputProblems(input);
-			if (authoring.length > 0) return invalidInputResult("ap_frq_gen", authoring);
+		execute: async (toolCallId, input) => {
+			const record = ctx.record();
+			const { waiting, answered } = askedQuestions(record, toolCallId);
+			const unrecorded = unrecordedAnswer(ctx, answered);
+			if (unrecorded.length > 0) return refuse(unrecorded);
 
-			// Every part's topic must exist in the confirmed list; a blank id is
-			// not in it. The question then must touch the sitting's scope at
-			// least once.
-			const unknown: string[] = [];
-			for (const part of input.parts) {
-				if (!locateTopic(confirmedCourse, part.topicId)) {
-					unknown.push(`part "${part.label.trim().toLowerCase()}": unknown topic ${part.topicId.trim()}`);
-				}
+			const ask = apQuestionOf(input.ask) as ApQuestion | undefined;
+			const next = apQuestionOf(input.next) as ApQuestion | undefined;
+			for (const [slot, given, question] of [["ask", input.ask, ask], ["next", input.next, next]] as const) {
+				if (given !== undefined && !question) return refuse([`${slot}: give exactly one of \`mcq\`, \`released\` or \`written\``]);
 			}
-			if (unknown.length > 0) return invalidInputResult("ap_frq_gen", unknown);
-			const inScope = input.parts.some((part) =>
-				topicInScope(confirmedCourse, confirmedSitting.scope, part.topicId),
-			);
-			if (!inScope) {
-				return invalidInputResult("ap_frq_gen", [
-					"this question tests nothing in this sitting's scope",
-				]);
+			const parsed = waiting ? parseQuestionInput(waiting.tool, waiting.input) : undefined;
+			const written = parsed ? ({ tool: waiting!.tool, input: parsed } as ApQuestion) : undefined;
+			const shown = ask ?? written;
+			if (!shown) return refuse(["no question is waiting — put the question to show now in `ask`"]);
+			// They may already be answering it.
+			if (
+				ask && written && upcomingQuestionOf(record, toolCallId) &&
+				questionProblems(ctx, turn, written, { waiting: true }).length === 0
+			) {
+				return refuse(["the learner already sees the waiting question — leave `ask` out and write only `next`"]);
 			}
-
-			if (input.figure !== undefined) {
-				const problem = figureProblem(ctx, viewedThisTurn, input.figure);
-				if (problem !== null) return invalidInputResult("ap_frq_gen", [problem]);
+			const problems = questionProblems(ctx, turn, shown, { waiting: !ask });
+			if (problems.length > 0) {
+				return refuse(
+					ask ? problems : [`the waiting question can no longer be asked (${problems.join("; ")}) — put a fresh one in \`ask\``],
+				);
 			}
-
-			// PULLED PRACTICE FIRST (owner decision, browser agent stage 6): a
-			// unit with problems pulled from the learner's class sites is
-			// written in their style — read them this turn before writing.
-			const pulledUnits = new Set(ctx.pulled?.units(ctx.courseId) ?? []);
-			for (const part of input.parts) {
-				const unitId = locateTopic(confirmedCourse, part.topicId)!.unit.id;
-				if (pulledUnits.has(unitId) && !pulledReadThisTurn.has(unitId)) {
-					return invalidInputResult("ap_frq_gen", [PULLED_FIRST]);
-				}
-			}
-
-			// RELEASED FIRST (owner decision, stage 3): an unused released
-			// question covering a part's topic wins. A topic missed in THIS
-			// sitting is the retry the written question exists for. A released
-			// question answered in this chat counts as used, exactly as ap_frq
-			// treats it, and so do one skipped in this chat (owner decision
-			// 2026-11-15) and one whose paper is missing on this computer
-			// (ap_frq could not pose it).
-			const index = ctx.index.get(ctx.courseId);
-			const eligible = eligibleRealQuestions(
-				confirmedCourse,
-				index,
-				confirmedSitting.scope,
-				ctx.chatId,
-				confirmedCourse.realAttempts ?? [],
-			);
-			const paperPresent = paperPresence(ctx, confirmedCourse);
-			for (const part of input.parts) {
-				const topic = locateTopic(confirmedCourse, part.topicId)!.topic;
-				const missedThisSitting =
-					topic.status === "gap" && topic.history.at(-1)?.chatId === ctx.chatId;
-				if (missedThisSitting) continue;
-				const covering = unusedReleasedCovering(ctx, paperPresent, eligible, part.topicId);
-				if (covering) {
-					return invalidInputResult("ap_frq_gen", [
-						`a released question covers ${topic.text}: ask ${covering.question.id} with ap_frq first`,
-					]);
-				}
+			if (next) {
+				const repeats = repeatProblems(shown, next, topicsOf);
+				const nextProblems = repeats.length > 0 ? repeats : questionProblems(ctx, turn, next, { shown });
+				if (nextProblems.length > 0) return refuse(nextProblems.map((problem) => `next: ${problem}`));
 			}
 			return questionResult();
 		},
@@ -1203,7 +1235,7 @@ function apFrqGenTool(
 const apRubricInputObject = Type.Object({
 	questionId: Type.String({
 		description:
-			"REQUIRED — the released question the learner just answered, exactly as posed with ap_frq.",
+			"REQUIRED — the released question the learner just answered, as named in their answer.",
 	}),
 });
 
@@ -1473,8 +1505,11 @@ function recordFreeResponse(
 	title: string,
 	scoringQuestion: Pick<ApRealQuestion, "parts">,
 	givenParts: { label: string; earned: string[] }[],
-	dontKnow: boolean,
+	input: { dontKnow?: boolean; explanation?: string; photoReading?: string },
 ): AgentToolResult<unknown> {
+	const dontKnow = input.dontKnow === true;
+	const explanation = input.explanation?.trim() ?? "";
+	const photoReading = input.photoReading?.trim() ?? "";
 	const knownTopicIds = new Set(
 		course.sections.flatMap((unit) => unit.points.map((topic) => topic.id)),
 	);
@@ -1488,6 +1523,16 @@ function recordFreeResponse(
 			: givenParts.map((part) => ({ label: part.label, earned: [...part.earned] })),
 	};
 	const score = scoreAttempt(scoringQuestion, attempt, knownTopicIds);
+	const { answered } = askedQuestions(ctx.record());
+	const photos = (answered?.details as { photos?: unknown[] } | undefined)?.photos ?? [];
+	const unsaid: string[] = [];
+	if (photos.length > 0 && photoReading === "") {
+		unsaid.push("the answer came with photos — put what you read from them in `photoReading`; the learner sees it with the score");
+	}
+	if (score.earned < score.total && explanation === "") {
+		unsaid.push("points were lost — put the correct answer to each part that lost points, and why, in `explanation`; the learner sees it with the score");
+	}
+	if (unsaid.length > 0) return invalidInputResult(toolName, unsaid);
 	let updated: ApCourseRecord;
 	try {
 		updated = ctx.attempts.record(ctx.courseId, attempt, score.topics);
@@ -1517,6 +1562,8 @@ function recordFreeResponse(
 			title,
 			earned: score.earned,
 			total: score.total,
+			...(photoReading === "" ? {} : { photoReading }),
+			...(explanation === "" ? {} : { explanation }),
 			parts: score.parts.map((part) => ({
 				label: part.label,
 				earned: part.earned,
@@ -1532,9 +1579,27 @@ function recordFreeResponse(
 
 // ─── ap_record_frq ──────────────────────────────────────────────────────────
 
+/** What the learner reads with the score. */
+const toldWithScore = {
+	photoReading: Type.Optional(
+		Type.String({
+			description:
+				"REQUIRED when the answer came with photos: what you read from them, part by part, written to the learner so " +
+				"they can spot a misreading. If a photo is unreadable, or you cannot see images, say so here.",
+		}),
+	),
+	explanation: Type.Optional(
+		Type.String({
+			description:
+				"REQUIRED when any point was lost, or for dontKnow: for each part that lost points, the correct answer, which " +
+				"points were lost and exactly why, written to the learner. Leave it out when every point was earned.",
+		}),
+	),
+};
+
 const apRecordFrqInputObject = Type.Object({
 	questionId: Type.String({
-		description: "REQUIRED — the released question the learner answered, exactly as posed with ap_frq.",
+		description: "REQUIRED — the released question the learner answered, as named in their answer.",
 	}),
 	dontKnow: Type.Optional(
 		Type.Boolean({
@@ -1561,6 +1626,7 @@ const apRecordFrqInputObject = Type.Object({
 			},
 		),
 	),
+	...toldWithScore,
 });
 
 function apRecordFrqTool(ctx: ApToolContext): AgentTool<typeof apRecordFrqInputObject> {
@@ -1626,7 +1692,7 @@ function apRecordFrqTool(ctx: ApToolContext): AgentTool<typeof apRecordFrqInputO
 				apQuestionTitle(question),
 				question,
 				givenParts,
-				input.dontKnow === true,
+				input,
 			);
 		},
 	};
@@ -1657,11 +1723,12 @@ const apRecordGenInputObject = Type.Object({
 			{
 				description:
 					"The grading for EVERY part of the generated question, point by point against the rubric you " +
-					"committed with ap_frq_gen. Required unless dontKnow is true; when given with dontKnow it is " +
+					"committed when you wrote it. Required unless dontKnow is true; when given with dontKnow it is " +
 					"still validated. A right answer reached by flawed reasoning earns no point.",
 			},
 		),
 	),
+	...toldWithScore,
 });
 
 function apRecordGenTool(ctx: ApToolContext): AgentTool<typeof apRecordGenInputObject> {
@@ -1670,7 +1737,7 @@ function apRecordGenTool(ctx: ApToolContext): AgentTool<typeof apRecordGenInputO
 		label: "ap_record_gen",
 		description:
 			"Record the learner's graded answer to the generated free-response question they answered most recently " +
-			"in this chat, point by point against the rubric you committed with ap_frq_gen. Pass every part with " +
+			"in this chat, point by point against the rubric you committed when you wrote it. Pass every part with " +
 			"the rubric point ids it earned (a part's points are `<label>1`, `<label>2`, … in the order you " +
 			"committed them), or dontKnow alone to score every part zero. When parts are given with dontKnow they " +
 			"are still validated. The committed answers and rubric points are NEVER shown to the learner. Validates " +
@@ -1723,7 +1790,7 @@ function apRecordGenTool(ctx: ApToolContext): AgentTool<typeof apRecordGenInputO
 				generated.input.title,
 				scoringQuestion,
 				givenParts,
-				input.dontKnow === true,
+				input,
 			);
 		},
 	};
@@ -1805,17 +1872,30 @@ export const apRecordResultInputObject = Type.Object({
 	}),
 });
 
-function apRecordResultTool(ctx: ApToolContext): AgentTool<typeof apRecordResultInputObject> {
+const apSittingResultInputObject = Type.Object({
+	...apRecordResultInputObject.properties,
+	explanation: Type.Optional(
+		Type.String({
+			description:
+				"REQUIRED when the result is wrong or dontKnow: the right answer and exactly where the thinking went wrong, in " +
+				"one or two sentences written to the learner; for a right pick with flawed reasoning, the flaw. This is what " +
+				"they read. Leave it out when the result is correct: they see a ✓.",
+		}),
+	),
+});
+
+function apRecordResultTool(ctx: ApToolContext): AgentTool<typeof apSittingResultInputObject> {
 	return {
 		name: "ap_record_result",
 		label: "ap_record_result",
 		description:
 			"Record the learner's graded outcome for one topic: correct, wrong, or dontKnow. Updates the topic's " +
 			"status and returns it plus overall readiness. Refused in the setup session, before the list is " +
-			"confirmed, and for a topic id not in the sitting's scope. Call it once per graded answer, immediately " +
-			"after grading.",
-		parameters: apRecordResultInputObject,
-		prepareArguments: (args: unknown) => healEncodedArguments(args, apRecordResultInputObject) as never,
+			"confirmed, and for a topic id not in the sitting's scope. Call it once per multiple-choice answer, right " +
+			"after grading and before ap_question, in the same reply. The learner reads the verdict from this call: a ✓, " +
+			"or your `explanation`.",
+		parameters: apSittingResultInputObject,
+		prepareArguments: (args: unknown) => healEncodedArguments(args, apSittingResultInputObject) as never,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const course = ctx.courses.get(ctx.courseId);
@@ -1825,6 +1905,13 @@ function apRecordResultTool(ctx: ApToolContext): AgentTool<typeof apRecordResult
 			const topicProblems = topicGateProblems(course!, sitting!, input.topicId);
 			if (topicProblems.length > 0) return invalidInputResult("ap_record_result", topicProblems);
 
+			const explanation = input.explanation?.trim() ?? "";
+			if (input.result !== "correct" && explanation === "") {
+				return invalidInputResult("ap_record_result", [
+					"put what was missed, including the right answer, in `explanation` — it is what the learner reads",
+				]);
+			}
+
 			const updated = ctx.courses.recordResult(ctx.courseId, input.topicId, input.result, ctx.chatId);
 			const located = locateTopic(updated, input.topicId);
 			const ready = readiness(updated);
@@ -1832,10 +1919,15 @@ function apRecordResultTool(ctx: ApToolContext): AgentTool<typeof apRecordResult
 				(acc, unit) => ({ solid: acc.solid + unit.solid, total: acc.total + unit.total }),
 				{ solid: 0, total: 0 },
 			);
-			return textResult(
+			const text =
 				`Topic ${input.topicId} is now ${located?.topic.status ?? "unknown"}.\n` +
-					`Overall readiness: ${pct(totals.solid, totals.total)} (${totals.solid}/${totals.total} points solid).`,
-			);
+				`Overall readiness: ${pct(totals.solid, totals.total)} (${totals.solid}/${totals.total} points solid).`;
+			const verdict: RecordedVerdict = {
+				text,
+				result: input.result,
+				...(input.result === "correct" ? {} : { explanation }),
+			};
+			return { content: [{ type: "text", text }], details: verdict };
 		},
 	};
 }
@@ -2008,9 +2100,7 @@ export function apTools(ctx: ApToolContext, enabled?: EnabledTools): Record<stri
 		pdf_search: gateScoringGuideline(pdfTools.pdf_search!, ctx, "pdf_search"),
 		propose_units: proposeUnitsTool(ctx),
 		ap_progress: apProgressTool(ctx),
-		ap_mcq: apMcqTool(ctx, viewedThisTurn),
-		ap_frq: apFrqTool(ctx),
-		ap_frq_gen: apFrqGenTool(ctx, viewedThisTurn, pulledReadThisTurn),
+		ap_question: apQuestionTool(ctx, { viewedFigures: viewedThisTurn, pulledRead: pulledReadThisTurn }),
 		...(ctx.pulled ? { ap_pulled_examples: apPulledExamplesTool(ctx, ctx.pulled, pulledReadThisTurn) } : {}),
 		ap_rubric: apRubricTool(ctx),
 		ap_view_photo: apViewPhotoTool,

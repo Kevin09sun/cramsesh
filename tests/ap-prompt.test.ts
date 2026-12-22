@@ -45,7 +45,7 @@ describe("ap prompt composition", () => {
 			"ap_save_document",
 			"propose_units",
 			"ap_progress",
-			"ap_mcq",
+			"ap_question",
 			"ap_record_result",
 			"dontKnow",
 			"Never build the list from general knowledge",
@@ -83,13 +83,13 @@ describe("ap prompt composition", () => {
 		for (const sentence of [
 			"saves an official College Board document into the course's local store: from a `url` on a College Board site, or from a `path` the learner attached.",
 			"starts a background job that reads every saved paper with its scoring guideline and builds the question index: each question's pages, its parts, the topic each part tests, and the official rubric points.",
-			"asks one released free-response question, by its `questionId` from `ap_progress`.",
-			"returns that question's text, each part's topic, and each official rubric point with its id.",
+			"one released free-response question, by its `questionId` from `ap_progress`.",
+			"after the learner has answered a released question, returns that question's text",
 			"shows you one photo of the learner's written work, by the path in their answer.",
 			"corrects the topic a question part is tagged with, when the learner or the question itself shows the tag is wrong.",
 			"Once the learner has confirmed the list, find the released free-response papers for the course and the scoring guideline for each, on College Board's site, for every year published under the current course framework.",
 			"`ap_progress` gives the sitting's scope, its question kind, the topic queue, and, for free-response and mixed sittings, the released questions that fit the scope.",
-			"The learner's answer to each part, and the paths of any photos, arrive as the result of your `ap_frq` call; grade in that turn.",
+			"The learner's answer to each part, and the paths of any photos, arrive as the result of your `ap_question` call; grade in that turn.",
 			"Never present a question you wrote as a released College Board question, and never alter a released question.",
 			"Never read out, quote or summarise the scoring guideline before the learner has answered.",
 		]) {
@@ -108,21 +108,21 @@ describe("ap prompt composition", () => {
 		// each new prohibition.
 		for (const sentence of [
 			"read a stored document by the file name `ap_save_document` or `ap_progress` gave you: its page count, the text of a page range, or the pages where a phrase appears.",
-			"asks one multiple-choice question on one topic.",
-			"asks one released free-response question, by its `questionId` from `ap_progress`.",
+			"one multiple-choice question you write on one topic.",
+			"The learner sees the original page and answers every part in one go.",
 			"applies your grading of one answered released question: for each part, the ids of the rubric points earned.",
-			"asks one free-response question you wrote.",
-			"applies your grading of the generated question the learner just answered: for each part, the ids of the rubric points earned, numbered in the order you wrote them (`a1`, `a2`, `b1`).",
+			"one free-response question you wrote.",
+			"applies your grading of the question you wrote that the learner just answered: for each part, the ids of the rubric points earned, numbered in the order you wrote them (`a1`, `a2`, `b1`).",
 			"starts a background job that draws one precise figure from your brief.",
 			"shows you a finished figure, by its id, as the learner will see it.",
-			"every question is one you write, with `ap_mcq`.",
-			"for each topic, ask an unused released question with `ap_frq` when `ap_progress` lists one; when none fits or all are used, write one with `ap_frq_gen`.",
+			"every question is an `mcq` you write.",
+			"for each topic, ask an unused `released` question when `ap_progress` lists one; when none fits or all are used, write one as `written`.",
 			"follow the topic queue, alternating a multiple-choice question you write with a free-response question, released when an unused one covers the topic and written by you otherwise.",
 			"Before writing, read the topic's pages in the course description and the official sample questions for its unit, and model the question on them: the same skills, the same level, the same kind of wrong answers.",
 			"Use a figure only when the question cannot be asked properly without one: a graph to read, a diagram of a physical setup, a geometric construction.",
 			"For a released question, call `ap_rubric`.",
 			"Record the points earned on each part: `ap_record_frq` for a released question, `ap_record_gen` for one you wrote.",
-			"for each part that lost points, give the correct answer and say which points were lost and exactly why.",
+			"for each part that lost points, the correct answer, which points were lost and exactly why.",
 			"Never reveal a committed answer or a rubric point before the learner has answered.",
 			"Never use a figure you have not looked at.",
 		]) {
@@ -136,6 +136,18 @@ describe("ap prompt composition", () => {
 		assert.doesNotMatch(prompt, /Call it once per question, before you speak\./);
 		assert.doesNotMatch(prompt, /You pass nothing else/);
 		assert.doesNotMatch(prompt, /pose a fresh multiple-choice question on it with/);
+	});
+
+	it("keeps one question ahead, and puts everything the learner reads in the recording call", () => {
+		const prompt = composeInstructions("ap");
+		for (const rule of [
+			"The learner never waits for a question",
+			"A missed topic goes into `next` at once",
+			"Everything the learner should read about their answer goes in the recording call.",
+		]) {
+			assert.ok(prompt.includes(rule), `missing: ${rule}`);
+		}
+		assert.doesNotMatch(prompt, /`ap_mcq`|`ap_frq`|`ap_frq_gen`/, "the tools it replaced are gone");
 	});
 
 	it("lists own fragments first, then exactly the six allowlisted shared files", () => {

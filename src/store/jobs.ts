@@ -16,6 +16,7 @@ import type { JobStore } from "../core/ports.ts";
 import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { createFileCache } from "./file-cache.ts";
 
 /** Background jobs (data/jobs). Not in config.ts PATHS (orchestrator-owned). */
 const JOBS_DIR = path.join(PATHS.data, "jobs");
@@ -48,6 +49,10 @@ function createJob(init: CreateJobInit): JobRecord {
 	return record;
 }
 
+/** Every job as last read, shared between listings: read-only. Callers that
+ *  change a record go through getJob or listJobs, which read their own copy. */
+const known = createFileCache<JobRecord>((file) => getJob(path.basename(file, ".json")));
+
 function getJob(id: string): JobRecord | null {
 	try {
 		return JSON.parse(fs.readFileSync(jobFile(id), "utf-8")) as JobRecord;
@@ -64,6 +69,7 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	if (!record) return null;
 	const next: JobRecord = { ...record, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() };
 	writeFileAtomicSync(jobFile(id), JSON.stringify(next, null, "\t"), { allowInPlaceFallback: true });
+	known.forget(jobFile(id));
 	// EVERY write, not just status flips: progress-line updates must reach
 	// the dispatch cards (the view debounces the fetch bursts). A missing id
 	// wrote nothing and stays silent.
@@ -75,11 +81,11 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 function listJobs(chatId: string): JobRecord[] {
 	try {
 		fs.mkdirSync(JOBS_DIR, { recursive: true });
-		return fs
-			.readdirSync(JOBS_DIR)
-			.filter((f) => f.endsWith(".json"))
-			.map((f) => getJob(f.slice(0, -5)))
-			.filter((j): j is JobRecord => j !== null && j.chatId === chatId)
+		return known
+			.readAll(JOBS_DIR)
+			.filter((j) => j.chatId === chatId)
+			.map((j) => getJob(j.id))
+			.filter((j): j is JobRecord => j !== null)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {
 		return [];
@@ -94,10 +100,7 @@ function listJobsByChat(): Map<string, JobRecord[]> {
 	const grouped = new Map<string, JobRecord[]>();
 	try {
 		fs.mkdirSync(JOBS_DIR, { recursive: true });
-		for (const f of fs.readdirSync(JOBS_DIR)) {
-			if (!f.endsWith(".json")) continue;
-			const job = getJob(f.slice(0, -5));
-			if (!job) continue;
+		for (const job of known.readAll(JOBS_DIR)) {
 			const jobs = grouped.get(job.chatId);
 			if (jobs) jobs.push(job);
 			else grouped.set(job.chatId, [job]);
@@ -123,6 +126,7 @@ function deleteJobsForChat(chatId: string): number {
 	for (const job of listJobs(chatId)) {
 		try {
 			fs.unlinkSync(jobFile(job.id));
+			known.forget(jobFile(job.id));
 			removeLeftoverTemps(jobFile(job.id));
 			removed++;
 		} catch {

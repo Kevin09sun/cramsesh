@@ -76,7 +76,7 @@ function renderDock(props: {
 	// QuestionDockBar test below). No scroll context needed — the DockOverlay
 	// in the chat view owns that.
 	return renderToStaticMarkup(
-		<QuestionDock {...props} expanded={true} onExpand={() => {}} onSubmit={props.onSubmit ?? (() => {})} />,
+		<QuestionDock {...props} questionKey={props.toolCallId} expanded={true} onExpand={() => {}} onSubmit={props.onSubmit ?? (() => {})} />,
 	);
 }
 
@@ -90,17 +90,17 @@ describe("question submission draft restoration", () => {
 	};
 
 	it("restores a quiz selection, thinking, and confidence when its form remounts", () => {
-		const html = renderToStaticMarkup(<QuestionDock toolName="quiz" toolCallId="q1" input={quizInput} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
+		const html = renderToStaticMarkup(<QuestionDock toolName="quiz" toolCallId="q1" questionKey="q1" input={quizInput} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
 		assert.match(html, /role="radio" aria-checked="true" data-kbdrow="0"/);
 		assert.ok(html.includes("preserved reasoning"));
 		assert.ok(html.includes("90%"));
 	});
 
 	it("restores an ask's custom answer and a free-text answer", () => {
-		const custom = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask1" input={{ question: "Fixture?", options: [{ label: "Listed answer" }, { label: "Another answer" }], multiSelect: true }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
+		const custom = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask1" questionKey="ask1" input={{ question: "Fixture?", options: [{ label: "Listed answer" }, { label: "Another answer" }], multiSelect: true }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
 		assert.match(custom, /role="textbox"[^>]*aria-multiline="false"[^>]*>preserved custom answer<\/div>/);
 		assert.match(custom, /aria-checked="true" data-testid="other-option"/);
-		const text = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask2" input={{ question: "Fixture?" }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
+		const text = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask2" questionKey="ask2" input={{ question: "Fixture?" }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
 		assert.ok(text.includes("preserved free-text answer"));
 	});
 });
@@ -275,6 +275,7 @@ describe("render smoke tests", () => {
 			<QuestionDock
 				toolName="quiz"
 				toolCallId="t1"
+				questionKey="t1"
 				input={quizInput as never}
 				expanded={true}
 				phase="teach"
@@ -498,6 +499,7 @@ describe("teach-check reveal (W5 phase separation)", () => {
 				<QuestionDock
 					toolName="quiz"
 					toolCallId="t1"
+					questionKey="t1"
 					input={quizInput as never}
 					expanded={false}
 					reveal
@@ -516,6 +518,7 @@ describe("teach-check reveal (W5 phase separation)", () => {
 				<QuestionDock
 					toolName="quiz"
 					toolCallId="q1"
+					questionKey="q1"
 					input={quizInput as never}
 					expanded={false}
 					onExpand={() => {}}
@@ -708,6 +711,7 @@ describe("predict vs check rendering", () => {
 				{...{
 					toolName: "quiz" as const,
 					toolCallId: "call-p1",
+					questionKey: "call-p1",
 					input: { ...quizInput, type: "predict", nodeId: "planet-order" },
 				}}
 				expanded={true}
@@ -724,6 +728,7 @@ describe("predict vs check rendering", () => {
 				{...{
 					toolName: "quiz" as const,
 					toolCallId: "call-c1",
+					questionKey: "call-c1",
 					input: { ...quizInput, type: "check", nodeId: "planet-order" },
 				}}
 				expanded={true}

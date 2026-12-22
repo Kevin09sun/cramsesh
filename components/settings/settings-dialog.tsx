@@ -22,9 +22,7 @@
  */
 
 import {
-	createContext,
 	useCallback,
-	useContext,
 	useEffect,
 	useRef,
 	useState,
@@ -53,8 +51,6 @@ import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { BrowserSection } from "./browser-section.tsx";
-import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
-import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 
 /** Owner (2026-09-20): hints earn their place — mechanics-explaining
  *  prose is out; only the keyboard note stays (storage location is a
@@ -69,54 +65,16 @@ const SECTIONS = [
 	{ id: "general", label: "General" },
 	{ id: "about", label: "About" },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"];
+export type SectionId = (typeof SECTIONS)[number]["id"];
 
-/** `open(section?, row?)` — the optional ROW deep-links into the Keys
- *  section with that row unfolded (zero-keys wave: the dictation error's
- *  click lands on the Deepgram row). `row` is the KEY ID (the env-var
- *  name, e.g. DEEPGRAM_API_KEY — KeysSection's openRow state), not the
- *  row's testid. */
-const DialogContext = createContext<{ open: (section?: string, row?: string) => void }>({ open: () => {} });
-
-/** AppShell-level mount: the sidebar row and the mod+, chord call this.
- *  `open(section)` lands the dialog on a specific section (the first-run
- *  setup flow deep-links to Keys when no provider key exists yet). */
-export function SettingsDialogProvider({
-	children,
-}: {
-	children: React.ReactNode;
-}) {
-	const [show, setShow] = useState(false);
-	const [landOn, setLandOn] = useState<SectionId>("keys");
-	const [landOnRow, setLandOnRow] = useState<string | null>(null);
-	const open = useCallback((section?: string, row?: string) => {
-		setLandOn(section ? section as SectionId : "keys");
-		setLandOnRow(row ?? null);
-		setShow(true);
-	}, []);
-	useEffect(() => window.lh?.onOpenSettings?.((section) => open(section)), [open]);
-	return (
-		<ChatGPTUIProvider><NativeSubscriptionUIProvider><DialogContext.Provider value={{ open }}>
-			{children}
-			{show && (
-				<SettingsDialog onClose={() => setShow(false)} initialSection={landOn} initialRow={landOnRow} />
-			)}
-		</DialogContext.Provider></NativeSubscriptionUIProvider></ChatGPTUIProvider>
-	);
-}
-
-export function useSettingsDialog() {
-	return useContext(DialogContext);
-}
-
-function SettingsDialog({
+export function SettingsDialog({
 	onClose,
 	initialSection,
 	initialRow,
 }: {
 	onClose: () => void;
 	initialSection: SectionId;
-	/** The keys-section row to unfold (see DialogContext above). */
+	/** The keys-section row to unfold (see settings-dialog-provider.tsx). */
 	initialRow: string | null;
 }) {
 	const backdropDismiss = useBackdropDismiss(onClose);

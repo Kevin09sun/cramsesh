@@ -79,6 +79,7 @@ class FakeConnection implements CdpConnection {
 	clickRedirect: ClickRedirect | null = null;
 	/** An XHR that starts when the next mouseReleased click is dispatched. */
 	xhrOnClick: string | null = null;
+	xhrUrl = "https://canvas.example/data.json";
 	/** An iframe reports frameStartedLoading on the next mouseReleased click. */
 	iframeLoadingOnClick = false;
 	/** Page.navigate times out; "arrives" loads the page just after, "never" leaves it. */
@@ -274,7 +275,7 @@ class FakeConnection implements CdpConnection {
 			case "Input.dispatchMouseEvent": {
 				if (params.type === "mouseReleased") {
 					if (this.xhrOnClick) {
-						this.emit("Network.requestWillBeSent", { requestId: this.xhrOnClick, type: "XHR", request: { url: "https://canvas.example/data.json" } }, sessionId);
+						this.emit("Network.requestWillBeSent", { requestId: this.xhrOnClick, type: "XHR", request: { url: this.xhrUrl } }, sessionId);
 					}
 					if (this.iframeLoadingOnClick) {
 						this.emit("Page.frameStartedLoading", { frameId: "iframe-1" }, sessionId);
@@ -800,6 +801,30 @@ test("an XHR started by the action delays settling until it finishes", async () 
 	assert.ok(elapsed >= 400, `waited for the XHR (${elapsed} ms)`);
 	assert.ok(elapsed < 1_500, `then settled without the old fixed wait (${elapsed} ms)`);
 	assertNoRuntimeEnable(connection);
+});
+
+test("a widget's request that never finishes stops holding the page after 1 s; the page's own still holds it", async () => {
+	const settleTime = async (url: string): Promise<number> => {
+		const connection = makeConnection();
+		addShowMoreButton(connection);
+		connection.xhrOnClick = "xhr-1";
+		connection.xhrUrl = url;
+		connection.clickRedirect = {
+			url: "https://canvas.example/next",
+			title: "Next",
+			safeEntryId: 100,
+			safeUrl: "https://canvas.example/courses/1",
+		};
+		const browser = await start(connection);
+		await browser.snapshot();
+		const began = Date.now();
+		await browser.click(1);
+		return Date.now() - began;
+	};
+	const widget = await settleTime("https://giving.widget.test/embed");
+	assert.ok(widget >= 900 && widget < 2_500, `widget: ${widget} ms`);
+	const own = await settleTime("https://api.canvas.example/live");
+	assert.ok(own >= 9_000 && own < 12_000, `own: ${own} ms`);
 });
 
 test("an iframe starting to load is not a navigation", async () => {

@@ -1,6 +1,7 @@
+import { clientMessages } from "@/src/core";
 import { chatTokens, compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode } from "@/src/server";
 
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
 	const chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
@@ -11,14 +12,18 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 	// route died with the redesign; the Extract POST stays). getChat
 	// already 404'd, so the block exists.
 	// Wave D (owner-approved 2026-09-26): the record's messages are native
-	// agent history, served VERBATIM — the client derives its view
-	// (core/view.ts projectView). turnInFlight lets a returning client
+	// agent history — the client derives its view
+	// (core/view.ts projectView) — minus the tool output it doesn't
+	// render (core/client-record.ts). turnInFlight lets a returning client
 	// re-attach to a running turn; coverage is the chat view's ring meter.
 	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
-	const { imageSnapshots: _imageSnapshots, ...record } = chat;
+	const { imageSnapshots: _imageSnapshots, messages, ...record } = chat;
+	// ?messages=none: the widgets that need one field (coverage, settings,
+	// usage) don't download the transcript for it.
+	const withMessages = new URL(req.url).searchParams.get("messages") !== "none";
 	return Response.json({
 		...record,
-		messages: chat.messages,
+		...(withMessages ? { messages: clientMessages(messages) } : {}),
 		pricing: sessionCost(chat),
 		tokens: chatTokens(id),
 		turnInFlight: isTurnRunning(id),
