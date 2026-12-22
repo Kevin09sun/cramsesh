@@ -1,5 +1,5 @@
 import { parseStudyChunk } from "@/src/core";
-import { getChat, stores } from "@/src/server";
+import { stores } from "@/src/server";
 
 /**
  * The session clock's write seam (issue #16, owner-approved 2026-11-27).
@@ -18,7 +18,7 @@ import { getChat, stores } from "@/src/server";
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
+	if (!stores.chatStore.chatUsage(id)) return Response.json({ error: "Not found" }, { status: 404 });
 
 	const chunk = parseStudyChunk(await req.json().catch(() => null));
 	if (!chunk) return Response.json({ error: "Invalid time chunk" }, { status: 400 });

@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AnsweredCard } from "../components/answered-card.tsx";
+import { VerdictCard } from "../components/test-prep/verdict-card.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import {
 	answerForPresentation,
@@ -65,6 +66,22 @@ function answeredCheckPoint(overrides: Partial<QuestionAnswerData> = {}): Questi
 		...overrides,
 	};
 }
+
+describe("the verdict on an answer", () => {
+	const verdict = (output: unknown) =>
+		renderToStaticMarkup(<VerdictCard part={{ type: "tool-record_result", state: "output-available", toolCallId: "r", output } as never} />);
+
+	it("shows a ✓ or the explanation, never the status lines", () => {
+		assert.match(verdict({ text: "Item u-1 is now solid.", result: "correct" }), /data-result="correct".*✓/s);
+		const miss = verdict({ text: "Item u-1 is now gap.", result: "wrong", explanation: "It is telophase." });
+		assert.match(miss, /It is telophase\./);
+		assert.doesNotMatch(miss, /now gap/);
+	});
+
+	it("keeps the plain card for results saved before", () => {
+		assert.match(verdict("Item u-1 is now solid."), /tool-call-card/);
+	});
+});
 
 describe("test prep: check_point is explain-shaped", () => {
 	it('maps to the "explain" question kind', () => {

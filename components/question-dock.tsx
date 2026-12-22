@@ -121,6 +121,9 @@ export interface QuestionDockProps {
 	 * Absent = no Skip affordance (every other tool and session kind).
 	 */
 	onSkip?: () => Promise<void>;
+	/** The answer is in and goes out once the tutor has finished with the last
+	 *  one (test prep shows its questions one ahead). */
+	answerHeld?: boolean;
 }
 
 export function QuestionDock({
@@ -140,6 +143,7 @@ export function QuestionDock({
 	dictationClaim = true,
 	compactionRunning = false,
 	onSkip,
+	answerHeld = false,
 }: QuestionDockProps) {
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
@@ -281,6 +285,7 @@ export function QuestionDock({
 						dictationClaim={dictationClaim}
 						compactionRunning={compactionRunning}
 						onSkip={onSkip}
+						answerHeld={answerHeld}
 					/>
 				)}
 			</div>
@@ -381,6 +386,7 @@ function QuestionDockForm({
 	dictationClaim = true,
 	compactionRunning = false,
 	onSkip,
+	answerHeld = false,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	// AP multiple choice is quiz-shaped mechanically, but the verdict is the
@@ -517,7 +523,7 @@ function QuestionDockForm({
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
 	const submit = () => {
-		if (!canSubmit || compactionRunning) return;
+		if (!canSubmit || compactionRunning || answerHeld) return;
 		/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while
 		 * a run is live with reasoning still in Deepgram's hands. Stop the
 		 * run, let the last finals land in the target field, and only then
@@ -994,6 +1000,7 @@ function QuestionDockForm({
 			>
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
+					inert={answerHeld}
 					className="rounded-md border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium text-muted-foreground">
@@ -1072,7 +1079,7 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="min-w-0 truncate pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits, ⇧↵ newline"}
+								{compactionRunning ? "compacting session…" : answerHeld ? "checking your last answer first…" : "↵ submits, ⇧↵ newline"}
 						</span>
 						<div className="flex shrink-0 items-center gap-1.5">
 							{canSkip && (
@@ -1091,10 +1098,10 @@ function QuestionDockForm({
 							)}
 							<Button
 								type="submit"
-								disabled={!canSubmit || compactionRunning}
+								disabled={!canSubmit || compactionRunning || answerHeld}
 								className="ml-auto h-9 rounded-md px-3.5 text-sm font-medium"
 							>
-								Submit answer
+								{answerHeld ? "Submitting…" : "Submit answer"}
 							</Button>
 						</div>
 					</div>

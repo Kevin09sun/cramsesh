@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
-import type { ChatStore } from "../core/ports.ts";
+import type { ChatStore, ChatUsageLog } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, StudyTimeDay, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { mergeStudyTime, studyTimeTotal } from "../core/study-time.ts";
@@ -21,9 +21,12 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { createFileCache } from "./file-cache.ts";
+
+const CHAT_ID = /^[A-Za-z0-9_-]+$/;
 
 function chatFile(id: string): string {
-	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
+	if (!CHAT_ID.test(id)) throw new Error(`Invalid chat id: ${id}`);
 	return path.join(PATHS.chats, `${id}.json`);
 }
 
@@ -82,6 +85,7 @@ function createChat(
  *  A future-version guard lives on the read side (getChat). */
 function writeChat(record: ChatRecord): void {
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: true });
+	digests.forget(chatFile(record.id));
 }
 
 function getChat(id: string): ChatRecord | null {
@@ -102,55 +106,81 @@ function getChat(id: string): ChatRecord | null {
 	return parsed as ChatRecord;
 }
 
+/** What the lists need from one record, projected once per version of the file. */
+interface ChatDigest {
+	/** Null when the messages fail the projection: the row is left out of the
+	 *  list (per-record isolation, Wave B), its usage logs still count. */
+	summary: ChatSummary | null;
+	usage: ChatUsageLog;
+	studyTime: StudyTimeDay[];
+}
+
+const digests = createFileCache<ChatDigest>((file) => {
+	const record = getChat(path.basename(file, ".json"));
+	return record && digestOf(record);
+});
+
+function digestOf(record: ChatRecord): ChatDigest {
+	const { messages, tree: _tree, turns, extractions, studyTime, imageSnapshots: _imageSnapshots, ...summary } = record;
+	const digest = {
+		usage: { title: record.title, turns: turns ?? [], extractions: extractions ?? [] },
+		studyTime: studyTime ?? [],
+	};
+	// Per-record isolation (Wave B): a record whose messages fail the
+	// projection (e.g. pre-Wave-B UIMessage-format scratch — the
+	// zero-back-compat wipe makes these "corrupt") must not blank the
+	// whole sidebar — same isolation getChat's per-file catch gives.
+	try {
+		return {
+			...digest,
+			summary: {
+				// turns and extractions stay out of the list payload (list =
+				// summaries; usage aggregates ride the full record, the picker
+				// never needs them).
+				...summary,
+				// Study time (issue #16): the per-day log stays out of the list
+				// too — rows and the study boxes only need the total.
+				...(studyTimeTotal(studyTime) > 0 ? { timeMs: studyTimeTotal(studyTime) } : {}),
+				// Normalized kind: absent record field reads as teach.
+				kind: summary.kind ?? "teach",
+				messageCount: messages.length,
+				// Record-derived status for the session picker: phase from the
+				// transcript's explicit events (probe_done concluded / verdict
+				// accepted — docs/archive/probe-teach-split.md §4), pending question
+				// from the native dangling-call scan. Wave D: both folds read
+				// the NATIVE record (core/phases.ts phaseAt3Lh +
+				// native-messages.ts danglingQuestionOf). Liveness (busy) is
+				// NOT record-derived — the API route merges it (ChatListItem).
+				phase: phaseAt3Lh(messages),
+				pendingQuestion: danglingQuestionOf(messages) !== null,
+				// Practice: a posed problem with no conclude (the sidebar's
+				// "Problem waiting"); false on teaching sessions, which
+				// have no problem tool.
+				pendingProblem: activeProblemOf(messages) !== null,
+			},
+		};
+	} catch (err) {
+		console.error(`[chat ${summary.id}] summary projection failed:`, err);
+		return { ...digest, summary: null };
+	}
+}
+
 function listChats(): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
-		return fs
-			.readdirSync(PATHS.chats)
-			.filter((f) => f.endsWith(".json"))
-			.map((f) => getChat(f.slice(0, -5)))
-			.filter((r): r is ChatRecord => r !== null)
-			.map(({ messages, tree, turns, extractions, studyTime, imageSnapshots: _imageSnapshots, ...summary }) => {
-				// Per-record isolation (Wave B): a record whose messages fail the
-				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
-				// zero-back-compat wipe makes these "corrupt") must not blank the
-				// whole sidebar — same isolation getChat's per-file catch gives.
-				try {
-					return {
-						// turns and extractions stay out of the list payload (list =
-						// summaries; usage aggregates ride the full record, the picker
-						// never needs them).
-						...summary,
-						// Study time (issue #16): the per-day log stays out of the list
-						// too — rows and the study boxes only need the total.
-						...(studyTimeTotal(studyTime) > 0 ? { timeMs: studyTimeTotal(studyTime) } : {}),
-						// Normalized kind: absent record field reads as teach.
-						kind: summary.kind ?? "teach",
-						messageCount: messages.length,
-						// Record-derived status for the session picker: phase from the
-						// transcript's explicit events (probe_done concluded / verdict
-						// accepted — docs/archive/probe-teach-split.md §4), pending question
-						// from the native dangling-call scan. Wave D: both folds read
-						// the NATIVE record (core/phases.ts phaseAt3Lh +
-						// native-messages.ts danglingQuestionOf). Liveness (busy) is
-						// NOT record-derived — the API route merges it (ChatListItem).
-						phase: phaseAt3Lh(messages),
-						pendingQuestion: danglingQuestionOf(messages) !== null,
-						// Practice: a posed problem with no conclude (the sidebar's
-						// "Problem waiting"); false on teaching sessions, which
-						// have no problem tool.
-						pendingProblem: activeProblemOf(messages) !== null,
-					};
-				} catch (err) {
-					console.error(`[chat ${summary.id}] summary projection failed:`, err);
-					return null;
-				}
-			})
-			.filter((s) => s !== null)
+		return digests
+			.readAll(PATHS.chats)
+			.flatMap(({ summary }) => (summary ? [{ ...summary }] : []))
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {
 		return [];
 	}
+}
+
+/** A session's title and usage logs without its messages. Shared and
+ *  remembered between calls: read-only. */
+function chatUsage(id: string): ChatUsageLog | null {
+	return CHAT_ID.test(id) ? digests.read(chatFile(id))?.usage ?? null : null;
 }
 
 /** Persist the full native message list (the record IS the agent state —
@@ -235,6 +265,7 @@ function renameChat(id: string, title: string): ChatRecord {
 function deleteChat(id: string): boolean {
 	try {
 		fs.unlinkSync(chatFile(id));
+		digests.forget(chatFile(id));
 		removeLeftoverTemps(chatFile(id));
 		emit("chats-changed", {}); // only a real removal — the present-entry law
 		return true;
@@ -275,12 +306,8 @@ function studyTimeByDay(): StudyTimeDay[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
 		const totals = new Map<string, number>();
-		for (const file of fs.readdirSync(PATHS.chats)) {
-			if (!file.endsWith(".json")) continue;
-			const record = getChat(file.slice(0, -5));
-			for (const entry of record?.studyTime ?? []) {
-				totals.set(entry.day, (totals.get(entry.day) ?? 0) + entry.ms);
-			}
+		for (const { studyTime } of digests.readAll(PATHS.chats)) {
+			for (const entry of studyTime) totals.set(entry.day, (totals.get(entry.day) ?? 0) + entry.ms);
 		}
 		return [...totals]
 			.map(([day, ms]) => ({ day, ms }))
@@ -294,6 +321,7 @@ export const chatStore: ChatStore = {
 	createChat,
 	getChat,
 	listChats,
+	chatUsage,
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,

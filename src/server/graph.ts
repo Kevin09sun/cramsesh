@@ -43,9 +43,9 @@ export function graphCosts(): GraphCostSummary {
 	const chats = stores.chatStore
 		.listChats()
 		.flatMap((summary) => {
-			const record = stores.chatStore.getChat(summary.id);
-			return record?.extractions?.length
-				? [{ title: record.title ?? summary.id, extractions: record.extractions }]
+			const usage = stores.chatStore.chatUsage(summary.id);
+			return usage?.extractions.length
+				? [{ title: usage.title ?? summary.id, extractions: usage.extractions }]
 				: [];
 		});
 	const sources = stores.graphStore

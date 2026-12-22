@@ -20,6 +20,7 @@
  * learning evidence); custom markers are invisible, same as the view.
  */
 
+import type { RecordedVerdict } from "./test-prep.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
 	failedOutputCallIds,
@@ -200,6 +201,13 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		else if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered in his own words: ${out.text.trim()}`);
 		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
 		return { heading, body };
+	}
+
+	if (result.toolName === "record_result") {
+		const verdict = result.details as Partial<RecordedVerdict> | string | null | undefined;
+		if (verdict !== null && typeof verdict === "object" && verdict.result !== undefined) {
+			return { heading: "Verdict", body: [verdict.result === "correct" ? "✓" : (verdict.explanation ?? "")] };
+		}
 	}
 
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {

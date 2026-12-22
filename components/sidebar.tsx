@@ -10,7 +10,7 @@ import { ActivitySection } from "@/components/activity-dock";
 import { CramseshMark } from "@/components/cramsesh-mark";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
-import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
+import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog-provider.tsx";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { WelcomeButton } from "@/components/welcome-guide";

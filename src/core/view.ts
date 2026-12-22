@@ -32,6 +32,7 @@
  * Pure and deterministic: client-safe (no node deps), same input → same view.
  */
 
+import { checkPointKey, checkPointQuestions } from "./check-point.ts";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
@@ -136,6 +137,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 	}
 
+	// A check_point part shows its question, which an earlier call may have written.
+	const checks = checkPointQuestions(messages).asked;
+
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
 		return last && last.role === "assistant" ? last : undefined;
@@ -232,6 +236,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
+						const check = checks.get(checkPointKey(m.id, contentIndex));
+						if (check) part.input = check.input;
 					}
 					if (block.name === SEND_TO_USER_TOOL) {
 						// Failed/aborted generations never execute their calls;

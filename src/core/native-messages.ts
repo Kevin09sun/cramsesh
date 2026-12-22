@@ -44,6 +44,7 @@ import {
 	THINKING_LABEL,
 } from "./contracts/chat.ts";
 import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.ts";
+import { CHECK_POINT_TOOL, checkPointKey, checkPointQuestions, writtenAheadKey } from "./check-point.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 
@@ -244,6 +245,7 @@ export function newAnswerResult(
 	toolCallId: string,
 	toolName: string,
 	answer: unknown,
+	question?: { input: unknown; writtenBy?: string },
 ): LhMessage & ToolResultMessage {
 	const compact = JSON.stringify(compactAnswerForModel(answer as QuestionAnswerData));
 	// check_point, ap_mcq, ap_frq and ap_frq_gen only (controller rulings,
@@ -261,12 +263,18 @@ export function newAnswerResult(
 						? AP_FRQ_GEN_ANSWER_FRAME
 						: undefined;
 	const framed = frame !== undefined && !(answer as QuestionAnswerData | null)?.dismissed;
+	// A question written ahead sits in an EARLIER call's arguments than the one
+	// this result belongs to, so the result names what it answers — a dismissal
+	// too, or the skip would read as skipping the wrong question.
+	const written = question?.writtenBy === undefined
+		? ""
+		: `The question on screen was the one you wrote ahead as \`next\`:\n${JSON.stringify(question.input)}\n\n`;
 	return {
 		id: newMessageId(),
 		role: "toolResult",
 		toolCallId,
 		toolName,
-		content: [{ type: "text", text: framed ? `${frame}\n\n${compact}` : compact }],
+		content: [{ type: "text", text: `${framed ? `${frame}\n\n` : ""}${written}${compact}` }],
 		// 0.87.1 narrowed ToolResultMessage.details to JsonRepresentation —
 		// our payloads are JSON-safe answer structures, so the cast is honest.
 		details: answer as ToolResultMessage["details"],
@@ -726,9 +734,11 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
  *  result in the tail — never a failed generation or malformed fragment. */
 export function danglingQuestionOf(
 	messages: readonly LhMessage[],
-): { toolCallId: string; tool: string; input: unknown } | null {
+): { toolCallId: string; tool: string; input: unknown; writtenBy?: string } | null {
 	const question = questionCallsOf(messages).find(call => call.status === "answerable");
-	return question ? { toolCallId: question.toolCallId, tool: question.tool, input: question.input } : null;
+	return question
+		? { toolCallId: question.toolCallId, tool: question.tool, input: question.input, ...(question.writtenBy === undefined ? {} : { writtenBy: question.writtenBy }) }
+		: null;
 }
 
 /** The same authority, retaining native boundaries for the client dock.
@@ -754,7 +764,7 @@ export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuesti
 	return {
 		toolCallId: question.toolCallId, tool: question.tool, input: question.input,
 		messageId: question.messageId, contentIndex: question.contentIndex,
-		key: occurrences > 1 ? JSON.stringify([question.messageId, question.contentIndex, question.toolCallId]) : question.toolCallId,
+		key: question.writtenBy !== undefined ? writtenAheadKey(question.writtenBy) : occurrences > 1 ? JSON.stringify([question.messageId, question.contentIndex, question.toolCallId]) : question.toolCallId,
 	};
 }
 
@@ -769,6 +779,8 @@ function isLiveQuestionPlaceholder(message: LhMessage): boolean {
 
 export interface QuestionCall extends Omit<PendingQuestion, "key"> {
 	status: "streaming" | "answerable" | "malformed" | "failed";
+	/** The earlier check_point call that wrote this question ahead. */
+	writtenBy?: string;
 }
 
 /** Newest native assistant only; siblings remain in call order. No result
@@ -780,14 +792,20 @@ export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] 
 		if (assistant.role !== "assistant") continue;
 		const answered = resultIdsFrom(messages.slice(mi + 1));
 		const calls: QuestionCall[] = [];
+		const checks = assistant.content.some((block) => block.type === "toolCall" && block.name === CHECK_POINT_TOOL)
+			? checkPointQuestions(messages).asked
+			: undefined;
 		for (const [contentIndex, block] of assistant.content.entries()) {
 			if (block.type !== "toolCall" || !(QUESTION_TOOLS as readonly string[]).includes(block.name) || answered.has(block.id)) continue;
+			const check = block.name === CHECK_POINT_TOOL ? checks?.get(checkPointKey(assistant.id, contentIndex)) : undefined;
+			const input = check ? check.input : block.arguments;
 			const status = assistant.stopReason === "error" || assistant.stopReason === "aborted" ? "failed"
 				: assistant.stopReason === "pending" ? "streaming"
-				: assistant.stopReason === "length" || block.argumentsError || !parseQuestionInput(block.name, block.arguments) ? "malformed"
+				: assistant.stopReason === "length" || block.argumentsError || !parseQuestionInput(block.name, input) ? "malformed"
 				: "answerable";
-			calls.push({ toolCallId: block.id, tool: block.name, input: block.arguments,
-				messageId: assistant.id, contentIndex, status });
+			calls.push({ toolCallId: block.id, tool: block.name, input,
+				messageId: assistant.id, contentIndex, status,
+				...(check?.writtenBy === undefined ? {} : { writtenBy: check.writtenBy }) });
 		}
 		return calls; // never revive older calls, even when this message has none
 	}

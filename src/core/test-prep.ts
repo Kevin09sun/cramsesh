@@ -27,6 +27,15 @@ export interface PointAttempt {
 	result: AnswerResult;
 }
 
+/** `record_result`'s saved details: what the learner is shown about an answer. */
+export interface RecordedVerdict {
+	/** The model-facing status lines. */
+	text: string;
+	result: AnswerResult;
+	/** What was missed, with the right answer; only on a miss. */
+	explanation?: string;
+}
+
 export interface TestItem {
 	id: string;
 	text: string;

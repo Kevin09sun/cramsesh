@@ -24,7 +24,7 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { PATHS } from "../../../config.ts";
-import { explainInputBase, explainInputProblems } from "../../core/question-core.ts";
+import { explainInputProblems } from "../../core/question-core.ts";
 import {
 	nextQueue,
 	openItems,
@@ -34,9 +34,12 @@ import {
 	readiness,
 	readinessPercent,
 } from "../../core/test-prep.ts";
-import type { ItemResult, PlanDraftSection, TestPoint, TestRecord } from "../../core/test-prep.ts";
+import type { ItemResult, PlanDraftSection, RecordedVerdict, TestPoint, TestRecord } from "../../core/test-prep.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import type { EnabledTools } from "../../core/pending.ts";
+import { checkPointInputObject, checkPointQuestions, upcomingQuestionOf, type CheckPointFold } from "../../core/check-point.ts";
+import type { LhMessage } from "../../core/native-messages.ts";
+import { parseExplainInput } from "../../core/tool-parts.ts";
 import { invalidInputResult, questionResult } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
@@ -65,6 +68,9 @@ export interface TestPrepToolContext {
 	chatId: string;
 	testId: string;
 	tests: TestPrepStore;
+	/** The chat's saved messages: which question is waiting, and whether the
+	 *  last answer is recorded, are read from them. */
+	record: () => readonly LhMessage[];
 	/** THE RARELY-NEEDED SET (the practice-tools idiom, 2026-11-10): the
 	 *  research + pdf + sweep jobs, injected by the composition root. The
 	 *  sweep job reads the materials folder and proposes the plan; pdf
@@ -310,106 +316,111 @@ function testProgressTool(ctx: TestPrepToolContext): AgentTool<typeof testProgre
 
 // ─── check_point ────────────────────────────────────────────────────────────
 
-export const checkPointInputObject = Type.Object({
-	pointId: Type.String({
-		description:
-			"REQUIRED — the plan point this question checks, exactly as it appears in test_progress. " +
-			"Validated against the confirmed plan; an unknown id is rejected.",
-	}),
-	itemId: Type.String({
-		description:
-			"REQUIRED — the ONE open checklist item this question checks, an id from test_progress. One question checks one item.",
-	}),
-	...explainInputBase.properties,
-	// OVERRIDE the inherited explain description: one part, one thing asked.
-	question: Type.String({
-		description:
-			"The single question to ask, in one part: no (a)/(b) parts, no Part 1/Part 2, no numbered list of cases to " +
-			"answer each. A multiple-choice question letters its options A, B, C, D; a calculation asks for one result.",
-	}),
-	// OVERRIDE the inherited explain description: its "shown to him on
-	// submit" sentence is false for test prep — the learner sees only the
-	// ✓ verdict or the agent's explanation.
-	correctAnswer: Type.String({
-		description:
-			"REQUIRED. The full correct answer in your own words, reasoning included — COMMITTED before the learner " +
-			"ever sees the question. The commitment is immutable: when his answer returns, grade it strictly against this " +
-			"text — never revise the commitment after seeing his words, and never mark a wrong answer right to be kind. " +
-			"The committed answer is NEVER shown to the learner: he sees only a ✓ verdict when right, or your " +
-			"explanation when wrong.",
-	}),
-	// OVERRIDE the inherited explain description: `details` is the VISIBLE
-	// channel — after a miss this sitting it carries the explanation.
-	details: Type.Optional(
-		Type.String({
-			description:
-				"Optional extra context shown under the question. REQUIRED after a miss this sitting (the asked item's last " +
-				"answer in this chat was wrong or dontKnow): the short explanation, including the right answer — one or " +
-				"two sentences. The learner sees it with the fresh question; it is rejected when blank.",
-		}),
-	),
-});
+interface CheckPointQuestion {
+	pointId: string;
+	itemId: string;
+	question: string;
+	correctAnswer: string;
+	details?: string;
+}
+
+/** The waiting question as the learner sees it; its ids ride beside the text. */
+function parseWritten(input: unknown): CheckPointQuestion | undefined {
+	const question = parseExplainInput(input);
+	const { pointId, itemId } = (input ?? {}) as Partial<CheckPointQuestion>;
+	if (!question || typeof pointId !== "string" || typeof itemId !== "string") return undefined;
+	return { ...question, pointId, itemId };
+}
+
+/** Why this question cannot be shown to the learner; empty when it can. */
+function questionProblems(ctx: TestPrepToolContext, input: CheckPointQuestion): string[] {
+	const problems = pointGateProblems(ctx, input.pointId);
+	if (problems.length > 0) return problems;
+	const authoring = [...explainInputProblems(input), ...questionPartsProblems(input.question)];
+	if (authoring.length > 0) return authoring;
+	const test = ctx.tests.get(ctx.testId);
+	const located = test ? locatePoint(test, input.pointId) : null;
+	// The item must belong to the point and still be open: a solid item is
+	// never re-asked, and an item fixed in this sitting is re-checked in a
+	// later one.
+	const item = located?.point.items.find((entry) => entry.id === input.itemId);
+	if (!item) return [`item ${input.itemId} is not in point ${input.pointId} — use ids from test_progress`];
+	if (item.status === "solid") return [`item ${input.itemId} is already solid — never re-ask a solid item`];
+	if (item.status === "fixed-recheck" && item.fixedIn === ctx.chatId) {
+		return [`item ${input.itemId} was fixed this sitting — it is re-checked in a later sitting`];
+	}
+	return [];
+}
+
+/** The learner's last answer must be on record before the sitting moves on:
+ *  posing ends the turn, so a result left for later would be lost. */
+function unrecordedAnswer(ctx: TestPrepToolContext, answered: CheckPointFold["answered"]): string[] {
+	if (!answered || answered.dismissed) return [];
+	const { pointId, itemId } = (answered.input ?? {}) as Partial<CheckPointQuestion>;
+	const test = ctx.tests.get(ctx.testId);
+	const located = test && pointId !== undefined ? locatePoint(test, pointId) : null;
+	const item = located?.point.items.find((entry) => entry.id === itemId);
+	// Gone from the plan since: nothing left to record it on.
+	if (!item) return [];
+	const recorded = item.history.some(
+		(attempt) => attempt.chatId === ctx.chatId && Date.parse(attempt.at) >= answered.at,
+	);
+	return recorded
+		? []
+		: [`the learner's answer on item ${item.id} is not recorded — call record_result for it first, then check_point again`];
+}
 
 function checkPointTool(ctx: TestPrepToolContext): AgentTool<typeof checkPointInputObject> {
 	return {
 		name: "check_point",
 		label: "check_point",
 		description:
-			"Ask the learner to EXPLAIN one point from the test plan in his own words — a graded check with NO options: " +
-			"he types a free-text answer. `itemId` names the ONE open checklist item this question checks: it must belong " +
-			"to the point and still be open (never an item that is already solid or was fixed this sitting). The " +
-			"question asks one thing in one part; a question with (a)/(b) parts, Part 1/Part 2 or a numbered list of " +
-			"cases is rejected. " +
+			"Show the learner one question from the test plan and write the question after it. He types a free-text " +
+			"answer in his own words; there are no options to click. `ask` is the question shown now and `next` is the " +
+			"one after it, which he sees the moment he answers. Once a question is waiting, leave `ask` out: the call " +
+			"shows the waiting question and you only write the new `next`. Each question names the ONE open checklist " +
+			"item it checks (`itemId`, never an item that is already solid or was fixed this sitting) and asks one " +
+			"thing in one part; (a)/(b) parts, Part 1/Part 2 or a numbered list of cases are rejected. " +
 			"THE COMMITMENT RULE: correctAnswer is the FULL correct answer in your own " +
 			"words, reasoning included, COMMITTED before he ever sees the question. When his answer returns, grade it " +
 			"strictly against the commitment — never revise it after seeing his words. THE COMMITTED ANSWER IS NEVER " +
-			"SHOWN TO THE LEARNER: he sees only a ✓ verdict when right, or your explanation when wrong. AFTER A MISS " +
-			"(the item's last answer in this sitting was wrong or \"I don't know\") the fresh check_point MUST carry " +
-			"the short explanation, including the right answer, in `details` — the learner sees it with the question; " +
-			"the call is rejected without it. pointId must name a point in the confirmed plan (validated at call " +
-			"time). ONE question per turn: call a single check_point, then end your turn — his answer determines the " +
-			"next.",
+			"SHOWN TO THE LEARNER: he sees only a ✓ verdict when right, or your explanation when wrong. " +
+			"ONE call per turn, after his last answer is recorded: call check_point, then end your turn.",
 		parameters: checkPointInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, checkPointInputObject) as never,
 		executionMode: "sequential",
-		execute: async (_toolCallId, input) => {
-			const problems = pointGateProblems(ctx, input.pointId);
-			if (problems.length > 0) return invalidInputResult("check_point", problems);
-			const authoring = [...explainInputProblems(input), ...questionPartsProblems(input.question)];
-			if (authoring.length > 0) return invalidInputResult("check_point", authoring);
-			const test = ctx.tests.get(ctx.testId);
-			const located = test ? locatePoint(test, input.pointId) : null;
-			// The item must belong to the point and still be open: a solid item
-			// is never re-asked, and an item fixed in this sitting is re-checked
-			// in a later one.
-			const item = located?.point.items.find((entry) => entry.id === input.itemId);
-			if (!item) {
-				return invalidInputResult("check_point", [
-					`item ${input.itemId} is not in point ${input.pointId} — use ids from test_progress`,
-				]);
+		execute: async (toolCallId, input) => {
+			if ("question" in input) {
+				return invalidInputResult("check_point", ["put the question inside `ask` or `next`, not at the top level"]);
 			}
-			if (item.status === "solid") {
-				return invalidInputResult("check_point", [
-					`item ${input.itemId} is already solid — never re-ask a solid item`,
-				]);
+			const record = ctx.record();
+			const { waiting, answered } = checkPointQuestions(record, toolCallId);
+			const unrecorded = unrecordedAnswer(ctx, answered);
+			if (unrecorded.length > 0) return invalidInputResult("check_point", unrecorded);
+
+			const written = waiting ? (parseWritten(waiting.input)) : undefined;
+			const shown = input.ask ?? written;
+			if (!shown) {
+				return invalidInputResult("check_point", ["no question is waiting — put the question to show now in `ask`"]);
 			}
-			if (item.status === "fixed-recheck" && item.fixedIn === ctx.chatId) {
-				return invalidInputResult("check_point", [
-					`item ${input.itemId} was fixed this sitting — it is re-checked in a later sitting`,
-				]);
+			// He may already be typing an answer to it.
+			if (input.ask && written && upcomingQuestionOf(record, toolCallId) && questionProblems(ctx, written).length === 0) {
+				return invalidInputResult("check_point", ["the learner already sees the waiting question — leave `ask` out and write only `next`"]);
 			}
-			// THE POST-MISS EXPLANATION (live-testing fix, 2026-11-11): the
-			// learner never sees reasoning, so after a miss in THIS sitting the
-			// fresh question must carry the explanation on its visible `details`
-			// field. Earlier-sitting misses do not gate (a new sitting starts
-			// with a clean explanation).
-			const last = item.history.at(-1);
-			const missedThisSitting =
-				last !== undefined && last.chatId === ctx.chatId && (last.result === "wrong" || last.result === "dontKnow");
-			if (missedThisSitting && (input.details ?? "").trim().length === 0) {
-				return invalidInputResult("check_point", [
-					"after a miss, put the short explanation (including the right answer) in `details` — the learner sees it with the fresh question",
-				]);
+			const problems = questionProblems(ctx, shown);
+			if (problems.length > 0) {
+				return invalidInputResult(
+					"check_point",
+					input.ask ? problems : [`the waiting question can no longer be asked (${problems.join("; ")}) — put a fresh one in \`ask\``],
+				);
+			}
+			if (input.next) {
+				const nextProblems = input.next.itemId === shown.itemId
+					? [`item ${shown.itemId} is the one being asked now — pick another open item, or leave \`next\` out when none is left`]
+					: questionProblems(ctx, input.next);
+				if (nextProblems.length > 0) {
+					return invalidInputResult("check_point", nextProblems.map((problem) => `next: ${problem}`));
+				}
 			}
 			return questionResult();
 		},
@@ -430,6 +441,13 @@ export const recordResultInputObject = Type.Object({
 			"REQUIRED — the graded outcome as a bare word: correct, wrong, or dontKnow. A hint-assisted or " +
 			"self-assessed answer is never correct.",
 	}),
+	explanation: Type.Optional(
+		Type.String({
+			description:
+				"REQUIRED when the result is wrong or dontKnow: what was missed, including the right answer, in one or two " +
+				"sentences written to the learner. This is what they read. Leave it out when the result is correct: they see a ✓.",
+		}),
+	),
 });
 
 function recordResultTool(ctx: TestPrepToolContext): AgentTool<typeof recordResultInputObject> {
@@ -440,7 +458,8 @@ function recordResultTool(ctx: TestPrepToolContext): AgentTool<typeof recordResu
 			"Record the learner's graded outcome for the checklist item one question checked: correct only if the " +
 			"answer got it fully right. Returns the item's new status, the point's status and overall readiness. " +
 			"Refused before the plan is confirmed, for a point id not in the plan, and for an item id that is not in " +
-			"that point. Call it once per check, immediately after grading the learner's answer.",
+			"that point. Call it once per answer, right after grading and before check_point. The " +
+			"learner reads the verdict from this call: a ✓, or your `explanation`.",
 		parameters: recordResultInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, recordResultInputObject) as never,
 		executionMode: "sequential",
@@ -456,6 +475,12 @@ function recordResultTool(ctx: TestPrepToolContext): AgentTool<typeof recordResu
 					`item ${input.itemId} is not in point ${input.pointId} — use ids from test_progress`,
 				]);
 			}
+			const explanation = input.explanation?.trim() ?? "";
+			if (input.result !== "correct" && explanation === "") {
+				return invalidInputResult("record_result", [
+					"after a miss, `explanation` is required: what was missed, including the right answer — the learner reads it",
+				]);
+			}
 			const results: ItemResult[] = [{ itemId: input.itemId, result: input.result }];
 			const updated = ctx.tests.recordResult(ctx.testId, input.pointId, results, ctx.chatId);
 			const after = locatePoint(updated, input.pointId);
@@ -465,13 +490,17 @@ function recordResultTool(ctx: TestPrepToolContext): AgentTool<typeof recordResu
 				{ solid: 0, total: 0 },
 			);
 			const item = after?.point.items.find((candidate) => candidate.id === input.itemId);
-			return textResult(
-				[
+			const text = [
 					`Item ${input.itemId} is now ${item?.status ?? "unknown"}.`,
 					`Point ${input.pointId} is now ${after?.point.status ?? "unknown"}.`,
 					`Overall readiness: ${pct(totals.solid, totals.total)} (${totals.solid}/${totals.total} items solid).`,
-				].join("\n"),
-			);
+				].join("\n");
+			const verdict: RecordedVerdict = {
+				text,
+				result: input.result,
+				...(input.result === "correct" ? {} : { explanation }),
+			};
+			return { content: [{ type: "text", text }], details: verdict };
 		},
 	};
 }

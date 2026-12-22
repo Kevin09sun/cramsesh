@@ -642,7 +642,7 @@ async function mountUnitsCard() {
 	let current = reviewRecord();
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-		if (url === "/api/chats/chat_1") return Response.json({ id: "chat_1", apCourseId: "ap_1" });
+		if (url === "/api/chats/chat_1?messages=none") return Response.json({ id: "chat_1", apCourseId: "ap_1" });
 		if (url === "/api/ap/ap_1/plan" && (init?.method ?? "GET") === "GET") return Response.json(current);
 		if (url === "/api/ap/ap_1/plan" && init?.method === "PUT") {
 			const body = JSON.parse(String(init.body)) as { sections: ApCourseRecord["sections"]; confirm: boolean };

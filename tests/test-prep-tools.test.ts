@@ -25,11 +25,12 @@ import type { AnswerResult, ItemResult, PlanDraftSection, PointStatus, TestRecor
 import { QUESTION_TOOLS, toolQuestionKind } from "../src/core/pending.ts";
 import { createTestPrepAgent } from "../src/agent/teacher-agent.ts";
 import {
-	checkPointInputObject,
 	proposePlanInputObject,
 	testPrepTools,
 	type TestPrepToolContext,
 } from "../src/agent/tools/test-prep.ts";
+import { checkPointQuestionObject } from "../src/core/check-point.ts";
+import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -162,8 +163,8 @@ function fakeTests(initial: TestRecord): {
 	return { tests, calls, current: () => current };
 }
 
-function ctxOf(tests: TestPrepToolContext["tests"]): TestPrepToolContext {
-	return { chatId: "chat_now", testId: "test_1", tests };
+function ctxOf(tests: TestPrepToolContext["tests"], record: LhMessage[] = []): TestPrepToolContext {
+	return { chatId: "chat_now", testId: "test_1", tests, record: () => record };
 }
 
 /** A scripted pi engine — the agent factories need one injected (BYOK). */
@@ -181,6 +182,16 @@ const CHECK_INPUT = {
 	question: "What are the stages of mitosis, in order?",
 	correctAnswer: "Prophase, metaphase, anaphase, telophase.",
 };
+
+const RECHECK_INPUT = { ...CHECK_INPUT, pointId: "p_recheck", itemId: "r-1" };
+
+/** A saved check_point call, and the learner's answer to it. */
+function posed(id: string, args: Record<string, unknown>): LhMessage {
+	return { id: `m_${id}`, role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id, name: "check_point", arguments: args }] } as never;
+}
+function answerTo(id: string, at: string): LhMessage {
+	return { ...newAnswerResult(id, "check_point", { kind: "explain", text: "his answer" }), timestamp: Date.parse(at) } as LhMessage;
+}
 
 /** The fixture record with p_unchecked's item carrying exactly one prior attempt. */
 function withLastAttempt(result: AnswerResult, chatId: string, status: PointStatus): TestRecord {
@@ -364,7 +375,7 @@ describe("propose_plan", () => {
 				throw new Error("Test not found: test_missing");
 			},
 		};
-		const tool = testPrepTools({ chatId: "chat_now", testId: "test_missing", tests: missing }).propose_plan!;
+		const tool = testPrepTools({ chatId: "chat_now", testId: "test_missing", tests: missing, record: () => [] }).propose_plan!;
 
 		const result = await tool.execute("call_plan", { sections: DRAFT } as never);
 		assert.equal(result.isError, true);
@@ -378,7 +389,7 @@ describe("check_point", () => {
 	it("REFUSES before the plan is confirmed — no mutation", async () => {
 		const { tests, calls } = fakeTests(recordOf({ planConfirmed: false }));
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", CHECK_INPUT as never);
+		const result = await tool.execute("call_q", { ask: CHECK_INPUT } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /not confirmed/i);
 		assert.equal(calls.recordResult.length, 0);
@@ -388,7 +399,7 @@ describe("check_point", () => {
 	it("REFUSES an unknown point id — no mutation", async () => {
 		const { tests, calls } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", { ...CHECK_INPUT, pointId: "p_ghost" } as never);
+		const result = await tool.execute("call_q", { ask: { ...CHECK_INPUT, pointId: "p_ghost" } } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /p_ghost/);
 		assert.equal(calls.recordResult.length, 0);
@@ -397,7 +408,7 @@ describe("check_point", () => {
 	it("poses the pending question and ends the turn exactly like recall", async () => {
 		const { tests } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", CHECK_INPUT as never);
+		const result = await tool.execute("call_q", { ask: CHECK_INPUT } as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
 		assert.match((result.content[0] as { text: string }).text, /Question posed/);
@@ -407,7 +418,7 @@ describe("check_point", () => {
 	it("REFUSES an item id that is not in the point", async () => {
 		const { tests, calls } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", { ...CHECK_INPUT, itemId: "r-1" } as never);
+		const result = await tool.execute("call_q", { ask: { ...CHECK_INPUT, itemId: "r-1" } } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /r-1/);
 		assert.equal(calls.recordResult.length, 0);
@@ -423,7 +434,7 @@ describe("check_point", () => {
 		for (const question of multiPart) {
 			const { tests } = fakeTests(recordOf());
 			const tool = testPrepTools(ctxOf(tests)).check_point!;
-			const result = await tool.execute("call_q", { ...CHECK_INPUT, question } as never);
+			const result = await tool.execute("call_q", { ask: { ...CHECK_INPUT, question } } as never);
 			assert.equal(result.isError, true, question);
 			assert.match((result.details as { problems: string[] }).problems[0]!, /ONE thing in one part.*later questions/);
 		}
@@ -438,7 +449,7 @@ describe("check_point", () => {
 		for (const question of onePart) {
 			const { tests } = fakeTests(recordOf());
 			const tool = testPrepTools(ctxOf(tests)).check_point!;
-			const result = await tool.execute("call_q", { ...CHECK_INPUT, question } as never);
+			const result = await tool.execute("call_q", { ask: { ...CHECK_INPUT, question } } as never);
 			assert.equal(result.isError, undefined, question);
 		}
 	});
@@ -446,7 +457,7 @@ describe("check_point", () => {
 	it("REFUSES an item that is already solid", async () => {
 		const { tests } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", { ...CHECK_INPUT, pointId: "p_solid", itemId: "s-1" } as never);
+		const result = await tool.execute("call_q", { ask: { ...CHECK_INPUT, pointId: "p_solid", itemId: "s-1" } } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /already solid/);
 	});
@@ -471,7 +482,7 @@ describe("check_point", () => {
 		});
 		const { tests } = fakeTests(fixedHere);
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", CHECK_INPUT as never);
+		const result = await tool.execute("call_q", { ask: CHECK_INPUT } as never);
 		assert.equal(result.isError, true);
 		assert.equal(
 			(result.details as { problems: string[] }).problems[0]!,
@@ -484,7 +495,7 @@ describe("check_point", () => {
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
 		const result = await tool.execute(
 			"call_q",
-			{ ...CHECK_INPUT, pointId: "p_recheck", itemId: "r-1" } as never,
+			{ ask: RECHECK_INPUT } as never,
 		);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
@@ -498,7 +509,7 @@ describe("check_point", () => {
 
 	it("overrides the inherited correctAnswer description — no 'shown to him' leak", () => {
 		const description =
-			(checkPointInputObject.properties.correctAnswer as { description?: string }).description ?? "";
+			(checkPointQuestionObject.properties.correctAnswer as { description?: string }).description ?? "";
 		assert.doesNotMatch(description, /shown to him/i);
 		assert.match(description, /never shown to the learner/i);
 		assert.match(description, /COMMITTED before/i);
@@ -507,65 +518,74 @@ describe("check_point", () => {
 	it("enforces the explain commitment rule (empty correctAnswer refuses)", async () => {
 		const { tests } = fakeTests(recordOf());
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", { ...CHECK_INPUT, correctAnswer: "   " } as never);
+		const result = await tool.execute("call_q", { ask: { ...CHECK_INPUT, correctAnswer: "   " } } as never);
 		assert.equal(result.isError, true);
 		assert.match((result.details as { problems: string[] }).problems[0]!, /correctAnswer/i);
 	});
 
-	it("REFUSES a fresh check after a miss this sitting without details — no mutation", async () => {
-		for (const result of ["wrong", "dontKnow"] as const) {
-			const { tests, calls } = fakeTests(withLastAttempt(result, "chat_now", "gap"));
-			const tool = testPrepTools(ctxOf(tests)).check_point!;
-			const refused = await tool.execute("call_q", CHECK_INPUT as never);
-			assert.equal(refused.isError, true);
-			assert.match(
-				(refused.details as { problems: string[] }).problems[0]!,
-				/after a miss, put the short explanation/i,
-			);
-			assert.equal(calls.recordResult.length, 0);
-			assert.equal(calls.savePlan.length, 0);
-		}
+	it("REFUSES to pose before the last answer is recorded, and accepts once it is", async () => {
+		const answered = [posed("call_1", { ask: CHECK_INPUT }), answerTo("call_1", "2026-11-10T00:30:00.000Z")];
+		const { tests } = fakeTests(recordOf());
+		const tools = testPrepTools(ctxOf(tests, answered));
+		const refused = await tools.check_point!.execute("call_q", { ask: RECHECK_INPUT } as never);
+		assert.equal(refused.isError, true);
+		assert.match((refused.details as { problems: string[] }).problems[0]!, /u-1 is not recorded.*record_result/);
+		await tools.record_result!.execute("call_r", { pointId: "p_unchecked", itemId: "u-1", result: "wrong", explanation: "It is telophase." } as never);
+		const result = await tools.check_point!.execute("call_q", { ask: RECHECK_INPUT, next: CHECK_INPUT } as never);
+		assert.equal(result.isError, undefined, "the missed item may come back as the question after this one");
+		assert.equal(result.terminate, true);
 	});
 
-	it("accepts the fresh check when details carries the post-miss explanation", async () => {
-		const { tests } = fakeTests(withLastAttempt("wrong", "chat_now", "gap"));
-		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", {
-			...CHECK_INPUT,
-			details: "Mitosis runs prophase → metaphase → anaphase → telophase.",
-		} as never);
+	it("shows the waiting question when `ask` is left out", async () => {
+		const record = [posed("call_1", { ask: RECHECK_INPUT, next: CHECK_INPUT })];
+		const { tests } = fakeTests(recordOf());
+		const result = await testPrepTools(ctxOf(tests, record)).check_point!.execute("call_q", {} as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
+	});
+
+	it("REFUSES to replace the question the learner already sees, or one put at the top level", async () => {
+		const shown = [posed("call_1", { ask: CHECK_INPUT, next: RECHECK_INPUT }), answerTo("call_1", "2026-11-10T00:30:00.000Z")];
+		const { tests } = fakeTests(recordOf());
+		const tools = testPrepTools(ctxOf(tests, shown));
+		await tools.record_result!.execute("call_r", { pointId: "p_unchecked", itemId: "u-1", result: "wrong", explanation: "It is telophase." } as never);
+		const problem = async (args: object) =>
+			((await tools.check_point!.execute("call_q", args as never)).details as { problems: string[] }).problems[0]!;
+		assert.match(await problem({ ask: CHECK_INPUT }), /already sees the waiting question/);
+		assert.match(await problem(CHECK_INPUT), /inside `ask` or `next`/);
+	});
+
+	it("REFUSES a call with nothing to show", async () => {
+		const { tests } = fakeTests(recordOf());
+		const result = await testPrepTools(ctxOf(tests)).check_point!.execute("call_q", { next: CHECK_INPUT } as never);
+		assert.equal(result.isError, true);
+		assert.match((result.details as { problems: string[] }).problems[0]!, /no question is waiting.*`ask`/);
+	});
+
+	it("REFUSES a waiting question whose point has left the plan, asking for a fresh one", async () => {
+		const record = [posed("call_1", { ask: RECHECK_INPUT, next: { ...CHECK_INPUT, pointId: "p_skipped" } })];
+		const { tests } = fakeTests(recordOf());
+		const result = await testPrepTools(ctxOf(tests, record)).check_point!.execute("call_q", {} as never);
+		assert.equal(result.isError, true);
+		assert.match((result.details as { problems: string[] }).problems[0]!, /can no longer be asked.*p_skipped.*`ask`/);
+	});
+
+	it("REFUSES a next question on the item being asked, or with several parts", async () => {
+		const { tests } = fakeTests(recordOf());
+		const tool = testPrepTools(ctxOf(tests)).check_point!;
+		const same = await tool.execute("call_q", { ask: CHECK_INPUT, next: CHECK_INPUT } as never);
+		assert.match((same.details as { problems: string[] }).problems[0]!, /^next: item u-1 is the one being asked now/);
+		const parts = await tool.execute("call_q", {
+			ask: CHECK_INPUT,
+			next: { ...RECHECK_INPUT, question: "(a) Define osmosis. (b) Give an example." },
+		} as never);
+		assert.match((parts.details as { problems: string[] }).problems[0]!, /^next: .*ONE thing/);
 	});
 
 	it("does NOT gate a miss from an earlier sitting (another chatId)", async () => {
 		const { tests } = fakeTests(withLastAttempt("wrong", "chat_old", "gap"));
 		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", CHECK_INPUT as never);
-		assert.equal(result.isError, undefined);
-		assert.equal(result.terminate, true);
-	});
-
-	it("does NOT gate when the last attempt was correct (only misses require details)", async () => {
-		const correct = recordOf({
-			sections: RECORD.sections.map((section) => ({
-				...section,
-				points: section.points.map((point) =>
-					point.id === "p_unchecked"
-						? {
-								...point,
-								items: point.items.map((item) => ({
-									...item,
-									history: [{ at: "2026-11-10T01:00:00.000Z", chatId: "chat_now", result: "correct" as const }],
-								})),
-							}
-						: point,
-				),
-			})),
-		});
-		const { tests } = fakeTests(correct);
-		const tool = testPrepTools(ctxOf(tests)).check_point!;
-		const result = await tool.execute("call_q", CHECK_INPUT as never);
+		const result = await tool.execute("call_q", { ask: CHECK_INPUT } as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
 	});
@@ -632,6 +652,19 @@ describe("record_result", () => {
 		assert.match(text, /items solid/);
 	});
 
+	it("REFUSES a miss without the explanation the learner reads, and saves it with the result", async () => {
+		const { tests, calls } = fakeTests(recordOf());
+		const tool = testPrepTools(ctxOf(tests)).record_result!;
+		for (const explanation of [undefined, "  "]) {
+			const refused = await tool.execute("call_r", { pointId: "p_unchecked", itemId: "u-1", result: "dontKnow", explanation } as never);
+			assert.equal(refused.isError, true);
+			assert.match((refused.details as { problems: string[] }).problems[0]!, /`explanation` is required/);
+		}
+		assert.equal(calls.recordResult.length, 0);
+		const saved = await tool.execute("call_r", { pointId: "p_unchecked", itemId: "u-1", result: "wrong", explanation: "It is telophase." } as never);
+		assert.partialDeepStrictEqual(saved.details, { result: "wrong", explanation: "It is telophase." });
+	});
+
 	it("records a wrong answer as a gap on its item and rolls the point up", async () => {
 		const twoItems = recordOf({
 			sections: RECORD.sections.map((section) => ({
@@ -651,7 +684,7 @@ describe("record_result", () => {
 		});
 		const { tests } = fakeTests(twoItems);
 		const tool = testPrepTools(ctxOf(tests)).record_result!;
-		const result = await tool.execute("call_r", { pointId: "p_unchecked", itemId: "u-2", result: "wrong" } as never);
+		const result = await tool.execute("call_r", { pointId: "p_unchecked", itemId: "u-2", result: "wrong", explanation: "It is telophase." } as never);
 		const text = (result.content[0] as { text: string }).text;
 		assert.match(text, /Item u-2 is now gap/);
 		assert.match(text, /Point p_unchecked is now gap/);
@@ -823,6 +856,7 @@ describe("read — a swept PDF returns its extracted text", () => {
 				chatId: "chat_now",
 				testId: "test_read_wrapper",
 				tests: fakeTests(record).tests,
+				record: () => [],
 			});
 
 			const swept = await tools.read!.execute(
