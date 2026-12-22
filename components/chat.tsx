@@ -56,6 +56,7 @@ import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog"
 import { ArrowRightIcon, ClipboardListIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
 import Link from "next/link";
 import type { PlanBlockData } from "@/src/core";
+import { LastAnswerLine } from "@/components/ap/last-answer-line";
 import { QuestionDock } from "@/components/question-dock";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
@@ -77,6 +78,10 @@ import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
 	pendingQuestionOf,
+	apGenQuestionId,
+	isWrittenAheadKey,
+	lastApAnswerOf,
+	type LastApAnswer,
 	upcomingQuestionOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
@@ -702,8 +707,16 @@ export function Chat({
 	useEffect(() => {
 		if (heldAnswer === null || busy) return;
 		holdAnswer(null);
-		if (posed?.key === heldAnswer.key) submitAnswer(posed.tool, posed.toolCallId, heldAnswer.output, posed.key);
+		if (posed?.key !== heldAnswer.key) return;
+		// A question the tutor wrote is named after the call that showed it,
+		// which did not exist yet when this answer was given.
+		const output = posed.tool === "ap_frq_gen" && heldAnswer.output.frq
+			? { ...heldAnswer.output, frq: { ...heldAnswer.output.frq, questionId: apGenQuestionId(posed.toolCallId) } }
+			: heldAnswer.output;
+		submitAnswer(posed.tool, posed.toolCallId, output, posed.key);
 	}, [heldAnswer, busy, posed, submitAnswer, holdAnswer]);
+
+	const lastAnswer = useMemo(() => (kind === "ap" ? lastApAnswerOf(nativeMessages) : null), [kind, nativeMessages]);
 
 	const pendingQuestionId = pending?.key ?? null;
 	useLayoutEffect(() => {
@@ -1889,6 +1902,7 @@ export function Chat({
 					chatId={chatId}
 					onSkip={kind === "testprep" && testId !== undefined && posed ? skipPendingPoint : undefined}
 					answerHeld={pending !== null && heldAnswer?.key === pending.key}
+					lastAnswer={lastAnswer}
 					onModelChange={setSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 					onOpenPlan={() => setPlanOpen(true)}
@@ -2144,6 +2158,7 @@ function DockOverlay({
 	chatId,
 	onSkip,
 	answerHeld,
+	lastAnswer,
 	onModelChange,
 	onReserve,
 	plan,
@@ -2192,6 +2207,8 @@ function DockOverlay({
 	onSkip?: () => Promise<void>;
 	/** The shown question's answer is in and waits for the running turn to end. */
 	answerHeld: boolean;
+	/** How the last answer went, shown on top of the next question (AP). */
+	lastAnswer: LastApAnswer | null;
 	onModelChange: (model: string | undefined) => void;
 	/** Reports the dock's settled height (block + gradient) — ChatView's
 	 *  dockReserve state feeds the transcript's spacer from it. */
@@ -2608,10 +2625,23 @@ function DockOverlay({
 							key={mode}
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
+							{pending && expanded && lastAnswer && (
+								<LastAnswerLine
+									answer={lastAnswer}
+									onOpen={() => {
+										// Fold the question first: the verdict sits behind it.
+										setExpanded(false);
+										[...(scrollRef.current?.querySelectorAll('[data-testid="frq-score-card"],[data-testid="verdict"]') ?? [])]
+											.at(-1)
+											?.scrollIntoView({ block: "start" });
+									}}
+								/>
+							)}
 							{pending ? (
 								<QuestionDock
 									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall" | "check_point" | "ap_mcq" | "ap_frq" | "ap_frq_gen"}
 									toolCallId={pending.toolCallId}
+									questionKey={pending.key}
 									input={pending.input as never}
 									apCourseId={apCourseId}
 									chatId={chatId}
@@ -2626,6 +2656,7 @@ function DockOverlay({
 									dictationClaim={!revealPending}
 									compactionRunning={compactionRunning}
 									answerHeld={answerHeld}
+									writtenAhead={isWrittenAheadKey(pending.key)}
 									onSkip={onSkip}
 								/>
 							) : practice ? (

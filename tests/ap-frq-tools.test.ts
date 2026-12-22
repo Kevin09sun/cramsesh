@@ -18,6 +18,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+
+import { asking } from "./helpers/ap-asking.ts";
 import { createCanvas } from "@napi-rs/canvas";
 
 import { applyPointResult } from "../src/core/test-prep.ts";
@@ -306,6 +308,7 @@ function harness(options: HarnessOptions = {}) {
 	const ctx: ApToolContext = {
 		chatId: "chat_now",
 		courseId: course.id,
+		record: () => [],
 		courses: stores.courses,
 		papers: papers.port,
 		index: index.port,
@@ -472,7 +475,7 @@ describe("skippedFrqFrom", () => {
 describe("ap_frq", () => {
 	it("REFUSES a blank question id first, without reading the course", async () => {
 		const h = harness({ sitting: FRQ });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "   " } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "   " } as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["questionId must not be blank"]);
 		assert.equal(h.attempts.records.length, 0);
@@ -481,7 +484,7 @@ describe("ap_frq", () => {
 
 	it("REFUSES before the unit and topic list is confirmed", async () => {
 		const h = harness({ course: courseOf({ planConfirmed: false }), sitting: FRQ });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, true);
 		assert.match(problemsOf(result)[0]!, /not confirmed/i);
 		assert.equal(h.attempts.records.length, 0);
@@ -489,7 +492,7 @@ describe("ap_frq", () => {
 
 	it("REFUSES in the setup session", async () => {
 		const h = harness();
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, true);
 		assert.match(problemsOf(result)[0]!, /setup session/);
 		assert.equal(h.attempts.records.length, 0);
@@ -497,7 +500,7 @@ describe("ap_frq", () => {
 
 	it("REFUSES in a multiple-choice sitting", async () => {
 		const h = harness({ sitting: MCQ });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["this sitting is multiple-choice only"]);
 		assert.equal(h.attempts.records.length, 0);
@@ -505,7 +508,7 @@ describe("ap_frq", () => {
 
 	it("REFUSES an unknown question id", async () => {
 		const h = harness({ sitting: FRQ });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-9" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-9" } as never);
 		assert.equal(result.isError, true);
 		assert.equal(problemsOf(result)[0], 'question "2023-9" is not in the question index — use an id from ap_progress');
 		assert.equal(h.attempts.records.length, 0);
@@ -516,7 +519,7 @@ describe("ap_frq", () => {
 			{ label: "a", topicId: "t_deriv", points: [{ id: "a1", text: "A point." }] },
 		] });
 		const h = harness({ sitting: { scope: { type: "topic", topicId: "t_limits" }, kind: "frq" }, index: indexOf(outOfScope) });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-2" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-2" } as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["question 2023-2 tests nothing in this sitting's scope"]);
 		assert.equal(h.attempts.records.length, 0);
@@ -524,7 +527,7 @@ describe("ap_frq", () => {
 
 	it("REFUSES when the paper is not on this computer, naming its label", async () => {
 		const h = harness({ sitting: FRQ, absent: ["frq-2023.pdf"] });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), [
 			"2023 FRQ is not on this computer — the learner can download it from the course page",
@@ -541,7 +544,7 @@ describe("ap_frq", () => {
 			],
 		});
 		const h = harness({ course, sitting: FRQ, index: indexOf(used, unused) });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["2023-1 was already answered; ask 2023-2 first"]);
 		assert.equal(h.attempts.records.length, 0);
@@ -559,7 +562,7 @@ describe("ap_frq", () => {
 			})),
 		});
 		const h = harness({ course, sitting: FRQ });
-		const posed = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const posed = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(posed.isError, undefined);
 		assert.equal(posed.terminate, true);
 	});
@@ -571,7 +574,7 @@ describe("ap_frq", () => {
 			],
 		});
 		const h = harness({ course, sitting: FRQ, index: indexOf(questionOf()) });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
 	});
@@ -585,7 +588,7 @@ describe("ap_frq", () => {
 			// No course attempt yet: the answer lives only in this chat's record.
 			answeredCount: (questionId) => (questionId === "2023-1" ? 1 : 0),
 		});
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, true);
 		assert.deepEqual(problemsOf(result), ["2023-1 was already answered; ask 2023-2 first"]);
 	});
@@ -596,18 +599,18 @@ describe("ap_frq", () => {
 			index: indexOf(questionOf({ id: "2023-1", number: 1 }), questionOf({ id: "2023-2", number: 2 })),
 			answeredCount: () => 1,
 		});
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, undefined, "nothing unused remains, so the question may be re-posed");
 		assert.equal(result.terminate, true);
 	});
 
 	it("poses the released question as a pending question and ends the turn", async () => {
 		const h = harness({ sitting: FRQ });
-		const result = await h.tools.ap_frq!.execute("call_q", { questionId: "2023-1" } as never);
+		const result = await asking(h.tools, "released").execute("call_q", { questionId: "2023-1" } as never);
 		assert.equal(result.isError, undefined);
 		assert.equal(result.terminate, true);
 		assert.match((result.content[0] as { text: string }).text, /Question posed/);
-		assert.equal(h.tools.ap_frq!.executionMode, "sequential");
+		assert.equal(asking(h.tools, "released").executionMode, "sequential");
 		assert.equal(h.attempts.records.length, 0, "posing records nothing");
 		assert.equal(h.index.retags.length, 0);
 	});
@@ -886,6 +889,24 @@ describe("ap_view_photo", () => {
 describe("ap_record_frq", () => {
 	const ANSWERED = () => "answered" as const;
 
+	it("REFUSES lost points without the explanation, and photos without what was read from them", async () => {
+		const photographed: LhMessage[] = [
+			{ id: "m1", role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "q1", name: "ap_question", arguments: { ask: { released: { questionId: "2023-1" } } } }] },
+			{ id: "m2", role: "toolResult", toolCallId: "q1", toolName: "ap_question", content: [], isError: false, timestamp: 1, details: { kind: "frq", photos: ["C:/work.jpg"] } },
+		] as never;
+		const h = harness({ sitting: FRQ, answered: () => "answered" });
+		const tools = apTools({ ...h.ctx, record: () => photographed });
+		const lost = { questionId: "2023-1", parts: [{ label: "a", earned: ["a1"] }, { label: "b", earned: ["b1"] }] };
+		const refused = await tools.ap_record_frq!.execute("call_g", lost as never);
+		assert.equal(refused.isError, true);
+		assert.match(problemsOf(refused).join("\n"), /photoReading[\s\S]*explanation/);
+		assert.equal(h.attempts.records.length, 0, "nothing is recorded until the learner can be told");
+
+		const told = await tools.ap_record_frq!.execute("call_g", { ...lost, photoReading: "u = 2x", explanation: "The rate is −3; (b) lost its sign point." } as never);
+		assert.equal(told.isError, undefined);
+		assert.equal((told.details as { photoReading?: string }).photoReading, "u = 2x");
+	});
+
 	it("REFUSES a question the learner has not answered in this chat", async () => {
 		const h = harness({ sitting: FRQ });
 		const result = await h.tools.ap_record_frq!.execute("call_g", {
@@ -1004,6 +1025,7 @@ describe("ap_record_frq", () => {
 				{ label: "a", earned: ["a1"] },
 				{ label: "b", earned: [] },
 			],
+			explanation: "The rate is −3; (b) lost its sign point.",
 		} as never);
 		assert.equal(result.isError, undefined);
 		assert.deepEqual(h.attempts.records[0]!.topics, [
@@ -1029,6 +1051,7 @@ describe("ap_record_frq", () => {
 				{ label: "a", earned: ["a1"] },
 				{ label: "b", earned: [] },
 			],
+			explanation: "The rate is −3; (b) lost its sign point.",
 		} as never);
 		assert.equal(result.isError, undefined);
 		assert.deepEqual(h.attempts.records[0]!.topics, [{ topicId: "t_limits", result: "wrong" }]);
@@ -1054,6 +1077,7 @@ describe("ap_record_frq", () => {
 				{ label: "b", earned: ["b1"] },
 				{ label: "c", earned: ["c1"] },
 			],
+			explanation: "The rate is −3; (b) lost its sign point.",
 		} as never);
 		assert.equal(result.isError, undefined);
 		// The out-of-scope topic is still recorded (owner-approved design).
@@ -1074,6 +1098,7 @@ describe("ap_record_frq", () => {
 		const result = await h.tools.ap_record_frq!.execute("call_g", {
 			questionId: "2023-1",
 			dontKnow: true,
+			explanation: "The rate is −3; (b) lost its sign point.",
 			parts: [
 				{ label: "a", earned: ["a1", "a2"] },
 				{ label: "b", earned: ["b1"] },
@@ -1096,6 +1121,7 @@ describe("ap_record_frq", () => {
 		const result = await h.tools.ap_record_frq!.execute("call_g", {
 			questionId: "2023-1",
 			dontKnow: true,
+			explanation: "The rate is −3; (b) lost its sign point.",
 		} as never);
 		assert.equal(result.isError, undefined);
 		const recorded = h.attempts.records[0]!;
@@ -1119,6 +1145,7 @@ describe("ap_record_frq", () => {
 		const result = await h.tools.ap_record_frq!.execute("call_g", {
 			questionId: "2023-1",
 			dontKnow: true,
+			explanation: "The rate is −3; (b) lost its sign point.",
 			parts: [{ label: "a", earned: ["a9"] }],
 		} as never);
 		assert.equal(result.isError, true);

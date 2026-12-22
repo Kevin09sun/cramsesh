@@ -30,6 +30,7 @@ import {
 	SEND_TO_USER_TOOL,
 	userFacingTextOf,
 } from "./native-messages.ts";
+import { AP_QUESTION_TOOL, askedQuestions, callKey } from "./question-ahead.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 
@@ -41,23 +42,26 @@ import type { ToolResultMessage } from "@earendil-works/pi-ai";
  *  and renders nothing before this join is ever reached). */
 export interface MarkdownContext {
 	messages: ReadonlyArray<LhMessage>;
-	/** toolCallId → the call part's name + arguments. */
+	/** toolCallId → the call part's name + arguments; for a question, the kind
+	 *  it shows and that question, which an earlier call may have written. */
 	calls: Map<string, { name: string; args: Record<string, unknown> | undefined }>;
 	failedOutputCalls?: ReadonlySet<string>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
 	const calls: MarkdownContext["calls"] = new Map();
+	const { asked } = askedQuestions(messages);
 	for (const message of messages) {
 		if ((message as { role?: string }).role !== "assistant") continue;
 		const content = (message as { content?: unknown }).content;
 		if (!Array.isArray(content)) continue;
-		for (const part of content) {
+		for (const [contentIndex, part] of content.entries()) {
 			const block = part as { type?: string; id?: string; name?: string; arguments?: unknown };
 			if (block.type === "toolCall" && typeof block.id === "string") {
+				const shown = asked.get(callKey(message.id, contentIndex));
 				calls.set(block.id, {
-					name: typeof block.name === "string" ? block.name : "",
-					args: (block.arguments ?? undefined) as Record<string, unknown> | undefined,
+					name: shown?.tool ?? (typeof block.name === "string" ? block.name : ""),
+					args: ((shown ? shown.input : block.arguments) ?? undefined) as Record<string, unknown> | undefined,
 				});
 			}
 		}
@@ -72,7 +76,11 @@ function outcomeLabel(outcome: string): string {
 }
 
 /** One tool result's learner-visible outcome, rendered as body lines. */
-function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
+function toolResultBody(raw: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
+	// AP practice asks every kind of question through one tool; the export
+	// words each by its kind.
+	const kind = raw.toolName === AP_QUESTION_TOOL ? ctx?.calls.get(raw.toolCallId)?.name : undefined;
+	const result = kind === undefined ? raw : { ...raw, toolName: kind };
 	const out = result.details as
 		| Partial<{
 				questionText: string;
@@ -203,7 +211,20 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		return { heading, body };
 	}
 
-	if (result.toolName === "record_result") {
+	if (result.toolName === "ap_record_frq" || result.toolName === "ap_record_gen") {
+		const score = result.details as
+			| { title?: unknown; earned?: unknown; total?: unknown; photoReading?: unknown; explanation?: unknown }
+			| null
+			| undefined;
+		if (typeof score?.title === "string") {
+			const body = [`**${score.title}** scored ${score.earned}/${score.total}`];
+			if (typeof score.photoReading === "string") body.push(`Read from the photos: ${score.photoReading}`);
+			if (typeof score.explanation === "string") body.push(score.explanation);
+			return { heading: "Score", body };
+		}
+	}
+
+	if (result.toolName === "record_result" || result.toolName === "ap_record_result") {
 		const verdict = result.details as Partial<RecordedVerdict> | string | null | undefined;
 		if (verdict !== null && typeof verdict === "object" && verdict.result !== undefined) {
 			return { heading: "Verdict", body: [verdict.result === "correct" ? "✓" : (verdict.explanation ?? "")] };

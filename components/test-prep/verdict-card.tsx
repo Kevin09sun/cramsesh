@@ -7,7 +7,7 @@ import type { ArtifactPartProps, RecordedVerdict } from "@/src/core";
 /**
  * What the learner is told about an answer: a ✓, or what they missed. Drawn
  * from the recorded result, so a verdict on record is always one they saw.
- * Results saved before the explanation lived here keep the plain trace card.
+ * Results recorded without a verdict for the learner keep the plain trace card.
  */
 export function VerdictCard({ part }: ArtifactPartProps) {
 	const verdict = part.output as Partial<RecordedVerdict> | string | null | undefined;

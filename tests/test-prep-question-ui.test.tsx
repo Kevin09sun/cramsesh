@@ -102,6 +102,7 @@ describe("test prep: check_point is explain-shaped", () => {
 			<QuestionDock
 				toolName="check_point"
 				toolCallId="c1"
+				questionKey="c1"
 				input={checkPointInput as never}
 				expanded={true}
 				onExpand={() => {}}
@@ -119,6 +120,7 @@ describe("test prep: the Skip affordance (issue #13)", () => {
 		<QuestionDock
 			toolName="check_point"
 			toolCallId="c1"
+			questionKey="c1"
 			input={checkPointInput as never}
 			expanded={true}
 			onExpand={() => {}}

@@ -44,7 +44,7 @@ import {
 	THINKING_LABEL,
 } from "./contracts/chat.ts";
 import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.ts";
-import { CHECK_POINT_TOOL, checkPointKey, checkPointQuestions, writtenAheadKey } from "./check-point.ts";
+import { askedQuestions, callKey, writtenAheadKey } from "./question-ahead.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 
@@ -69,7 +69,7 @@ export const CHECK_POINT_ANSWER_FRAME =
  *  outcome. Like check_point, scoped to its own tool: every other answer's
  *  payload stays byte-identical. */
 export const AP_MCQ_ANSWER_FRAME =
-	"The learner answered the ap_mcq question you posed. This tool result IS the learner's pick and, when present, their reasoning — grade it now against your committed correctAnswer and optionNotes, then call ap_record_result.";
+	"The learner answered your multiple-choice question. This tool result IS the learner's pick and, when present, their reasoning — grade it now against your committed correctAnswer and optionNotes, then call ap_record_result and, in the same reply, ap_question.";
 
 /** The contract sentence for an AP free-response answer (stage 2): the
  *  result IS the learner's per-part answer plus, when present, photo
@@ -77,7 +77,7 @@ export const AP_MCQ_ANSWER_FRAME =
  *  photos are looked at with ap_view_photo; every rubric point is graded
  *  and recorded. Scoped to its own tool like the other frames. */
 export const AP_FRQ_ANSWER_FRAME =
-	"The learner answered the ap_frq question you posed. This tool result IS the learner's answer to each part and, when present, the paths of photos of their written work — call ap_rubric for this question, look at each photo with ap_view_photo, grade every rubric point, then call ap_record_frq.";
+	"The learner answered the released free-response question. This tool result IS the learner's answer to each part and, when present, the paths of photos of their written work — call ap_rubric for this question, look at each photo with ap_view_photo, grade every rubric point, then call ap_record_frq and, in the same reply, ap_question.";
 
 /** The contract sentence for an AP generated free-response answer (stage 3):
  *  the result IS the learner's per-part answer plus, when present, photo
@@ -85,7 +85,7 @@ export const AP_FRQ_ANSWER_FRAME =
  *  nothing to fetch — every committed point is graded and recorded with
  *  ap_record_gen. Scoped to its own tool like the other frames. */
 export const AP_FRQ_GEN_ANSWER_FRAME =
-	"The learner answered the ap_frq_gen question you posed. This tool result IS the learner's answer to each part and, when present, the paths of photos of their written work — look at each photo with ap_view_photo, grade every rubric point you committed, then call ap_record_gen.";
+	"The learner answered the free-response question you wrote. This tool result IS the learner's answer to each part and, when present, the paths of photos of their written work — look at each photo with ap_view_photo, grade every rubric point you committed, then call ap_record_gen and, in the same reply, ap_question.";
 
 // ─── The record's message type ───────────────────────────────────────────────
 
@@ -245,7 +245,7 @@ export function newAnswerResult(
 	toolCallId: string,
 	toolName: string,
 	answer: unknown,
-	question?: { input: unknown; writtenBy?: string },
+	question?: { callName: string; input: unknown; writtenBy?: string },
 ): LhMessage & ToolResultMessage {
 	const compact = JSON.stringify(compactAnswerForModel(answer as QuestionAnswerData));
 	// check_point, ap_mcq, ap_frq and ap_frq_gen only (controller rulings,
@@ -273,7 +273,8 @@ export function newAnswerResult(
 		id: newMessageId(),
 		role: "toolResult",
 		toolCallId,
-		toolName,
+		// The result belongs to the CALL; `toolName` is the kind of question.
+		toolName: question?.callName ?? toolName,
 		content: [{ type: "text", text: `${framed ? `${frame}\n\n` : ""}${written}${compact}` }],
 		// 0.87.1 narrowed ToolResultMessage.details to JsonRepresentation —
 		// our payloads are JSON-safe answer structures, so the cast is honest.
@@ -734,10 +735,10 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
  *  result in the tail — never a failed generation or malformed fragment. */
 export function danglingQuestionOf(
 	messages: readonly LhMessage[],
-): { toolCallId: string; tool: string; input: unknown; writtenBy?: string } | null {
+): { toolCallId: string; tool: string; callName: string; input: unknown; writtenBy?: string } | null {
 	const question = questionCallsOf(messages).find(call => call.status === "answerable");
 	return question
-		? { toolCallId: question.toolCallId, tool: question.tool, input: question.input, ...(question.writtenBy === undefined ? {} : { writtenBy: question.writtenBy }) }
+		? { toolCallId: question.toolCallId, tool: question.tool, callName: question.callName, input: question.input, ...(question.writtenBy === undefined ? {} : { writtenBy: question.writtenBy }) }
 		: null;
 }
 
@@ -779,7 +780,9 @@ function isLiveQuestionPlaceholder(message: LhMessage): boolean {
 
 export interface QuestionCall extends Omit<PendingQuestion, "key"> {
 	status: "streaming" | "answerable" | "malformed" | "failed";
-	/** The earlier check_point call that wrote this question ahead. */
+	/** The tool that was called; `tool` is the kind of question it shows. */
+	callName: string;
+	/** The earlier call that wrote this question ahead. */
 	writtenBy?: string;
 }
 
@@ -792,20 +795,19 @@ export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] 
 		if (assistant.role !== "assistant") continue;
 		const answered = resultIdsFrom(messages.slice(mi + 1));
 		const calls: QuestionCall[] = [];
-		const checks = assistant.content.some((block) => block.type === "toolCall" && block.name === CHECK_POINT_TOOL)
-			? checkPointQuestions(messages).asked
-			: undefined;
+		const { asked } = askedQuestions(messages);
 		for (const [contentIndex, block] of assistant.content.entries()) {
 			if (block.type !== "toolCall" || !(QUESTION_TOOLS as readonly string[]).includes(block.name) || answered.has(block.id)) continue;
-			const check = block.name === CHECK_POINT_TOOL ? checks?.get(checkPointKey(assistant.id, contentIndex)) : undefined;
-			const input = check ? check.input : block.arguments;
+			const shown = asked.get(callKey(assistant.id, contentIndex));
+			const tool = shown?.tool ?? block.name;
+			const input = shown ? shown.input : block.arguments;
 			const status = assistant.stopReason === "error" || assistant.stopReason === "aborted" ? "failed"
 				: assistant.stopReason === "pending" ? "streaming"
-				: assistant.stopReason === "length" || block.argumentsError || !parseQuestionInput(block.name, input) ? "malformed"
+				: assistant.stopReason === "length" || block.argumentsError || !parseQuestionInput(tool, input) ? "malformed"
 				: "answerable";
-			calls.push({ toolCallId: block.id, tool: block.name, input,
+			calls.push({ toolCallId: block.id, tool, callName: block.name, input,
 				messageId: assistant.id, contentIndex, status,
-				...(check?.writtenBy === undefined ? {} : { writtenBy: check.writtenBy }) });
+				...(shown?.writtenBy === undefined ? {} : { writtenBy: shown.writtenBy }) });
 		}
 		return calls; // never revive older calls, even when this message has none
 	}
@@ -922,7 +924,7 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	}
 	if (message.role === "toolResult") {
 		if (message.isError && (message.details as { questionRecovery?: unknown } | null)?.questionRecovery === true) {
-			return questionCallsOf(history as readonly LhMessage[]).some(call => call.status === "malformed" && call.toolCallId === message.toolCallId && call.tool === message.toolName) ? "learner" : "unrecognizable";
+			return questionCallsOf(history as readonly LhMessage[]).some(call => call.status === "malformed" && call.toolCallId === message.toolCallId && call.callName === message.toolName) ? "learner" : "unrecognizable";
 		}
 		if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError || message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";
 		const details = message.details as Partial<QuestionAnswerData>;

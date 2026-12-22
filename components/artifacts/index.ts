@@ -54,27 +54,29 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// Test prep (2026-11-10): the proposed plan is the one artifact the
 	// learner acts on — it edits and confirms it inline.
 	propose_plan: PlanReviewCard,
-	// The ✓ or explanation for each answer.
+	// The ✓ or explanation for each answer. A Learn session linked to an AP
+	// course records without one and keeps the trace card.
 	record_result: VerdictCard,
+	ap_record_result: VerdictCard,
 	// The material sweep (2026-11-20): the ack drives the same live dispatch
 	// card as pdf/research; the plan summary arrives via the steer.
 	sweep_materials: SweepMaterialsJobCard,
 	// AP prep (2026-11-13): the units-and-topics proposal is the course's
 	// plan-review artifact (the same card, AP words and endpoints). The
-	// MCQ card is deliberately NOT here: ap_mcq renders through the
-	// question dock so no raw tool input reaches the transcript.
+	// question tool is deliberately NOT here: ap_question renders through
+	// the question dock so no raw tool input reaches the transcript.
 	propose_units: UnitsReviewCard,
 	ap_index_papers: ApIndexJobCard,
 	// AP prep stage 2 (2026-11-14): the ONE verdict surface for a released
 	// free-response answer — it renders from ap_record_frq's result details
-	// only. ap_frq renders through the question dock; ap_rubric and
+	// only. The question renders through the question dock; ap_rubric and
 	// ap_view_photo stay UNREGISTERED on purpose, so neither prints its raw
 	// input or output (the rubric and the learner's photo never reach the
 	// transcript).
 	ap_record_frq: FrqScoreCard,
 	// AP prep stage 3 (2026-11-15): a generated question is graded by the same
-	// card, which renders from ap_record_gen's result details only. ap_frq_gen
-	// renders through the question dock; ap_view_figure stays UNREGISTERED on
+	// card, which renders from ap_record_gen's result details only.
+	// The question renders through the question dock; ap_view_figure stays UNREGISTERED on
 	// purpose, so neither prints its raw input or output (the committed rubric
 	// points and the viewed figure never reach the transcript).
 	ap_record_gen: FrqScoreCard,

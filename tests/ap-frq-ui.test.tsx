@@ -279,6 +279,7 @@ describe("AP: the live ap_frq dock", () => {
 			<QuestionDock
 				toolName="ap_frq"
 				toolCallId="frq1"
+				questionKey="frq1"
 				input={{ questionId: "2023-2", details } as never}
 				apCourseId="ap_1"
 				expanded={true}
@@ -296,6 +297,7 @@ describe("AP: the live ap_frq dock", () => {
 			<QuestionDock
 				toolName="ap_frq"
 				toolCallId="frq1"
+				questionKey="frq1"
 				input={{ questionId: "2023-2" } as never}
 				apCourseId="ap_1"
 				expanded={false}

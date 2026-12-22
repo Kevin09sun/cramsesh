@@ -382,9 +382,9 @@ export function createTestPrepAgent(ctx: TestPrepToolContext, opts: AgentBuildOp
  * The AP agent (owner design, 2026-11-13): built from turn 1 of a kind:"ap"
  * session linked to an AP course — no prober→teacher split, no practice
  * problem tools. Its registry is ap_save_document, the course-description
- * pdf readers, propose_units, ap_progress, ap_mcq, ap_record_result and the
+ * pdf readers, propose_units, ap_progress, ap_question, the recording tools and the
  * read-only learner filesystem; the doctrine prompt (prompts/ap/) carries
- * the method. A successful ap_mcq ends the run exactly like check_point.
+ * the method. A successful ap_question ends the run exactly like check_point.
  */
 export function createApAgent(ctx: ApToolContext, opts: AgentBuildOptions = {}) {
 	const tools = opts.tools ?? apTools(ctx, opts.toolToggles);

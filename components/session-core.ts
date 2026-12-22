@@ -18,7 +18,7 @@ import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	needsContinuation,
 	pendingQuestionOf,
-	checkPointQuestions,
+	askedQuestions,
 	writtenAheadKey,
 	failedResponseAtEnd,
 	measuredContextTokens,
@@ -916,7 +916,7 @@ export class SessionModel {
 	private forgetResolvedDrafts(record: readonly LhMessage[]): void {
 		const pendingKey = pendingQuestionOf(record)?.key;
 		// The learner may already be answering the question written ahead.
-		const { waiting } = checkPointQuestions(record);
+		const { waiting } = askedQuestions(record);
 		const waitingKey = waiting ? writtenAheadKey(waiting.writtenBy) : undefined;
 		for (const key of this.questionDrafts.keys()) {
 			if (key !== pendingKey && key !== waitingKey) this.questionDrafts.delete(key);

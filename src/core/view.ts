@@ -32,7 +32,7 @@
  * Pure and deterministic: client-safe (no node deps), same input → same view.
  */
 
-import { checkPointKey, checkPointQuestions } from "./check-point.ts";
+import { callKey, askedQuestions } from "./question-ahead.ts";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
@@ -137,8 +137,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 	}
 
-	// A check_point part shows its question, which an earlier call may have written.
-	const checks = checkPointQuestions(messages).asked;
+	// A question part shows its question, which an earlier call may have written.
+	const { asked } = askedQuestions(messages);
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -236,8 +236,11 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
-						const check = checks.get(checkPointKey(m.id, contentIndex));
-						if (check) part.input = check.input;
+						const shown = asked.get(callKey(m.id, contentIndex));
+						if (shown) {
+							part.type = `tool-${shown.tool}`;
+							part.input = shown.input;
+						}
 					}
 					if (block.name === SEND_TO_USER_TOOL) {
 						// Failed/aborted generations never execute their calls;

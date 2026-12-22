@@ -29,7 +29,7 @@ import {
 	testPrepTools,
 	type TestPrepToolContext,
 } from "../src/agent/tools/test-prep.ts";
-import { checkPointQuestionObject } from "../src/core/check-point.ts";
+import { checkPointQuestionObject } from "../src/core/question-ahead.ts";
 import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────

@@ -57,6 +57,9 @@ export const QUESTION_TOOLS = [
 	"explain",
 	"recall",
 	"check_point",
+	// AP practice asks through ap_question; the three names after it are the
+	// kinds of question it shows, and the tools older records called.
+	"ap_question",
 	"ap_mcq",
 	"ap_frq",
 	"ap_frq_gen",

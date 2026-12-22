@@ -19,7 +19,7 @@ export const TRACE_TOOLS = [
 	"list_sessions", "list_propositions",
 	"web_search", "web_fetch",
 	"test_progress",
-	"ap_progress", "ap_record_result", "ap_save_document", "ap_retag_part",
+	"ap_progress", "ap_save_document", "ap_retag_part",
 	"pdf_info", "pdf_extract", "pdf_search",
 ] as const;
 

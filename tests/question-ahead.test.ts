@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { upcomingQuestionOf } from "../src/core/check-point.ts";
+import { upcomingQuestionOf } from "../src/core/question-ahead.ts";
 import { inputAppends } from "../src/core/input-events.ts";
 import { danglingQuestionOf, newUserMessage, pendingQuestionOf, type LhMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";

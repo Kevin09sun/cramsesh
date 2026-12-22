@@ -384,7 +384,7 @@ export function explainInputProblems(input: { correctAnswer: string }): string[]
 //
 // Four options, exactly one correct, and a note per option. The correct
 // answer and the notes are the model's COMMITMENT: the learner never sees
-// either, and the dock never grades in the UI — the tutor's next reply is
+// either, and the dock never grades in the UI — the recorded result is
 // the verdict. The commitment rides the persisted call args like practice's
 // hidden modelSolution; only `details` is the visible channel.
 
@@ -395,8 +395,7 @@ export const apMcqInputObject = Type.Object({
 	}),
 	question: Type.String({
 		description:
-			"The single multiple-choice question to ask. ONE question per turn: ask, then end your turn — the answer " +
-			"determines the next question.",
+			"The single multiple-choice question to ask.",
 	}),
 	options: Type.Array(Type.Object(quizOptionProps), {
 		minItems: 4,
@@ -428,8 +427,8 @@ export const apMcqInputObject = Type.Object({
 	details: Type.Optional(
 		Type.String({
 			description:
-				"Optional extra context shown under the question. This is the VISIBLE channel: after a miss, it " +
-				"carries the diagnosis (the short explanation) with the fresh question.",
+				"Optional extra context shown under the question. This is the VISIBLE channel: use it for any " +
+				"short text the learner should see with the question.",
 		}),
 	),
 	figure: Type.Optional(
@@ -456,8 +455,7 @@ export const apFrqInputObject = Type.Object({
 	questionId: Type.String({
 		description:
 			"REQUIRED — the id of the released free-response question to ask, exactly as listed by ap_progress. " +
-			"The question, its pages and its parts come from the course's question index. ONE question per turn: " +
-			"pose it, then end your turn.",
+			"The question, its pages and its parts come from the course's question index.",
 	}),
 	details: Type.Optional(
 		Type.String({

@@ -268,8 +268,8 @@ export function questionRecoveryAppends(
 	if (!target || target.status !== "malformed") throw new ChatInputError("This malformed question is no longer available to retry. Refresh the session.");
 	if (calls.some(call => call.status === "answerable")) throw new ChatInputError("Answer or discard the remaining question before retrying this one.");
 	return calls.filter(call => call.status === "malformed").map(call => ({
-		id: newMessageId(), role: "toolResult", toolCallId: call.toolCallId, toolName: call.tool,
-		content: [{ type: "text", text: `Tool call "${call.tool}" could not be displayed as a complete question. The learner requested a replacement, not an answer. Re-issue the question with complete, valid arguments.` }],
+		id: newMessageId(), role: "toolResult", toolCallId: call.toolCallId, toolName: call.callName,
+		content: [{ type: "text", text: `Tool call "${call.callName}" could not be displayed as a complete question. The learner requested a replacement, not an answer. Re-issue the question with complete, valid arguments.` }],
 		details: { questionRecovery: true }, isError: true, timestamp: Date.now(),
 	}));
 }

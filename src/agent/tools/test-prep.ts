@@ -37,7 +37,7 @@ import {
 import type { ItemResult, PlanDraftSection, RecordedVerdict, TestPoint, TestRecord } from "../../core/test-prep.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import type { EnabledTools } from "../../core/pending.ts";
-import { checkPointInputObject, checkPointQuestions, upcomingQuestionOf, type CheckPointFold } from "../../core/check-point.ts";
+import { checkPointInputObject, askedQuestions, upcomingQuestionOf, type QuestionFold } from "../../core/question-ahead.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { parseExplainInput } from "../../core/tool-parts.ts";
 import { invalidInputResult, questionResult } from "../tool-execute.ts";
@@ -354,7 +354,7 @@ function questionProblems(ctx: TestPrepToolContext, input: CheckPointQuestion): 
 
 /** The learner's last answer must be on record before the sitting moves on:
  *  posing ends the turn, so a result left for later would be lost. */
-function unrecordedAnswer(ctx: TestPrepToolContext, answered: CheckPointFold["answered"]): string[] {
+function unrecordedAnswer(ctx: TestPrepToolContext, answered: QuestionFold["answered"]): string[] {
 	if (!answered || answered.dismissed) return [];
 	const { pointId, itemId } = (answered.input ?? {}) as Partial<CheckPointQuestion>;
 	const test = ctx.tests.get(ctx.testId);
@@ -394,7 +394,7 @@ function checkPointTool(ctx: TestPrepToolContext): AgentTool<typeof checkPointIn
 				return invalidInputResult("check_point", ["put the question inside `ask` or `next`, not at the top level"]);
 			}
 			const record = ctx.record();
-			const { waiting, answered } = checkPointQuestions(record, toolCallId);
+			const { waiting, answered } = askedQuestions(record, toolCallId);
 			const unrecorded = unrecordedAnswer(ctx, answered);
 			if (unrecorded.length > 0) return invalidInputResult("check_point", unrecorded);
 

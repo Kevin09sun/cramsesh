@@ -600,6 +600,7 @@ export async function handleChatInput(
 							record: (courseId, attempt, topics) =>
 								stores.apCourseStore.recordRealAttempt(courseId, attempt, topics),
 						},
+						record: () => stores.chatStore.getChat(chatId)?.messages ?? [],
 						// Derived from THIS turn's message list — the write-ahead
 						// record plus the answer that re-enters this turn.
 						answeredFrq: (questionId) => answeredFrqFrom(agentMessages, questionId),

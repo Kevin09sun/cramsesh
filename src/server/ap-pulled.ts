@@ -1,7 +1,7 @@
 /**
  * Practice problems the browsing agent pulled for an AP course (browser
  * agent stage 6): read back per unit for ap_pulled_examples and the
- * ap_frq_gen gate. They live in local app data (config.ts apPulledLocation),
+ * ap_question gate. They live in local app data (config.ts apPulledLocation),
  * never beside the official papers.
  */
 import fs from "node:fs";
