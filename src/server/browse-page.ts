@@ -96,6 +96,24 @@ function isNeverQuietPage(url: string): boolean {
 		return false;
 	}
 }
+/** A page whose text and links have not grown for this long is readable, even
+ *  while spinners, clocks or banners keep changing it. */
+const READABLE_STABLE_MS = 1_000;
+/** Less text than this is a loading shell, not a readable page. */
+const READABLE_MIN_CHARS = 200;
+/** How long another site's request may hold a page back: those are widgets and
+ *  trackers (a donation banner's frame held a fully drawn Khan Academy page to
+ *  the 10 s limit, 2026-12-22). The page's own requests hold it until they end. */
+const OTHER_SITE_REQUEST_MS = 1_000;
+/** The site an address belongs to, near enough to tell a page's own requests
+ *  from a widget's: the last two labels of its host. */
+function siteOf(url: unknown): string {
+	try {
+		return new URL(String(url)).hostname.toLowerCase().split(".").slice(-2).join(".");
+	} catch {
+		return "";
+	}
+}
 /** How often to re-check navigation/pending-request state while waiting. */
 const SETTLE_POLL_MS = 50;
 /** Extra time the server gives the in-page quiet check before giving up on it. */
@@ -959,18 +977,21 @@ async function enableAccessibility(conn: CdpConnection, sessionId: string): Prom
 	}
 }
 
-/** The in-page quiet check: resolve after QUIET_MS with no DOM mutation, or at `capMs`. */
+/** The in-page quiet check: resolve after QUIET_MS with no DOM mutation, once
+ *  the readable text and links stop growing, or at `capMs`. */
 function quietExpression(capMs: number): string {
 	return `(() => new Promise((resolve) => {
 		let finished = false;
 		let observer = null;
 		let quietTimer = null;
 		let capTimer = null;
+		let sizeTimer = null;
 		const finish = () => {
 			if (finished) return;
 			finished = true;
 			if (quietTimer) clearTimeout(quietTimer);
 			if (capTimer) clearTimeout(capTimer);
+			if (sizeTimer) clearInterval(sizeTimer);
 			if (observer) observer.disconnect();
 			resolve(true);
 		};
@@ -995,6 +1016,14 @@ function quietExpression(capMs: number): string {
 		}
 		const quietCap = ${Math.max(0, Math.round(capMs))};
 		capTimer = setTimeout(finish, quietCap);
+		const size = () => (document.body ? document.body.innerText.length : 0) + ":" + document.links.length;
+		let last = size();
+		let since = Date.now();
+		sizeTimer = setInterval(() => {
+			const now = size();
+			if (now !== last) { last = now; since = Date.now(); return; }
+			if (Date.now() - since >= ${READABLE_STABLE_MS} && parseInt(now, 10) >= ${READABLE_MIN_CHARS}) finish();
+		}, 250);
 		arm();
 	}))()`;
 }
@@ -1021,8 +1050,9 @@ async function domQuiet(conn: CdpConnection, sessionId: string, capMs: number): 
  * Run `act`, then wait until the page has stopped changing. The main frame
  * counts as loaded once its content is in (Page.domContentEventFired, not the
  * load event with every ad and tracker); the action is settled when no
- * XHR/Fetch/Document request it started is still running and the DOM has been
- * quiet for QUIET_MS. A quiet page settles in ~QUIET_MS, an action that starts
+ * XHR/Fetch/Document request it started can still be bringing content
+ * (OTHER_SITE_REQUEST_MS) and the page is quiet or readable
+ * (quietExpression). A quiet page settles in ~QUIET_MS, an action that starts
  * nothing waits no longer than ACTION_SETTLE_CAP_MS, and a navigation no
  * longer than NAVIGATION_TIMEOUT_MS. When the browser does not answer the
  * action's command in time (CdpTimeoutError), the new page gets
@@ -1048,7 +1078,17 @@ async function waitForNavigation(
 	/** The page landed on keeps loading forever (a Google editor). */
 	let neverQuiet = false;
 	/** XHR/Fetch/Document requests that arrived after act started. */
-	const pending = new Set<string>();
+	const pending = new Map<string, { at: number; site: string }>();
+	/** The site landed on; until the page arrives every request counts as its own. */
+	let ownSite = "";
+	const waitingOnRequest = (): boolean => {
+		const now = Date.now();
+		for (const request of pending.values()) {
+			const other = ownSite !== "" && request.site !== ownSite;
+			if (!other || now - request.at < OTHER_SITE_REQUEST_MS) return true;
+		}
+		return false;
+	};
 
 	const beginNavigation = (): void => {
 		navigationStarted = true;
@@ -1073,6 +1113,7 @@ async function waitForNavigation(
 			contentIn = false;
 			navigated = true;
 			beginNavigation();
+			ownSite = siteOf(frame?.url);
 			neverQuiet = typeof frame?.url === "string" && isNeverQuietPage(frame.url);
 		}, sessionId),
 		conn.on("Page.domContentEventFired", () => {
@@ -1083,7 +1124,9 @@ async function waitForNavigation(
 			if (!actStarted) return;
 			const type = typeof params.type === "string" ? params.type : "";
 			if (type !== "XHR" && type !== "Fetch" && type !== "Document") return;
-			if (typeof params.requestId === "string") pending.add(params.requestId);
+			if (typeof params.requestId === "string") {
+				pending.set(params.requestId, { at: Date.now(), site: siteOf(asRecord(params.request)?.url) });
+			}
 		}, sessionId),
 		conn.on("Network.loadingFinished", requestEnded, sessionId),
 		conn.on("Network.loadingFailed", requestEnded, sessionId),
@@ -1107,10 +1150,10 @@ async function waitForNavigation(
 				if (late && !navigated) throw late;
 				return navigated;
 			}
-			if (loaded() && pending.size === 0) {
+			if (loaded() && !waitingOnRequest()) {
 				const quiet = await domQuiet(conn, sessionId, deadline - now);
 				// A navigation or request during the check makes it stale: go again.
-				if (quiet && loaded() && pending.size === 0) return navigated;
+				if (quiet && loaded() && !waitingOnRequest()) return navigated;
 				continue;
 			}
 			const wait = Math.max(1, Math.min(SETTLE_POLL_MS, deadline - Date.now()));

@@ -68,6 +68,30 @@ export function browsePrompt(goal: string, context?: string): string {
 	return [`Goal: ${goal}`, context ? `Context: ${context}` : null].filter(Boolean).join("\n\n");
 }
 
+const PART_OF_CLASS = /\b(chapter|unit|module|lesson)\s*(\d+)/gi;
+const partsNamed = (text: string): string[] => [...text.matchAll(PART_OF_CLASS)].map((m) => `${m[1]!.toLowerCase()} ${m[2]}`);
+
+/**
+ * The known page to open before the agent's first step: the goal names one
+ * class by its course code or subject, and of that class's pages the one about
+ * the chapter or unit asked for, else its first. Null when no class, or more
+ * than one, fits.
+ */
+export function knownStartPage(goal: string, classes: ClassMap[]): string | null {
+	const asked = goal.toLowerCase();
+	const codeOf = (name: string): string => /\b[a-z]{3}\d[a-z]/i.exec(name)?.[0].toLowerCase() ?? "";
+	// "SBI4U - Biology: 2" → "biology"; a name without a code starts with it.
+	const subjectOf = (name: string): string => /[a-z]{4,}/i.exec(name.replace(/^\s*[a-z]{3}\d\w*/i, ""))?.[0].toLowerCase() ?? "";
+	const coded = classes.filter((c) => codeOf(c.name) !== "" && asked.includes(codeOf(c.name)));
+	const fits = coded.length > 0
+		? coded
+		: classes.filter((c) => subjectOf(c.name) !== "" && new RegExp(`\\b${subjectOf(c.name)}\\b`).test(asked));
+	if (new Set(fits.map((c) => codeOf(c.name) || c.name.toLowerCase())).size !== 1) return null;
+	const pages = fits.flatMap((c) => c.entries);
+	const wanted = new Set(partsNamed(goal));
+	return (pages.find((e) => partsNamed(e.what).slice(0, 1).some((part) => wanted.has(part))) ?? pages[0])?.page ?? null;
+}
+
 /** How a snapshot reads to the agent: page text fenced as information. */
 export function formatSnapshot(snap: PageSnapshot, inside: FolderPeek[] = []): string {
 	const line = (e: PageElement, withAddress = true): string => {
@@ -758,6 +782,22 @@ export function browseTiming(state: BrowseRunState, totalMs: number): BrowseTimi
 	return { seconds: seconds(totalMs), browserSeconds: seconds(browserMs), modelSeconds: seconds(Math.max(0, totalMs - browserMs)), byTool };
 }
 
+/** Open the class's known page first, so the agent's first step already sees
+ *  it. A page that fails to open is reported to the agent, which tries another. */
+async function openedForYou(tools: AgentTool<any>[], url: string, signal?: AbortSignal): Promise<string> {
+	let view: string;
+	try {
+		const result = await tools.find((tool) => tool.name === "open")!.execute("start", { url });
+		view = result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+	} catch (error) {
+		signal?.throwIfAborted();
+		return `\n\nThis class's known page (${url}) did not open: ${error instanceof Error ? error.message : String(error)}`;
+	}
+	// The agent only hears a stop that comes after it starts.
+	signal?.throwIfAborted();
+	return `\n\nThis class's known page was opened for you:\n\n${view}`;
+}
+
 /** Run the browsing agent to completion: its report, steps, saves and map proposals. */
 export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunOutcome> {
 	const state = newRunState();
@@ -765,9 +805,11 @@ export async function runBrowseAgent(opts: BrowseRunOptions): Promise<BrowseRunO
 	const canSeeImages = opts.engine?.model.input.includes("image") ?? false;
 	await opts.browser.begin(opts.chatId, opts.goal, opts.save);
 	try {
-		const { text } = await runSubagent(createBrowseTools(opts.browser, state, { canSeeImages, onActivity: opts.onActivity, onSaved: opts.onSaved, onPagesCaptured: opts.onPagesCaptured }), {
+		const tools = createBrowseTools(opts.browser, state, { canSeeImages, onActivity: opts.onActivity, onSaved: opts.onSaved, onPagesCaptured: opts.onPagesCaptured });
+		const start = knownStartPage(opts.goal, opts.knownClasses ?? []);
+		const { text } = await runSubagent(tools, {
 			role: "browser",
-			prompt: browsePrompt(opts.goal, opts.context),
+			prompt: browsePrompt(opts.goal, opts.context) + (start ? await openedForYou(tools, start, opts.abortSignal) : ""),
 			engine: opts.engine,
 			systemPrompt: browseInstructions(opts.startingPlaces, opts.knownClasses ?? [], opts.onPagesCaptured !== undefined),
 			// Model calls: the action budget plus room to snapshot and report.

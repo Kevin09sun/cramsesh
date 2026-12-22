@@ -8,6 +8,7 @@ import {
 	PAGES_KEPT,
 	newRunState,
 	formatSnapshot,
+	knownStartPage,
 	runBrowseAgent,
 	trimBrowseTranscript,
 } from "../src/agent/subagents/browser-agent.ts";
@@ -65,6 +66,24 @@ const tool = (tools: ReturnType<typeof createBrowseTools>, name: string) => {
 	return found;
 };
 const text = (result: { content: Array<{ type: string; text?: string }> }) => result.content.filter((c) => c.type === "text").map((c) => c.text).join("");
+
+describe("the known page a run starts on", () => {
+	const map = (name: string, ...entries: Array<[string, string]>) =>
+		({ id: name, name, updatedAt: "2026-12-01", entries: entries.map(([what, page]) => ({ site: "Schoology", what, page })) });
+	const physics = map("SPH4U1 - Physics (with AP Physics 1 preparation): 1", ["Course Materials page: chapter folders (Chapter 1, 2, 3)", "https://s.example/p"], ["Chapter 3 folder: lessons", "https://s.example/p?f=3"]);
+	const biology = map("SBI4U - Biology: 2", ["Materials page", "https://s.example/b"]);
+
+	it("is the asked chapter's page, or the class's first", () => {
+		assert.equal(knownStartPage("Find the AP Physics Chapter 3 material", [physics, biology]), "https://s.example/p?f=3");
+		assert.equal(knownStartPage("sph4u chapter 5 notes", [physics, biology]), "https://s.example/p");
+		assert.equal(knownStartPage("SBI4U unit 2", [physics, biology]), "https://s.example/b");
+	});
+
+	it("is none when no class fits, or two do", () => {
+		assert.equal(knownStartPage("Find my chemistry notes", [physics, biology]), null);
+		assert.equal(knownStartPage("physics and biology review", [physics, biology]), null);
+	});
+});
 
 describe("browsing agent tools", () => {
 	it("has exactly the approved tools", () => {
@@ -241,6 +260,29 @@ describe("runBrowseAgent", () => {
 		assert.equal(calls[0], "begin chat-1 find the unit 4 study guide /tmp/chat-files");
 		assert.ok(calls.includes("click 2"));
 		assert.equal(calls.at(-1), "end");
+	});
+
+	it("a known page that will not open is told to the agent, and a stop during it ends the run before any model call", async () => {
+		const known = [{ id: "c", name: "SPH4U1 - Physics", updatedAt: "2026-12-01", entries: [{ site: "Schoology", page: "https://s.example/p", what: "Materials" }] }];
+		const run = (browser: AgentBrowser, faux: ReturnType<typeof createFauxCore>, abortSignal?: AbortSignal) => runBrowseAgent({
+			engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			browser, chatId: "c", goal: "physics notes", startingPlaces: [], knownClasses: known, save: null, abortSignal,
+		});
+		let prompt = "";
+		const faux = createFauxCore({});
+		faux.setResponses([(context) => {
+			prompt = JSON.stringify(context.messages);
+			return fauxAssistantMessage([fauxToolCall("done", { report: "r" }, { id: "d" })], { stopReason: "toolUse" });
+		}]);
+		await run(fakeBrowser({ async open() { throw new Error("timed out"); } }).browser, faux);
+		assert.match(prompt, /known page \(https:\/\/s\.example\/p\) did not open: timed out/);
+
+		const stop = new AbortController();
+		let asked = false;
+		const idle = createFauxCore({});
+		idle.setResponses([() => { asked = true; return fauxAssistantMessage([fauxText("x")]); }]);
+		await assert.rejects(run(fakeBrowser({ async open(url) { stop.abort(); return `Opened ${url}`; } }).browser, idle, stop.signal));
+		assert.equal(asked, false);
 	});
 
 	it("gives the wheel back when the run fails", async () => {
