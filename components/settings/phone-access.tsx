@@ -6,7 +6,7 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
 import { SettingsRow, Toggle } from "./controls.tsx";
 
-export const PHONE_HINT = "Open Cramsesh on your phone through Tailscale. Only your own devices can use the link. Works while this computer is awake and Cramsesh is open.";
+export const PHONE_HINT = "Open Cramsesh on your phone through Tailscale. Only your own devices can use the link. Works while this computer is awake. Closing the window keeps Cramsesh running for your phone.";
 
 /** What the owner sees under the switch, per link state. */
 export function phoneStatusText(status: PhoneAccessStatus | null): string | null {

@@ -71,7 +71,7 @@ Your phone can open the Cramsesh running on your computer through [Tailscale](ht
 2. In Cramsesh on the computer, turn on **Settings → General → Use on your phone**. It shows your link, which stays the same: `https://<computer-name>.<tailnet>.ts.net:8443`.
 3. On the phone, connect Tailscale and open the link. In Safari you can use **Share → Add to Home Screen**.
 
-The link works while the computer is awake and Cramsesh is open. Only devices signed in to your Tailscale account can open it; other sites open on the phone cannot use it. If Tailscale asks you to turn on HTTPS sharing for your account, the setting links to that page.
+The link works while the computer is awake and Cramsesh is running. While the setting is on, closing the window keeps Cramsesh running: on Windows and Linux an icon by the clock opens the window again or quits. Quitting stops the link until you next open Cramsesh. Only devices signed in to your Tailscale account can open it; other sites open on the phone cannot use it. If Tailscale asks you to turn on HTTPS sharing for your account, the setting links to that page.
 
 From the phone you cannot sign in to ChatGPT or subscriptions, or choose folders; do those on the computer. Uploaded files are saved on the computer under `%LOCALAPPDATA%\Cramsesh\uploads` on Windows (next to the browser profile on other systems).
 

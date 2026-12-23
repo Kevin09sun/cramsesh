@@ -155,6 +155,10 @@ dmg:
 afterPack: scripts/after-pack.cjs
 win:
   icon: build/icon.ico
+  # The icon by the clock while the window is closed (electron/main.cjs showTray).
+  extraResources:
+    - from: build/icon.ico
+      to: tray.ico
   target:
     - target: nsis
       arch:
@@ -169,6 +173,9 @@ nsis:
   perMachine: false
 linux:
   icon: build/icon.png
+  extraResources:
+    - from: build/icon.png
+      to: tray.png
   target:
     - target: AppImage
       arch:
