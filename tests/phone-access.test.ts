@@ -2,7 +2,7 @@
  *  the phone's upload path in the attach button. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyOnce, PHONE_PORT, tailnetIdentity, tailscaleBinary } from "../src/server/phone-access.ts";
+import { applyOnce, PHONE_PORT, runTool, tailnetIdentity, tailscaleBinary } from "../src/server/phone-access.ts";
 import { UPLOAD_FAILED, uploadFiles, UploadRefused } from "../components/attach-files-button.tsx";
 import { onOtherDevice } from "../components/other-device.ts";
 import { phoneStatusText } from "../components/settings/phone-access.tsx";
@@ -42,6 +42,17 @@ test("turning on points Tailscale at this launch's port and opens the gate; fail
 	const refused = await applyOnce(true, { port: "1", bin: "tailscale", env, runner: async (_bin, args) => args[0] === "status" ? ok(status()) : { ok: false, stdout: `Serve is not enabled on your tailnet.\nTo enable, visit:\n\n         ${enableUrl}\n`, stderr: "" } });
 	assert.deepEqual(refused, { state: "failed", enableUrl });
 	assert.deepEqual(env, {});
+});
+
+test("an answer that arrived while start-up blocked this process still counts; a hung tool is stopped", async () => {
+	const answered = runTool(process.execPath, ["-e", "console.log('ready')"], 1_000);
+	// A desktop launch loads pages for longer than the limit (#107).
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4_000);
+	assert.deepEqual(await answered, { ok: true, stdout: "ready\n", stderr: "" });
+
+	const hung = await runTool(process.execPath, ["-e", "console.log('visit'); setInterval(() => {}, 1000)"], 3_000);
+	assert.equal(hung.ok, false);
+	assert.equal(hung.stdout, "visit\n", "what it said before is kept: Tailscale prints the enable link and waits");
 });
 
 test("turning off removes the link (nothing to remove is fine) and shuts the gate", async () => {

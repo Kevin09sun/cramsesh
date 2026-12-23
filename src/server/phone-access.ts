@@ -60,11 +60,17 @@ export function tailscaleBinary(
 interface RunResult { ok: boolean; stdout: string; stderr: string }
 type Runner = (bin: string, args: string[]) => Promise<RunResult>;
 
-const run: Runner = (bin, args) => new Promise((resolve) => {
-	// `serve` waits for the owner when Serve is not yet enabled for the tailnet.
-	execFile(bin, args, { timeout: 15_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+/** Exported for tests. Not execFile's own `timeout`: start-up can block this
+ *  process for longer than the limit while the tool answers in milliseconds,
+ *  and that timeout then throws the waiting answer away. Killing a process
+ *  that already finished changes nothing, so its answer still arrives. */
+export const runTool = (bin: string, args: string[], timeoutMs = 15_000): Promise<RunResult> => new Promise((resolve) => {
+	const child = execFile(bin, args, { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+		clearTimeout(timer);
 		resolve({ ok: !error, stdout: String(stdout), stderr: String(stderr) });
 	});
+	// `serve` waits for the owner when Serve is not yet enabled for the tailnet.
+	const timer = setTimeout(() => child.kill(), timeoutMs);
 });
 
 /** This computer's tailnet name and the account it is signed in with. */
@@ -96,7 +102,7 @@ export async function applyOnce(
 	options: { port: string; bin: string | null; runner?: Runner; env?: Record<string, string | undefined> },
 ): Promise<PhoneAccessStatus> {
 	const env = options.env ?? process.env;
-	const runner = options.runner ?? run;
+	const runner: Runner = options.runner ?? ((bin, args) => runTool(bin, args));
 	clearGate(env);
 	if (!options.bin) return enabled ? { state: "not-installed" } : { state: "off" };
 	if (!enabled) {
@@ -108,7 +114,10 @@ export async function applyOnce(
 	// Without peers: a large tailnet's full listing is megabytes.
 	const status = await runner(options.bin, ["status", "--json", "--peers=false"]);
 	const identity = tailnetIdentity(status.stdout);
-	if (!identity) return { state: "signed-out" };
+	if (!identity) {
+		console.warn(`[phone] Tailscale reported no signed-in account${status.ok ? "" : `: ${status.stderr.trim() || "no answer"}`}`);
+		return { state: "signed-out" };
+	}
 	const serve = await runner(options.bin, ["serve", "--bg", `--https=${PHONE_PORT}`, `http://127.0.0.1:${options.port}`]);
 	if (!serve.ok) {
 		const enableUrl = /https:\/\/login\.tailscale\.com\/\S+/.exec(serve.stdout + serve.stderr)?.[0];

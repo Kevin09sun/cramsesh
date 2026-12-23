@@ -24,7 +24,7 @@
  *     would shadow every settings-page key change until restart.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog } = require("electron");
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, session, shell, dialog } = require("electron");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
@@ -117,13 +117,7 @@ if (process.argv.includes("--browser-service")) {
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 	} else {
-		app.on("second-instance", () => {
-			const win = BrowserWindow.getAllWindows()[0];
-			if (win) {
-				if (win.isMinimized()) win.restore();
-				win.focus();
-			}
-		});
+		app.on("second-instance", showWindow);
 		main();
 	}
 }
@@ -136,6 +130,7 @@ let subscriptionChild = null;
 // Per-launch request capability, never OAuth tokens and never renderer state.
 let desktopAPISecret = null;
 let reopenWindow = null;
+let tray = null;
 const trustedAppWindows = new Set();
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
@@ -479,6 +474,51 @@ function automaticUpdatesEnabled() {
 	}
 }
 
+/** Settings → General → "Use on your phone", from the same file. The window
+ * writes it, so it cannot change while every window is closed. */
+function phoneAccessOn() {
+	try {
+		return JSON.parse(fs.readFileSync(path.join(DATA_DIR(), "settings.json"), "utf8"))?.phone?.enabled === true;
+	} catch {
+		return false;
+	}
+}
+
+/** Closing the last window ends the app, except while the phone link is on:
+ * the phone uses this app's server and its model sign-ins, so both stay up
+ * (owner, #107). macOS stays resident either way, reachable from the Dock. */
+function windowsClosed() {
+	if (serverProcess && phoneAccessOn()) {
+		if (process.platform !== "darwin") showTray();
+		return;
+	}
+	chatgpt?.pause();
+	subscriptions?.pause();
+	if (process.platform !== "darwin") app.quit();
+}
+
+/** The way back to a closed window, and the only way to quit without one. */
+function showTray() {
+	if (tray) return;
+	const icon = process.platform === "win32"
+		? path.join(process.resourcesPath, "tray.ico")
+		: nativeImage.createFromPath(path.join(process.resourcesPath, "tray.png")).resize({ width: 24, height: 24 });
+	tray = new Tray(icon);
+	tray.setToolTip(PRODUCT_NAME);
+	tray.setContextMenu(Menu.buildFromTemplate([
+		{ label: `Open ${PRODUCT_NAME}`, click: showWindow },
+		{ label: `Quit ${PRODUCT_NAME}`, click: () => app.quit() },
+	]));
+	tray.on("click", showWindow);
+}
+
+function showWindow() {
+	const win = BrowserWindow.getAllWindows()[0] ?? reopenWindow?.();
+	if (!win) return;
+	if (win.isMinimized()) win.restore();
+	win.focus();
+}
+
 function checkForUpdates({ manual = false } = {}) {
 	if (!autoUpdater) return;
 	if (!manual && !automaticUpdatesEnabled()) {
@@ -639,12 +679,7 @@ function installMenu() {
 }
 
 async function main() {
-	app.on("window-all-closed", () => {
-		chatgpt?.pause();
-		subscriptions?.pause();
-		// macOS convention: the app stays resident, reactivated from the Dock.
-		if (process.platform !== "darwin") app.quit();
-	});
+	app.on("window-all-closed", windowsClosed);
 
 	// The child must not outlive us — cover every quit path.
 	app.on("before-quit", killServer);
@@ -744,7 +779,13 @@ async function main() {
 	// The renderer's first paint can race did-finish-load — it asks for
 	// the current factor itself (mirrors "lh:zoom" pushes).
 	ipcMain.handle("lh:zoom:get", (event) => BrowserWindow.fromWebContents(event.sender)?.webContents.getZoomFactor() ?? 1);
-	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
+	reopenWindow = () => {
+		tray?.destroy();
+		tray = null;
+		chatgpt?.resume();
+		subscriptions?.resume();
+		return createWindow(url);
+	};
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
