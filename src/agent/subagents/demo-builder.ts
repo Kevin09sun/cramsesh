@@ -121,15 +121,16 @@ export function createDemoBuilderTools(
 ): Record<string, AgentTool<any>> {
 	const test = async (): Promise<string> => {
 		onActivity?.("testing");
+		const html = state.html!;
 		let result: DemoRunResult;
 		try {
-			result = await headless.runDemo(state.html!, { probe: state.probe });
+			result = await headless.runDemo(html, { probe: state.probe });
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			onActivity?.("test: browser error");
 			return `HEADLESS ERROR (calling again may help): ${msg}`;
 		}
-		state.testedHtml = state.html;
+		state.testedHtml = html;
 		state.lastResult = result;
 		onActivity?.(!result.ok ? `test: ${summarizeCounts(result)}` : passed(state) ? "test: clean" : "test: probe not true");
 		return formatRunResult(result);
@@ -140,6 +141,7 @@ export function createDemoBuilderTools(
 			label: "write_demo",
 			description: "Write the complete self-contained HTML document for the demo (overwrites any previous version) and test it.",
 			parameters: writeDemoInput,
+			executionMode: "sequential", // both tools change and test the one document
 			execute: serverExecute("write_demo", writeDemoInput, async ({ html, probe, notes }) => {
 				if (!html || html.trim().length === 0) return "ERROR: empty document — write the full HTML.";
 				state.html = html;
@@ -154,6 +156,7 @@ export function createDemoBuilderTools(
 			label: "edit_demo",
 			description: "Apply exact replacements to the current document (or correct the probe) and test it again.",
 			parameters: editDemoInput,
+			executionMode: "sequential",
 			execute: serverExecute("edit_demo", editDemoInput, async ({ edits, probe, notes }) => {
 				if (!state.html) return "ERROR: nothing to edit — call write_demo first.";
 				const edited = applyExactEdits(state.html, edits);

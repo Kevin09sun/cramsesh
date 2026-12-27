@@ -826,7 +826,7 @@ export function AgentSection({
 					);
 				})}
 				{OWN_MODEL_ROWS.map((row) => {
-					const override = agent?.models?.[row.roles[0]];
+					const override = row.roles.map((role) => agent?.models?.[role]).find(Boolean);
 					const modelId = override?.model?.id ?? "";
 					const provider = override?.model?.provider ?? "";
 					const thinking = override?.thinkingLevel ?? "";

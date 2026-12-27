@@ -221,6 +221,9 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	let currentSvg: string | null = null;
 	/** The svg shown in the most recent render (null = never rendered). */
 	let renderedSvg: string | null = null;
+	/** The svg in the last render a model call has received: a render queued
+	 *  for the next call has not been looked at yet. */
+	let lookedSvg: string | null = null;
 	let finalText = "";
 	let captureError: unknown;
 
@@ -242,6 +245,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			// Money channel: each iteration is one model call.
 			opts.onUsage?.(result.usage);
 			messages = [...messages, result];
+			lookedSvg = renderedSvg;
 
 			const toolCalls = result.content.filter((c): c is Extract<typeof c, { type: "toolCall" }> => c.type === "toolCall");
 			if (toolCalls.length === 0) {
@@ -371,7 +375,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	}
 
 	// Iteration limit: deliver the last written SVG only if it was looked at.
-	if (currentSvg && renderedSvg === currentSvg) {
+	if (currentSvg && lookedSvg === currentSvg) {
 		return finish(currentSvg, finalText || "Iteration limit reached — delivering the last verified SVG.", learnerImage);
 	}
 	return { svg: "", notes: `FAILED: iteration limit (${maxIterations}) reached without a verified SVG.` };

@@ -727,6 +727,22 @@ describe("demo builder (fake model + fake headless)", () => {
 		assert.match(result.notes ?? "", /check of the behaviour did not pass/);
 	});
 
+	it("two changes in one message are tested in order: a clean first version never vouches for a broken second", async () => {
+		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
+		const run = headless.runDemo;
+		headless.runDemo = async (html, opts) => {
+			if (!html.includes("BROKEN")) await new Promise((resolve) => setTimeout(resolve, 30)); // the clean test ends last
+			return run(html, opts);
+		};
+		const model = scriptedModel([
+			{ toolCalls: [...write(GOOD_HTML).toolCalls, ...edit({ edits: [{ old_text: "<canvas", new_text: "BROKEN<canvas" }] }).toolCalls] },
+			{ text: "Done." },
+		]);
+		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		assert.equal(result.html, "");
+		assert.match(result.notes ?? "", /^FAILED: the demo never passed/);
+	});
+
 	it("fails (empty html + FAILED notes) when the demo never passes verification", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const model = scriptedModel([
@@ -773,6 +789,16 @@ describe("visual maker (fake model + fake headless)", () => {
 		assert.equal(result.notes, "A number line from -3 to 3 with the root marked at 0.");
 		assert.equal(headless.svgRenders.length, 1);
 		assert.ok(activities.some((a) => a.startsWith("render: inspecting")), "render activity recorded");
+	});
+
+	it("a version written in the last allowed round was never looked at, so it is not delivered", async () => {
+		const steps = [
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: SVG_1 } }] },
+			{ toolCalls: [{ toolCallId: "e1", toolName: "edit_svg", input: { edits: [{ old_text: 'x1="10"', new_text: 'x1="20"' }] } }] },
+		];
+		const result = await runVisualMaker({ brief: "b" }, { engine: scriptedModel(steps), headless: fakeHeadless(), maxIterations: 2 });
+		assert.equal(result.svg, "");
+		assert.match(result.notes ?? "", /^FAILED: iteration limit/);
 	});
 
 	it("edit_svg: exact-match single replacement, with fuzzy context on a miss", async () => {
