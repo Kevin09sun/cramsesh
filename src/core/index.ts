@@ -120,6 +120,9 @@ export * from "./plan-timeline.ts";
 // manifest, a sitting's scope/kind and label, and the scoped queue built on
 // test-prep's rules (browser-safe).
 export * from "./ap.ts";
+// session-topics.ts: a practice session's topics for the plan card
+// (browser-safe).
+export * from "./session-topics.ts";
 // ap-frq.ts: the AP real free-response core — the synced question index and
 // its structural check, scoring an attempt by rubric point, and which
 // released questions a sitting may ask (browser-safe).
