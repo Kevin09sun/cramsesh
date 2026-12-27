@@ -1,23 +1,15 @@
-# Sets up LearnHarness on a Windows computer: learning data, dependencies, build, and the
-# two scheduled tasks. Safe to run again. Needs git, Node, and a logged-in gh and Claude Code.
-# -TasksOnly just (re)registers the tasks, for example after moving the repo.
+# Sets up LearnHarness on a Windows computer: dependencies, build, and the scheduled task
+# that starts it. Safe to run again. Needs git, Node, and a logged-in Claude Code.
+# -TasksOnly just (re)registers the task, for example after moving the repo.
 param([switch]$TasksOnly)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$data = Join-Path $repo 'data'
 Set-Location $repo
 
 if (-not $TasksOnly) {
-	foreach ($tool in 'git', 'node', 'npm', 'gh', 'claude') {
+	foreach ($tool in 'git', 'node', 'npm', 'claude') {
 		if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not installed." }
-	}
-	gh auth setup-git
-	if (-not (Test-Path (Join-Path $data '.git'))) {
-		if ((Test-Path $data) -and (Get-ChildItem $data -Force)) { throw "$data has files but is not a git repo. Move them aside first." }
-		$url = (git -C $repo remote get-url origin) -replace '/(learnharness|cramsesh)(\.git)?$', '/learnharness-data.git'
-		git clone $url $data
-		if ($LASTEXITCODE -ne 0) { throw 'Could not clone the learning data.' }
 	}
 	npm ci --no-fund --no-audit
 	if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
@@ -47,12 +39,6 @@ Register-ScheduledTask -TaskName 'LearnHarness' -Force -Principal $principal -Se
 	-Action (New-HiddenAction 'start-server.cmd') `
 	-Trigger $serverTriggers `
 	-Description 'Starts the LearnHarness server at logon (127.0.0.1:3000) and restarts it within 5 minutes if it stops.' | Out-Null
-
-$syncSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 4)
-Register-ScheduledTask -TaskName 'LearnHarness Data Sync' -Force -Principal $principal -Settings $syncSettings `
-	-Action (New-HiddenAction 'sync-data.ps1') `
-	-Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)) `
-	-Description 'Backs up LearnHarness learning data to its private GitHub repo every 5 minutes.' | Out-Null
 
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Update Cramsesh.lnk'))
 $shortcut.TargetPath = 'powershell.exe'
