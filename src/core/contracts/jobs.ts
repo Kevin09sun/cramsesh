@@ -523,6 +523,11 @@ ${r.report}`, savedList, ...(sweep ? [sweep] : []), ...readings, ...copies, ...c
 	}.\nReference its elements as you teach.`;
 }
 
+/** The id a job's result (or abort) message has in the transcript. */
+export function jobSteerId(jobId: string): string {
+	return `steer_${jobId}`;
+}
+
 /**
  * Build the steer message for a finished job (pure — shared by the runner,
  * the wake pipeline, and tests). Deterministic id per job makes re-delivery
@@ -533,7 +538,7 @@ export function buildSubagentSteer(
 	result: SubagentResult,
 ): SteerMessage {
 	return {
-		id: `steer_${job.id}`,
+		id: jobSteerId(job.id),
 		role: "custom",
 		customType: "subagent-steer",
 		content: steerText(job.kind, result),
@@ -556,7 +561,7 @@ export function buildAbortSteer(
 ): SteerMessage {
 	const meta = { jobId: job.id, kind: job.kind, toolCallId: job.toolCallId, aborted: true } as const;
 	return {
-		id: `steer_${job.id}`,
+		id: jobSteerId(job.id),
 		role: "custom",
 		customType: "subagent-abort",
 		content: abortText(job.kind),

@@ -7,8 +7,9 @@
  *
  * Model slots (model-slots wave, 2026-09-20, owner ruling: SLOTS ONLY —
  * the six per-role rows disappeared; per-role overrides remain in the
- * schema for a future advanced surface): Strong = Prober + Teacher, Cheap
- * = the five workhorse roles, Vision = Visual maker + PDF reader. Each
+ * schema for a future advanced surface): Strong = Prober + Teacher + demos
+ * and figures, Cheap = the workhorse roles, Vision = PDF reader; Browse and
+ * Demos and figures can each have their own model. Each
  * slot row carries the shared dropdown (fuzzy search, arrow-walk, Enter
  * pick — ModelMenuList/ThinkingMenuList from ./model-menu.tsx) over the
  * FEDERATED catalog (/api/models serves only keyed providers, fresh per
@@ -71,7 +72,7 @@ import {
 	type AgentSettings,
 	type CompactionSettings,
 	type GraphSettings,
-	type ModelSlotName,
+	type BackgroundModelRole, type ModelSlotName,
 	type ModelsSettings,
 	type SearchEngineId,
 } from "@/src/core";
@@ -87,8 +88,8 @@ import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
  *  with the resolved default (owner: the hint ALWAYS names the default). */
 const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 	strong: { label: "Strong", roster: "The main model for your sessions" },
-	cheap: { label: "Cheap", roster: "The assistants that research, build demos, and grade your work" },
-	vision: { label: "Vision", roster: "The assistants that draw and read PDFs" },
+	cheap: { label: "Cheap", roster: "The assistants that research and grade your work" },
+	vision: { label: "Vision", roster: "The assistant that reads PDFs" },
 };
 
 /** The owner's final toggleable-tool list (confirm with the user before
@@ -181,20 +182,50 @@ export function composeSlotModel(
 	return next;
 }
 
-/** The Browse row (browser agent stage 3): the browsing agent's own model,
- *  stored as the "browser" role override; empty = it runs on the Cheap slot.
- *  Pure — exported for tests. */
-export function composeBrowseModel(agent: AgentSettings | undefined, provider: string, id: string, thinking: string): AgentSettings {
+/** Rows for work that can have its own model instead of its slot's: stored
+ *  as the role override of every role in the row, empty = the slot runs it. */
+const OWN_MODEL_ROWS = [
+	{
+		id: "browse",
+		label: "Browse",
+		hint: "The assistant that browses your class sites · uses Cheap when not set",
+		slot: "cheap",
+		slotLabel: "Cheap",
+		roles: ["browser"],
+		vision: false,
+		footer: "Runs the browsing agent",
+	},
+	{
+		id: "demos",
+		label: "Demos and figures",
+		hint: "The assistants that build demos and draw figures · uses Strong when not set",
+		slot: "strong",
+		slotLabel: "Strong",
+		roles: ["demoBuilder", "visualMaker"],
+		vision: true,
+		footer: "Builds demos and draws figures",
+	},
+] as const satisfies readonly {
+	id: string; label: string; hint: string; slot: ModelSlotName; slotLabel: string;
+	roles: readonly BackgroundModelRole[]; vision: boolean; footer: string;
+}[];
+type OwnModelRowId = (typeof OWN_MODEL_ROWS)[number]["id"];
+
+/** Set one model (and thinking level) for every given role; all empty clears
+ *  them. Pure — exported for tests. */
+export function composeRoleModels(agent: AgentSettings | undefined, roles: readonly BackgroundModelRole[], provider: string, id: string, thinking: string): AgentSettings {
 	const models = { ...agent?.models };
-	if (!provider && !id && !thinking) {
-		delete models.browser;
-		return { ...agent, models };
+	for (const role of roles) {
+		const prev = models[role];
+		if (!provider && !id && !thinking) {
+			delete models[role];
+			continue;
+		}
+		models[role] = {
+			...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
+			...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
+		};
 	}
-	const prev = models.browser;
-	models.browser = {
-		...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
-		...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
-	};
 	return { ...agent, models };
 }
 
@@ -378,7 +409,7 @@ export function AgentSection({
 	const [segmentStatus, setSegmentStatus] = useState<string | null>(null);
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search" | "browse"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search" | OwnModelRowId; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
 
@@ -794,75 +825,74 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})}
-				{(() => {
-					// The Browse row: the browsing agent's model. Unset, it uses Cheap.
-					const override = agent?.models?.browser;
+				{OWN_MODEL_ROWS.map((row) => {
+					const override = row.roles.map((role) => agent?.models?.[role]).find(Boolean);
 					const modelId = override?.model?.id ?? "";
 					const provider = override?.model?.provider ?? "";
 					const thinking = override?.thinkingLevel ?? "";
-					const cheap = slots?.cheap;
-					const coord = override?.model ?? cheap?.model;
+					const slot = slots?.[row.slot];
+					const coord = override?.model ?? slot?.model;
 					const chosen = coord ? catalog?.find((m) => m.id === coord.id && m.provider === coord.provider) : undefined;
 					const levels = chosen ? chosen.supportedLevels : THINKING_LEVELS;
-					const thisMenuOpen = openMenu?.target === "browse" ? openMenu.kind : null;
+					const thisMenuOpen = openMenu?.target === row.id ? openMenu.kind : null;
 					return (
-						<SettingsRow label="Browse" hint="The assistant that browses your class sites · uses Cheap when not set" testid="slot-row-browse">
+						<SettingsRow key={row.id} label={row.label} hint={row.hint} testid={`slot-row-${row.id}`}>
 							<span ref={thisMenuOpen ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
-								{override && <button type="button" data-testid="browse-use-cheap"
+								{override && <button type="button" data-testid={`${row.id}-use-${row.slot}`}
 									className="text-xs text-muted-foreground hover:text-foreground"
-									onClick={() => { onSectionChange(composeBrowseModel(agent, "", "", "")); setOpenMenu(null); }}>Use Cheap</button>}
+									onClick={() => { onSectionChange(composeRoleModels(agent, row.roles, "", "", "")); setOpenMenu(null); }}>Use {row.slotLabel}</button>}
 								<MenuTrigger
 									value={modelId ? prettyModel(modelId) : ""}
 									hint={modelId ? `${provider}:${modelId}` : undefined}
-									emptyLabel="Same as Cheap"
-									ariaLabel="Browse model"
-									testid="slot-model-browse"
+									emptyLabel={`Same as ${row.slotLabel}`}
+									ariaLabel={`${row.label} model`}
+									testid={`slot-model-${row.id}`}
 									open={thisMenuOpen === "model"}
-									onClick={() => setOpenMenu(thisMenuOpen === "model" ? null : { target: "browse", kind: "model" })}
+									onClick={() => setOpenMenu(thisMenuOpen === "model" ? null : { target: row.id, kind: "model" })}
 									widthClass="min-w-20"
 								/>
 								<MenuTrigger
 									value={thinking || (override?.model && chosen ? defaultOrderLevel(levels) : "")}
 									emptyLabel="—"
-									ariaLabel="Browse thinking"
-									testid="slot-thinking-browse"
+									ariaLabel={`${row.label} thinking`}
+									testid={`slot-thinking-${row.id}`}
 									open={thisMenuOpen === "thinking"}
-									onClick={() => setOpenMenu(thisMenuOpen === "thinking" ? null : { target: "browse", kind: "thinking" })}
+									onClick={() => setOpenMenu(thisMenuOpen === "thinking" ? null : { target: row.id, kind: "thinking" })}
 									widthClass="w-20"
 								/>
 								{thisMenuOpen === "model" && (
 									<MenuShell
 										preferredSide="down"
-										anchorTestid="slot-model-browse"
-										testid="slot-model-menu-browse"
+										anchorTestid={`slot-model-${row.id}`}
+										testid={`slot-model-menu-${row.id}`}
 										menuClass="flex w-[22rem] flex-col rounded-lg border border-border bg-card p-2 text-xs shadow-sm"
 									>
 										<ModelMenuList
 											models={catalog ?? undefined}
 											effectiveId={modelId}
 											effectiveProvider={provider}
-											vision={false}
+											vision={row.vision}
 											onPick={(entry) => {
 												const next = populateLevel(thinking || undefined, entry.supportedLevels);
-												onSectionChange(composeBrowseModel(agent, entry.provider, entry.id, next));
+												onSectionChange(composeRoleModels(agent, row.roles, entry.provider, entry.id, next));
 												setOpenMenu(null);
 											}}
-											footer={catalog && catalog.length === 0 ? "No models — add a provider key in Keys" : "Runs the browsing agent"}
+											footer={catalog && catalog.length === 0 ? "No models — add a provider key in Keys" : row.footer}
 										/>
 									</MenuShell>
 								)}
 								{thisMenuOpen === "thinking" && (
 									<MenuShell
 										preferredSide="down"
-										anchorTestid="slot-thinking-browse"
-										testid="slot-thinking-menu-browse"
+										anchorTestid={`slot-thinking-${row.id}`}
+										testid={`slot-thinking-menu-${row.id}`}
 										menuClass="flex w-44 flex-col gap-0.5 rounded-lg border border-border bg-card p-2 text-xs shadow-sm"
 									>
 										<ThinkingMenuList
 											levels={levels.map(String)}
 											effectiveLevel={thinking || (chosen ? defaultOrderLevel(levels) : undefined)}
 											onPick={(level) => {
-												onSectionChange(composeBrowseModel(agent, provider, modelId, level));
+												onSectionChange(composeRoleModels(agent, row.roles, provider, modelId, level));
 												setOpenMenu(null);
 											}}
 										/>
@@ -871,7 +901,7 @@ export function AgentSection({
 							</span>
 						</SettingsRow>
 					);
-				})()}
+				})}
 			</SettingsGroup>
 
 			<SettingsGroup label="Tools" testid="group-tools">

@@ -130,7 +130,7 @@ describe("resolveSettings", () => {
 describe("the slot tier (BYOK, owner 2026-09-22)", () => {
 	it("slot alone re-tiers every role of its tier (no role overrides present)", () => {
 		const eff = resolveSettings({ version: 1, models: { cheap: { model: { provider: "zai", id: "glm-5.3-flash" } } } });
-		for (const role of ["researcher", "demoBuilder", "extractor", "auditor"] as const) {
+		for (const role of ["researcher", "extractor", "auditor"] as const) {
 			assert.deepEqual(
 				eff.agent.models[role],
 				{ provider: "zai", id: "glm-5.3-flash", thinkingLevel: undefined }, // level unset → default order
@@ -155,9 +155,17 @@ describe("the slot tier (BYOK, owner 2026-09-22)", () => {
 		assert.deepEqual(eff.agent.models.auditor, { provider: "zai", id: "r-slot", thinkingLevel: "high" });
 	});
 
-	it("vision slot covers visualMaker AND pdfReader; level-only slots resolve as NULL", () => {
+	it("demos and figures run on the strong slot at low thinking; their own settings still win", () => {
+		const strong = { model: { provider: "zai", id: "s-model" }, thinkingLevel: "high" as const };
+		const eff = resolveSettings({ version: 1, models: { strong } }).agent.models;
+		const own = resolveSettings({ version: 1, models: { strong }, agent: { models: { demoBuilder: { model: { provider: "groq", id: "d" }, thinkingLevel: "medium" } } } }).agent.models;
+		for (const role of ["demoBuilder", "visualMaker"] as const) assert.deepEqual(eff[role], { provider: "zai", id: "s-model", thinkingLevel: "low" }, role);
+		assert.deepEqual(own.demoBuilder, { provider: "groq", id: "d", thinkingLevel: "medium" });
+	});
+
+	it("vision slot covers pdfReader; level-only slots resolve as NULL", () => {
 		const eff = resolveSettings({ version: 1, models: { vision: { model: { provider: "zai", id: "v-model" }, thinkingLevel: "max" } } });
-		assert.deepEqual(eff.agent.models.visualMaker, { provider: "zai", id: "v-model", thinkingLevel: "max" });
+		assert.equal(eff.agent.models.visualMaker, undefined, "figures do not run on vision by default");
 		assert.deepEqual(eff.models.vision, { provider: "zai", id: "v-model", thinkingLevel: "max" });
 		// a stored level WITHOUT a model is inert (kept on disk, no phantom default)
 		const inert = resolveSettings({ version: 1, models: { strong: { thinkingLevel: "medium" } } });

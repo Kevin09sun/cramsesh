@@ -105,8 +105,16 @@ export function recoverInterruptedSweep(testId: string, record: TestRecord): Tes
  *  slot → NOTHING) may end empty, and undefined flows through to the
  *  orchestrator's refusal gates; read FRESH so a settings PUT lands. */
 export function resolveEngine(role: ModelRole): PiEngine | undefined {
-	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
-	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
+	const settings = stores.settingsStore.readSettings();
+	const spec = resolveRoleSpec(role, settings);
+	const engine = spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
+	// The figure maker looks at every render: a model that cannot see images
+	// would draw blind, so figures then run on the Vision slot.
+	if (role === "visualMaker" && engine && !engine.model.input.includes("image")) {
+		const vision = settings?.models?.vision?.model;
+		if (vision) return piEngineForSpec({ ...vision, thinkingLevel: spec!.thinkingLevel }, true, undefined, retentionForSlot("vision"));
+	}
+	return engine;
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation. */

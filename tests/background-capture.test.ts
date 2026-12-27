@@ -290,7 +290,7 @@ for (const role of ["pdfReader", "visualMaker"] as const) {
 			faux.setResponses([
 				fauxAssistantMessage(role === "pdfReader"
 					? [fauxToolCall("pdf_render", { pages: "1" }, { id: "render" })]
-					: [fauxToolCall("write_svg", { svg }, { id: "write" }), fauxToolCall("render_svg", {}, { id: "render" })], { stopReason: "toolUse" }),
+					: [fauxToolCall("write_svg", { svg }, { id: "write" })], { stopReason: "toolUse" }),
 				fauxAssistantMessage([fauxText(`FINAL_${role}_REPLY`)]),
 			]);
 			const engine = { model: faux.getModel(), streamFn: faux.streamSimple };
@@ -314,7 +314,7 @@ for (const role of ["pdfReader", "visualMaker"] as const) {
 			assert.equal(record.request.format, "context");
 			assert.ok(record.request.payload.messages.some((message: { role: string; content: { type: string }[] }) =>
 				message.role === "user" && Array.isArray(message.content) && message.content.some((part) => part.type === "image")));
-			assert.match(JSON.stringify(record.request.payload), role === "pdfReader" ? /pdf_render/ : /render_svg/);
+			assert.match(JSON.stringify(record.request.payload), role === "pdfReader" ? /pdf_render/ : /edit_svg/);
 			assert.match(JSON.stringify(record.response), new RegExp(`FINAL_${role}_REPLY`));
 			assert.equal(record.error, null);
 			assert.ok(record.finishedAt >= record.startedAt);

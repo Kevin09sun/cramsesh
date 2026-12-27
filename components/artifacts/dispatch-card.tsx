@@ -4,7 +4,7 @@ import { useContext } from "react";
 import { CheckIcon, SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
-import { isModelsRefusal, isProviderKeyRefusal, type ArtifactPartProps, type JobKind, type JobRecord } from "@/src/core";
+import { isModelsRefusal, isProviderKeyRefusal, jobSteerId, type ArtifactPartProps, type JobKind, type JobRecord } from "@/src/core";
 import { BrailleSpinner } from "@/components/braille-spinner";
 
 /**
@@ -18,6 +18,10 @@ import { BrailleSpinner } from "@/components/braille-spinner";
  *   done/error  → quiet one-liner ("finished" / "failed") — the artifact
  *                 itself arrives in the steer message right below, so the
  *                 box must not duplicate it.
+ *
+ * Demos and figures show in the box's place until that message arrives
+ * (useWaitingResult): the message waits for the learner to answer an open
+ * question, the finished artifact must not.
  */
 const KIND_LABEL: Record<JobKind, string> = {
 	research: "Research agent",
@@ -49,6 +53,18 @@ export function ApIndexJobCard({ part }: ArtifactPartProps) {
 export function SweepMaterialsJobCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available") return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="sweep" />;
+}
+
+/** A finished job's result while its message is still on the way; null
+ *  before, after, and when the job failed or was aborted. The transcript
+ *  decides, not only the delivery record: during a live turn the message is
+ *  already shown before its delivery is recorded. */
+export function useWaitingResult(toolCallId: string): unknown {
+	const job = useContext(JobsContext).find((j) => j.toolCallId === toolCallId);
+	const messages = useContext(ChatActionsContext)?.messages;
+	if (job?.status !== "done" || job.delivery?.kind !== "result" || job.delivery.status !== "pending") return null;
+	if (messages?.some((message) => message.id === jobSteerId(job.id))) return null;
+	return job.result ?? null;
 }
 
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {

@@ -7,6 +7,7 @@ import { piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import type { VisualResult } from "../../core/contracts.ts";
+import { applyExactEdits, type ExactEdit } from "./exact-edits.ts";
 import type { LearnerImage } from "../tools/learner-image.ts";
 import { embedLearnerImage, LEARNER_IMAGE_HREF } from "../../core/learner-image-svg.ts";
 import { annotationPlacementProblem } from "./annotation-svg.ts";
@@ -21,7 +22,7 @@ import { getHeadless, type HeadlessApi } from "./headless.ts";
  *
  * LOOP SHAPE (decided in the W6 brief): hand-rolled with generateText + a
  * messages array, because the loop must feed an IMAGE back to the model after
- * each render. write_svg / render_svg are declared WITHOUT execute — when the
+ * each render. write_svg / edit_svg are declared WITHOUT execute — when the
  * model calls them generateText stops with the tool calls, and this loop
  * appends the tool results itself, followed by a user message containing the
  * rendered PNG as a file part ("Here is the current render"). ToolLoopAgent's
@@ -77,13 +78,10 @@ composition, and above everything CORRECTNESS: the picture must not assert anyth
 mark on the wrong corner, a vector pointing the wrong way, a point plotted at the wrong coordinate is a
 failure even if it renders cleanly.
 
-Your three tools:
+Your two tools. After either one, the render of the current SVG arrives as an image in the next message:
 - write_svg({ svg }) — write the complete <svg>…</svg> source (overwrites the previous version).
-- edit_svg({ old_text, new_text }) — a surgical exact-match replacement in the current SVG:
-  old_text must appear EXACTLY ONCE; it is replaced by new_text. Call write_svg first. For anything
-  beyond a one-spot fix (new elements, restructured layout), write_svg the whole document again.
-- render_svg({}) — rasterize the current SVG to a PNG. The render arrives as an image in the
-  message right after the tool result.
+- edit_svg({ edits: [{ old_text, new_text }] }) — exact replacements in the current SVG: every fix in ONE
+  call; each old_text must appear EXACTLY ONCE. For a restructured layout, write_svg the whole document again.
 
 THE ONE RULE THAT MATTERS MOST: verify by looking. You are done only when you have LOOKED at the
 rendered PNG and confirmed it is true to the brief. Rendering success only proves the SVG parsed; it
@@ -95,8 +93,8 @@ says nothing about whether the geometry is right or the picture is readable. Whe
 - Would a learner instantly read the intended idea from this picture alone?
 
 Workflow: plan the coordinate space (viewBox + margins, nothing touching the edges) → write_svg →
-render_svg → LOOK critically → fix (edit_svg for one-spot fixes, write_svg otherwise) and re-render
-until correct and clean. Never finish without having looked at a render of your FINAL SVG.
+LOOK critically → fix everything you see in one edit_svg call → LOOK again. As soon as the picture is
+correct and readable, finish. Never finish without having looked at a render of your FINAL SVG.
 
 SVG requirements:
 - A complete <svg> with explicit width/height AND a matching viewBox.
@@ -127,8 +125,8 @@ figure is that picture with marks on it, not a new drawing:
   so in your notes.`;
 
 /** The wire declarations (pi-ai Tool, TypeBox parameters): this loop owns
- *  execution itself — write/edit dispatch inline below, render feeds the
- *  image-in-the-loop message — so the declarations carry no execute. */
+ *  execution itself — write/edit dispatch inline below, and every change
+ *  feeds the image-in-the-loop message — so the declarations carry no execute. */
 export function createVisualTools(): Record<string, Tool> {
 	return {
 		write_svg: {
@@ -141,16 +139,15 @@ export function createVisualTools(): Record<string, Tool> {
 		edit_svg: {
 			name: "edit_svg",
 			description:
-				"Replace one exact spot in the current SVG: old_text must appear EXACTLY ONCE and is replaced by new_text. Call write_svg first. For larger changes, write_svg the whole document.",
+				"Replace exact spots in the current SVG, every fix in one call. Call write_svg first. For larger changes, write_svg the whole document.",
 			parameters: Type.Object({
-				old_text: Type.String({ description: "The exact text to replace — must match exactly once in the current SVG." }),
-				new_text: Type.String({ description: "The replacement text." }),
+				edits: Type.Array(
+					Type.Object({
+						old_text: Type.String({ description: "The exact text to replace — must match exactly once in the current SVG." }),
+						new_text: Type.String({ description: "The replacement text." }),
+					}),
+				),
 			}),
-		},
-		render_svg: {
-			name: "render_svg",
-			description: "Render the current SVG to a PNG and show it to you for inspection. No arguments.",
-			parameters: Type.Object({}),
 		},
 	};
 }
@@ -158,7 +155,7 @@ export function createVisualTools(): Record<string, Tool> {
 const LOOK_MESSAGE =
 	"Here is the current render of your SVG — inspect it critically (geometry, labels, clipping, readability):";
 const UNLOOKED_FINISH_MESSAGE =
-	"You finished without looking at a render of your final SVG. Above is its render. If it is correct and clean, reply with just your notes; otherwise call write_svg with fixes and render again.";
+	"You finished without looking at a render of your final SVG. Above is its render. If it is correct and clean, reply with just your notes; otherwise fix it.";
 
 export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerOptions = {}): Promise<VisualResult> {
 	const headless = opts.headless ?? getHeadless();
@@ -192,7 +189,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					`The learner's image follows: ${learnerImage.width}×${learnerImage.height} px. Place it with <image href="${LEARNER_IMAGE_HREF}" … width="${learnerImage.width}" height="${learnerImage.height}"/>.`,
 				]
 			: []),
-		"Author the SVG, render it, look at it, iterate until correct, then finish with your notes.",
+		"Author the SVG, look at its render, fix it if needed, then finish with your notes.",
 	].join("\n");
 
 	let messages: Message[] = [{ role: "user", content: prompt, timestamp: Date.now() }];
@@ -224,6 +221,9 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	let currentSvg: string | null = null;
 	/** The svg shown in the most recent render (null = never rendered). */
 	let renderedSvg: string | null = null;
+	/** The svg in the last render a model call has received: a render queued
+	 *  for the next call has not been looked at yet. */
+	let lookedSvg: string | null = null;
 	let finalText = "";
 	let captureError: unknown;
 
@@ -245,6 +245,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			// Money channel: each iteration is one model call.
 			opts.onUsage?.(result.usage);
 			messages = [...messages, result];
+			lookedSvg = renderedSvg;
 
 			const toolCalls = result.content.filter((c): c is Extract<typeof c, { type: "toolCall" }> => c.type === "toolCall");
 			if (toolCalls.length === 0) {
@@ -267,7 +268,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
 					opts.abortSignal?.throwIfAborted();
 					if (!image.ok) return { svg: "", notes: `FAILED: inspecting the final SVG failed — ${image.message}` };
-					opts.onActivity?.("render_svg: inspecting final render");
+					opts.onActivity?.("render: inspecting final");
 					renderedSvg = currentSvg;
 					messages = [
 						...messages,
@@ -301,64 +302,51 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					}
 					currentSvg = svg;
 					opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
-					toolResults.push(toolText(call.id, call.name, `Saved (${svg.length} bytes). Call render_svg to look at it.`));
+					toolResults.push(toolText(call.id, call.name, `Saved (${svg.length} bytes).`));
 				} else if (call.name === "edit_svg") {
-					const edit = call.arguments as { old_text?: unknown; new_text?: unknown };
+					const { edits } = call.arguments as { edits?: unknown };
 					if (!currentSvg) {
 						toolResults.push(toolText(call.id, call.name, "ERROR: nothing to edit — call write_svg first."));
 						continue;
 					}
-					if (typeof edit.old_text !== "string" || typeof edit.new_text !== "string" || !edit.old_text) {
-						toolResults.push(toolText(call.id, call.name, "ERROR: expected old_text (non-empty) and new_text strings."));
+					if (!isExactEdits(edits)) {
+						toolResults.push(toolText(call.id, call.name, "ERROR: expected edits: a list of { old_text, new_text } strings."));
 						continue;
 					}
-					const occurrences = currentSvg.split(edit.old_text).length - 1;
-					if (occurrences === 0) {
-						toolResults.push(
-							toolText(
-								call.id,
-								call.name,
-								`ERROR: old_text not found. Closest line for reference:\n${snippetAround(currentSvg, edit.old_text)}`,
-							),
-						);
+					const edited = applyExactEdits(currentSvg, edits);
+					if (!edited.ok) {
+						toolResults.push(toolText(call.id, call.name, `ERROR: ${edited.error}`));
 						continue;
 					}
-					if (occurrences > 1) {
-						toolResults.push(
-							toolText(call.id, call.name, `ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`),
-						);
-						continue;
-					}
-					const edited: string = currentSvg.replace(edit.old_text, edit.new_text);
-					const problem = placementProblem(edited);
+					const problem = placementProblem(edited.text);
 					if (problem) {
 						toolResults.push(toolText(call.id, call.name, `ERROR: edit not applied — ${problem}.`));
 						continue;
 					}
-					currentSvg = edited;
+					currentSvg = edited.text;
 					opts.onActivity?.("edit_svg: applied");
-					toolResults.push(toolText(call.id, call.name, "OK — replaced 1 occurrence. Call render_svg to look at the edited SVG."));
-				} else if (call.name === "render_svg") {
-					if (!currentSvg) {
-						toolResults.push(toolText(call.id, call.name, "ERROR: nothing to render — call write_svg first."));
-						continue;
-					}
-					try {
-						const png = await render(currentSvg);
-						const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
-						opts.abortSignal?.throwIfAborted();
-						if (!image.ok) throw new Error(image.message);
-						renderImage = image;
-						renderedSvg = currentSvg;
-						opts.onActivity?.("render_svg: inspecting render");
-						toolResults.push(toolText(call.id, call.name, "Rendered — the PNG follows in the next message. Look at it."));
-					} catch (err) {
-						const msg = err instanceof Error ? err.message : String(err);
-						opts.onActivity?.("render_svg: render error");
-						toolResults.push(toolText(call.id, call.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`));
-					}
+					toolResults.push(toolText(call.id, call.name, "OK — applied."));
 				} else {
-					toolResults.push(toolText(call.id, call.name, `ERROR: unknown tool "${call.name}". Use write_svg, edit_svg, or render_svg.`));
+					toolResults.push(toolText(call.id, call.name, `ERROR: unknown tool "${call.name}". Use write_svg or edit_svg.`));
+				}
+			}
+			// Every change is looked at in the same round: the render follows the
+			// tool results without the model having to ask for it.
+			if (currentSvg && currentSvg !== renderedSvg) {
+				try {
+					const png = await render(currentSvg);
+					const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+					opts.abortSignal?.throwIfAborted();
+					if (!image.ok) throw new Error(image.message);
+					renderImage = image;
+					renderedSvg = currentSvg;
+					opts.onActivity?.("render: inspecting");
+				} catch (err) {
+					if (opts.abortSignal?.aborted) throw err;
+					const msg = err instanceof Error ? err.message : String(err);
+					opts.onActivity?.("render: error");
+					const last = toolCalls[toolCalls.length - 1]!;
+					toolResults[toolResults.length - 1] = toolText(last.id, last.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it.`);
 				}
 			}
 			// Message order: assistant tool-calls → tool results → render image.
@@ -387,10 +375,14 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	}
 
 	// Iteration limit: deliver the last written SVG only if it was looked at.
-	if (currentSvg && renderedSvg === currentSvg) {
+	if (currentSvg && lookedSvg === currentSvg) {
 		return finish(currentSvg, finalText || "Iteration limit reached — delivering the last verified SVG.", learnerImage);
 	}
 	return { svg: "", notes: `FAILED: iteration limit (${maxIterations}) reached without a verified SVG.` };
+}
+
+function isExactEdits(value: unknown): value is ExactEdit[] {
+	return Array.isArray(value) && value.every((edit) => typeof edit?.old_text === "string" && typeof edit?.new_text === "string");
 }
 
 function toolText(toolCallId: string, toolName: string, value: string): ToolResultMessage {
@@ -440,31 +432,6 @@ async function streamOnce(
 		}
 	}
 	throw new Error("the model stream ended without a result");
-}
-
-/** A 3-line numbered context window around the closest fuzzy match for a
- *  failed edit — enough for the model to see what went wrong and retry
- *  (the pi svg_tools snippetAround semantics). */
-function snippetAround(svg: string, target: string): string {
-	const words = target.trim().split(/\s+/).filter(Boolean);
-	if (words.length === 0) return "(empty old_text)";
-	const lines = svg.split("\n");
-	let bestAt = -1;
-	let bestScore = -1;
-	for (let i = 0; i < lines.length; i++) {
-		const score = words.filter((w) => lines[i]!.includes(w)).length;
-		if (score > bestScore) {
-			bestScore = score;
-			bestAt = i;
-		}
-	}
-	if (bestAt < 0) return "(no similar line found)";
-	const from = Math.max(0, bestAt - 1);
-	const to = Math.min(lines.length, bestAt + 2);
-	return lines
-		.slice(from, to)
-		.map((line, idx) => `${from + idx + 1} | ${line}`)
-		.join("\n");
 }
 
 function finish(svg: string | null, finalText: string, image?: LearnerImage): VisualResult {
