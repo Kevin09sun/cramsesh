@@ -63,6 +63,18 @@ For lessons, attach material to a session instead. Use the graph's **Extract fil
 
 The graph stores propositions and reasoning chains with source provenance, **not mastery scores**. A proposition's presence is not proof that you understood or retained it. Automatic session extraction can be disabled independently of graph rendering.
 
+## Sync across computers
+
+Sign in with Google under **Settings → General → Sync across computers** on each computer. On Google's page, tick the box that lets Cramsesh use its own folder in your Google Drive. Your sessions, tests, AP courses and knowledge map are then the same on all of them.
+
+- Changes are sent a few seconds after you make them. While Cramsesh is open it looks for changes from your other computers every minute.
+- Every computer keeps a full copy, so you can study offline. Changes are sent when you are back online.
+- If the same session went on in two places at once, both are kept; the second is titled "(other computer)".
+- AI connections, settings, uploaded files, downloaded AP papers and class-site sign-ins stay on each computer.
+- Signing out stops syncing. Nothing is deleted, on the computer or in your Drive.
+
+Cramsesh can open only its own hidden folder, never your other files. To remove that copy, open Google Drive on the web, then **Settings → Manage apps → Cramsesh → Options → Delete hidden app data**.
+
 ## Use Cramsesh on your phone
 
 Your phone can open the Cramsesh running on your computer through [Tailscale](https://tailscale.com/download), with nothing else to install on the phone. You see the same sessions, settings, and models.
@@ -77,7 +89,7 @@ From the phone you cannot sign in to ChatGPT or subscriptions, or choose folders
 
 ## Data, privacy, and usage
 
-Chats, graph records, settings, and credentials live on your machine. Packaged desktop data normally lives under:
+Chats, graph records, settings, and credentials live on your machine. If you turn on [sync](#sync-across-computers), sessions, tests, AP courses and graph records are also stored in your own Google Drive. Packaged desktop data normally lives under:
 
 | OS | Learning-data folder |
 | --- | --- |
@@ -88,6 +100,8 @@ Chats, graph records, settings, and credentials live on your machine. Packaged d
 An existing LearnHarness desktop profile keeps its old folder: Cramsesh reuses that folder as-is rather than moving or copying data.
 
 API-key files sit beside `data`, not inside it. They are plaintext with restrictive file permissions, not an encrypted vault. Keep complete profiles private; do not share credential files or raw debug captures in bug reports.
+
+**Google account data.** Only if you sign in with Google for sync, Cramsesh reads your account's email address, to show which account is in use, and stores your learning records in its own hidden folder in your Google Drive. It cannot see your other files. The app talks to Google directly from your computer: the makers of Cramsesh never receive your sign-in, your email address or your records, and nothing is sold, shared or used for advertising. The sign-in is kept on your computer until you sign out. Records stay in your Drive until you [delete them](#sync-across-computers).
 
 **Local storage does not mean local-only processing.** Configured models, subscription/CLI services, web research, and dictation can receive content. A local custom model is a separate setup choice, not an offline guarantee for other enabled services.
 

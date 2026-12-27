@@ -58,6 +58,9 @@ export interface ServerEvents {
 	"compaction-changed": { chatId: string; running: boolean };
 	/** The owner's browser changed (opened/closed, tabs, controller, window, dialog). */
 	"browser-changed": Record<string, never>;
+	/** Sync brought in records from another computer: lists without an event
+	 *  of their own fetch again. */
+	synced: Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -78,6 +81,7 @@ export const SERVER_EVENT_TYPES = [
 	"record-changed",
 	"compaction-changed",
 	"browser-changed",
+	"synced",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: the type discriminates the payload. */
