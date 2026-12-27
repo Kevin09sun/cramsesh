@@ -122,6 +122,15 @@ describe("sync service", () => {
 		assert.equal(syncStatusText({ state: "signed-out", error: "cancelled" }), null);
 	});
 
+	it("sync needs a complete Google client, and one set at run time wins", async () => {
+		const { googleClient } = await import("../src/sync/google-client.ts");
+		const built = { id: "built", secret: "s" };
+		assert.equal(googleClient({}, { id: "", secret: "" }), null);
+		assert.equal(googleClient({}, { id: "built", secret: "" }), null);
+		assert.deepEqual(googleClient({}, built), built);
+		assert.deepEqual(googleClient({ LH_GOOGLE_CLIENT_ID: "own", LH_GOOGLE_CLIENT_SECRET: "t" }, built), { id: "own", secret: "t" });
+	});
+
 	it("only this computer may change sync, and a build without a client offers none", async () => {
 		const route = await import("../app/api/sync/route.ts");
 		const get = (host: string) => route.GET(new Request("http://127.0.0.1:3000/api/sync", { headers: { host } })).json();

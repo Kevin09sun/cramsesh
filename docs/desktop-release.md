@@ -79,6 +79,10 @@ The verification job needs `contents: write` to list private drafts but performs
 
 1.0.0 uses **no code-signing or notarization secrets**. The Windows installer is unsigned and Linux packages are unsigned. The built-in `GITHUB_TOKEN` supplies the scoped `GH_TOKEN` used to upload draft assets; no separate release token is needed. Never commit keys, certificates, passwords, or environment-secret files.
 
+### Google sign-in for sync
+
+[Sync across computers](getting-started.md#sync-across-computers) needs a Google OAuth client of type "Desktop app" with the `drive.appdata` scope. Release builds take it from the Actions secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and a release fails without them. For a local build, set `LH_GOOGLE_CLIENT_ID` and `LH_GOOGLE_CLIENT_SECRET` before `npm run build`; without them the app is complete except that it offers no sync. A fork uses its own client.
+
 ## Release runbook
 
 1. Agree scope/version and complete relevant gates and human functional acceptance. Run it on a branch if rehearsal installers are useful.

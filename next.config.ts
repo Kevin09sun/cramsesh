@@ -6,7 +6,14 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 
 const nextConfig: NextConfig = {
 	// Public build metadata only; no new runtime Electron version API.
-	env: { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage },
+	env: {
+		LH_VERSION: pkg.version,
+		LH_HOMEPAGE: pkg.homepage,
+		// Only src/sync/google-client.ts (server) reads these. Release builds
+		// set them from the repository's private settings.
+		LH_BUILT_GOOGLE_CLIENT_ID: process.env.LH_GOOGLE_CLIENT_ID ?? "",
+		LH_BUILT_GOOGLE_CLIENT_SECRET: process.env.LH_GOOGLE_CLIENT_SECRET ?? "",
+	},
 	// Leave multipart headroom above the 25 MiB file allowance. This is a
 	// proxy buffer, not a rejection gate: the import route also bounds reads,
 	// validates actual file bytes and handles incomplete multipart bodies.

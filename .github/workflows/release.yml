@@ -129,7 +129,22 @@ jobs:
         env:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
-      - run: npm run build
+      # Sync's Google client (docs/desktop-release.md). A release without it
+      # would drop the sync setting from everyone's app.
+      - name: Build
+        env:
+          LH_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          LH_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* && ( -z "$LH_GOOGLE_CLIENT_ID" || -z "$LH_GOOGLE_CLIENT_SECRET" ) ]]; then
+            echo "::error::Missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET"
+            exit 1
+          fi
+          npm run build
+          if [[ -n "$LH_GOOGLE_CLIENT_SECRET" ]] && grep -rqF "$LH_GOOGLE_CLIENT_SECRET" .next/static; then
+            echo "::error::The Google client ended up in the browser bundle"
+            exit 1
+          fi
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
