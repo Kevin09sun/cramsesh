@@ -169,7 +169,8 @@ describe("writeFileAtomicSync", () => {
 		fs.mkdirSync(file);
 		const started = Date.now();
 		assert.throws(() => writeFileAtomicSync(file, "new"));
-		assert.ok(Date.now() - started < 50, "no waiting on folders");
+		// Only Windows retries; elsewhere this would time the machine, not the code.
+		if (process.platform === "win32") assert.ok(Date.now() - started < 50, "no waiting on folders");
 		assert.deepEqual(temps(file), []);
 	});
 
