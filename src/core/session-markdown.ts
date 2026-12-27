@@ -75,8 +75,18 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-/** One tool result's learner-visible outcome, rendered as body lines. */
+/** A tool result's section, plus a plain line when the learner sent a scratch
+ *  page with the answer: never its path, exactly like an attached photo. */
 function toolResultBody(raw: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
+	const section = toolResultSection(raw, ctx);
+	const answer = raw.details as Partial<QuestionAnswerData> | null | undefined;
+	return typeof answer === "object" && typeof answer?.scratchPage === "string"
+		? { ...section, body: [...section.body, "Scratch page attached"] }
+		: section;
+}
+
+/** One tool result's learner-visible outcome, rendered as body lines. */
+function toolResultSection(raw: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
 	// AP practice asks every kind of question through one tool; the export
 	// words each by its kind.
 	const kind = raw.toolName === AP_QUESTION_TOOL ? ctx?.calls.get(raw.toolCallId)?.name : undefined;
