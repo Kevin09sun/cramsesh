@@ -22,3 +22,6 @@ xai-credentials.json*
 
 # superpowers brainstorm/SDD scratch (local only)
 .superpowers/
+
+# Google client downloads (sync sign-in)
+client_secret*.json

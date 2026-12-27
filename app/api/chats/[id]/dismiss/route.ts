@@ -24,8 +24,7 @@ import { getChat, isTurnRunning, parkDismissal, stores } from "@/src/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
-	const chat = getChat(id);
-	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (!getChat(id)) return Response.json({ error: "Unknown chat" }, { status: 404 });
 
 	let input;
 	try {
@@ -48,6 +47,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 		parkDismissal(id, input);
 		return Response.json({ ok: true, parked: true }, { status: 202 });
 	}
+
+	// Read after the body: from here to the save nothing else can write the record.
+	const chat = getChat(id);
+	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
 
 	let appends;
 	try {

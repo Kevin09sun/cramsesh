@@ -173,6 +173,14 @@ Chats and graph-family files have separate version guards; absent stamps read as
 
 `/api/chats/:id/stream` is a turn/view stream. `/api/events` is a separate window-level notification stream: an ephemeral, process-local signal to fetch canonical data. [`SERVER_EVENT_TYPES`](../src/core/events.ts) is the event vocabulary. Consumers debounce and refetch on reconnect; notifications have no durable replay. A live turn's terminal controls settlement adoption so a notification fetch does not overwrite partial state. Settlement signals the end of work, not proof of a successful disk write.
 
+### Sync across computers
+
+[`src/sync/`](../src/sync/) keeps the learning records of several computers the same through the hidden app folder of the learner's own Google Drive. Which files travel is one allowlist, `syncsPath` in [`engine.ts`](../src/sync/engine.ts); everything else, including settings and credentials, stays local.
+
+Drive has no compare-and-swap, so nothing there is ever overwritten. Each change is a new version that names its ancestors. When two computers wrote at once there are two newest versions; whoever sees them combines them with the pure, order-independent rules in [`merge.ts`](../src/sync/merge.ts) and uploads the result as the successor of both. A deletion is an explicit version: a record that is merely absent, from Drive or from a wiped data folder, is never taken for one. What this computer last agreed on is kept in `data/.sync/`.
+
+[`server/sync.ts`](../src/server/sync.ts) runs a pass at start, every minute, and shortly after a local change. It leaves records alone while a turn or job is writing them and shares only finished jobs, so a second computer never restarts the first one's work. The Google sign-in is stored beside `data`, not in it.
+
 ## Host and providers
 
 Packaged Electron launches a private standalone Next child on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. [`proxy.ts`](../proxy.ts) gates every page and API request: the desktop server's pages answer loopback host names only. **Use on your phone** ([`phone-access.ts`](../src/server/phone-access.ts)) runs `tailscale serve` (tailnet only) from `https://<host>.ts.net:8443` to the loopback port at each server start; requests for that host must carry the owner's `Tailscale-User-Login` (set by Tailscale, client values dropped), and API requests must also be `Sec-Fetch-Site: same-origin`, so other sites open on the phone cannot ride the owner's identity. Phone attachments go through `POST /api/uploads` into local app data. While the setting is on, closing the last window keeps the shell, its server and the model sign-ins running (`windowsClosed` in [`main.cjs`](../electron/main.cjs)), with a tray icon on Windows and Linux to reopen or quit. [Desktop releases](desktop-release.md) covers tracing/packaging checks.

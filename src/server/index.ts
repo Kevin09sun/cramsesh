@@ -65,8 +65,9 @@ export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from ".
 export * from "./observability.ts";
 export * from "./model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
-export { sameOriginAuthorized, sameOriginReadAuthorized } from "./same-origin.ts";
+export { loopbackHostAuthorized, sameOriginAuthorized, sameOriginReadAuthorized } from "./same-origin.ts";
 export { scratchPageResponse, uploadResponse } from "./uploads.ts";
+export { startSync, syncAct, syncStatus } from "./sync.ts";
 export { applyPhoneAccess, phoneAccessEnabled, phoneAccessStatus, type PhoneAccessStatus } from "./phone-access.ts";
 export {
 	BrowserUnavailableError,
