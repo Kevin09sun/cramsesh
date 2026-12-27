@@ -16,6 +16,11 @@ export interface DockHeightMeasurements {
 	/** Null when collapsed, in chat mode, or showing malformed input. */
 	questionHeight: number | null;
 	questionPaddingHeight: number;
+	/** The question's full height, however far it is capped right now. */
+	questionFullHeight?: number;
+	/** The least of a question worth showing in a scroll area of its own. Set
+	 *  while scratch paper takes half the screen; otherwise any sliver will do. */
+	questionMinHeight?: number;
 }
 
 export function dockHeightBudget(m: DockHeightMeasurements) {
@@ -31,7 +36,8 @@ export function dockHeightBudget(m: DockHeightMeasurements) {
 	// do not confuse a measured zero with an unmeasured CSS fallback.
 	const scrollWholeContent = questionMaxHeight === null
 		? naturalHeight > viewportMaxHeight
-		: questionMaxHeight <= m.questionPaddingHeight;
+		: questionMaxHeight <= m.questionPaddingHeight ||
+			questionMaxHeight < Math.min(m.questionMinHeight ?? 0, m.questionFullHeight ?? 0);
 	return { viewportMaxHeight, shellMaxHeight, questionMaxHeight, scrollWholeContent };
 }
 
@@ -50,7 +56,7 @@ const pixels = (value: string) => Number.parseFloat(value) || 0;
  * animated height out of both ancestor measurements, then substitute its
  * natural content and borders. This stays valid during a WAAPI height morph
  * and when the outer viewport is already capped. */
-export function syncDockHeight(elements: DockHeightElements, expanded: boolean) {
+export function syncDockHeight(elements: DockHeightElements, expanded: boolean, questionMinHeight = 0) {
 	const { column, block, viewport, body, shell, content } = elements;
 	// QuestionDock keeps a laid-out form in an invisible h-0 wrapper;
 	// PracticeDock removes its form. Neither hidden form is a height input.
@@ -68,6 +74,8 @@ export function syncDockHeight(elements: DockHeightElements, expanded: boolean) 
 		questionPaddingHeight: questionStyle
 			? pixels(questionStyle.paddingTop) + pixels(questionStyle.paddingBottom)
 			: 0,
+		questionFullHeight: question?.scrollHeight ?? 0,
+		questionMinHeight,
 	});
 	if (budget.questionMaxHeight === null) block.style.removeProperty("--dock-max-h");
 	else block.style.setProperty("--dock-max-h", budget.scrollWholeContent ? "none" : `${budget.questionMaxHeight}px`);
@@ -92,12 +100,14 @@ interface DockHeightRefs {
 
 export function useDockHeight({
 	scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
-	expanded, enabled, mode, onScrollbarInset, onHeight,
+	expanded, enabled, mode, questionMinHeight = 0, onScrollbarInset, onHeight,
 }: DockHeightRefs & {
 	expanded: boolean;
 	enabled: boolean;
 	/** Reconnect observers when the keyed content node/scroll area changes. */
 	mode: string;
+	/** See DockHeightMeasurements. */
+	questionMinHeight?: number;
 	onScrollbarInset: (inset: number) => void;
 	/** Settled visible block height, fed through the existing reserve policy. */
 	onHeight: (height: number) => void;
@@ -111,7 +121,7 @@ export function useDockHeight({
 		const content = contentRef.current;
 		if (!column || !block || !viewport || !body || !shell || !content) return;
 		onScrollbarInset(Math.round((column.offsetWidth - column.clientWidth) / 2));
-		if (enabled) syncDockHeight({ column, block, viewport, body, shell, content }, expanded);
+		if (enabled) syncDockHeight({ column, block, viewport, body, shell, content }, expanded, questionMinHeight);
 		else {
 			block.style.removeProperty("--dock-max-h");
 			viewport.style.removeProperty("max-height");
@@ -122,7 +132,7 @@ export function useDockHeight({
 		// did not rerender DockOverlay. Keep its transcript reserve current,
 		// but never report a mid-morph height.
 		if (shell.getAnimations().length === 0) onHeight(block.getBoundingClientRect().height);
-	}, [scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef, expanded, enabled, onScrollbarInset, onHeight]);
+	}, [scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef, expanded, enabled, questionMinHeight, onScrollbarInset, onHeight]);
 
 	// Imperative constraints land before the overlay's later layout effect
 	// measures its morph target/reserve, and before paint (including reveal).

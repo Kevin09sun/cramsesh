@@ -18,6 +18,7 @@ import {
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { PathInput } from "@/components/path-input";
+import { ScratchSlot } from "@/components/scratch-pad";
 import { Button } from "@/components/ui/button";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
@@ -243,6 +244,8 @@ interface FrqSheetFormProps {
 	compactionRunning?: boolean;
 	/** The answer is in and goes out once the last one is graded. */
 	answerHeld?: boolean;
+	/** The learner's scratch page goes with this answer and may be all of it. */
+	pageAttached?: boolean;
 }
 
 export interface FrqQuestionFormProps extends FrqSheetFormProps {
@@ -308,6 +311,7 @@ function FrqSheet({
 	dictationClaim = true,
 	compactionRunning = false,
 	answerHeld = false,
+	pageAttached = false,
 }: FrqSheetProps) {
 	const [texts, setTexts] = useState<Record<string, string>>(() => readFrqDraft(initialDraft).parts);
 	const [photos, setPhotos] = useState<string[]>(() => readFrqDraft(initialDraft).photos);
@@ -401,7 +405,7 @@ function FrqSheet({
 		present &&
 		!compactionRunning &&
 		!answerHeld &&
-		(dontKnow || photos.length > 0 || parts.some((part) => (texts[part.label] ?? "").trim().length > 0));
+		(dontKnow || pageAttached || photos.length > 0 || parts.some((part) => (texts[part.label] ?? "").trim().length > 0));
 
 	const attachPhoto = async () => {
 		if (dontKnowRef.current || photosRef.current.length >= MAX_PHOTOS || choosing.current) return;
@@ -457,7 +461,7 @@ function FrqSheet({
 			dontKnow: dontKnowRef.current,
 		});
 		const hasText = (req.parts ?? []).some((part) => part.text.trim().length > 0);
-		if (!req.dontKnow && attached.length === 0 && !hasText) return;
+		if (!req.dontKnow && !pageAttached && attached.length === 0 && !hasText) return;
 
 		const qd: QuestionData = {
 			id: toolCallId,
@@ -639,6 +643,7 @@ function FrqSheet({
 						Close
 					</Button>
 				</div>
+				<div className="relative flex min-h-0 flex-1 flex-col">
 				<div className="flex min-h-0 flex-1 flex-col md:flex-row">
 					<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 md:border-r md:border-border/60">
 						{details && (
@@ -652,6 +657,8 @@ function FrqSheet({
 						<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{answerSheet}</div>
 						{actions}
 					</div>
+				</div>
+				<ScratchSlot />
 				</div>
 			</div>,
 			document.body,

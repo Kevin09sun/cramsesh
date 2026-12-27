@@ -130,6 +130,9 @@ export interface QuestionDockProps {
 	answerHeld?: boolean;
 	/** This question came up while the last answer was still being graded. */
 	writtenAhead?: boolean;
+	/** The learner's scratch page goes with this answer: where the answer is
+	 *  typed, the page may be the whole answer. */
+	pageAttached?: boolean;
 }
 
 export function QuestionDock({
@@ -152,6 +155,7 @@ export function QuestionDock({
 	onSkip,
 	answerHeld = false,
 	writtenAhead = false,
+	pageAttached = false,
 }: QuestionDockProps) {
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
@@ -249,6 +253,7 @@ export function QuestionDock({
 						compactionRunning={compactionRunning}
 						answerHeld={answerHeld}
 						writtenAhead={writtenAhead}
+						pageAttached={pageAttached}
 					/>
 				) : toolName === "ap_frq_gen" ? (
 					// A generated question needs no fetch: the call carries the
@@ -265,6 +270,7 @@ export function QuestionDock({
 						dictationClaim={dictationClaim}
 						compactionRunning={compactionRunning}
 						answerHeld={answerHeld}
+						pageAttached={pageAttached}
 					/>
 				) : canonical === "ask_user_question" && ((parsed as AskToolInput).parts?.length ?? 0) > 0 ? (
 					// Issue #59: a multi-part form. The shared selection/dock
@@ -298,6 +304,7 @@ export function QuestionDock({
 						compactionRunning={compactionRunning}
 						onSkip={onSkip}
 						answerHeld={answerHeld}
+						pageAttached={pageAttached}
 					/>
 				)}
 			</div>
@@ -306,7 +313,7 @@ export function QuestionDock({
 }
 
 /** A plain-text teaser of a question for the collapsed bar: unwrap math, flatten common LaTeX. */
-function teaserText(q: string): string {
+export function teaserText(q: string): string {
 	return repairMathForDisplay(q)
 		.replace(/\\\(([\s\S]*?)\\\)/g, "$1") // \(...\) inline math
 		.replace(/\\\[([\s\S]*?)\\\]/g, "$1") // \[...\] display math
@@ -400,6 +407,7 @@ function QuestionDockForm({
 	compactionRunning = false,
 	onSkip,
 	answerHeld = false,
+	pageAttached = false,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal" | "writtenAhead">) {
 	const kind = toolQuestionKind(toolName);
 	// AP multiple choice is quiz-shaped mechanically, but the verdict is the
@@ -532,7 +540,7 @@ function QuestionDockForm({
 
 	const canSubmit =
 		qd.mode === "text"
-			? text.trim().length > 0
+			? text.trim().length > 0 || pageAttached
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
 	const submit = () => {

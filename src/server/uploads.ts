@@ -9,6 +9,7 @@ import path from "node:path";
 import { uploadsLocation } from "../../config.ts";
 import { MAX_IMPORT_BODY_BYTES } from "../../lib/notes-import-limits.ts";
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE } from "../../lib/upload-limits.ts";
+import { isScratchPage } from "../../lib/scratch-page.ts";
 import { sameOriginAuthorized } from "./same-origin.ts";
 
 const HEADERS = { "Cache-Control": "no-store" };
@@ -121,4 +122,18 @@ export async function uploadResponse(request: Request): Promise<Response> {
 		}
 	}
 	return error("Could not save the file. Try again.", 500);
+}
+
+/** A sent scratch page's picture. Only names the pad itself makes are served:
+ * the uploads folder also holds the learner's other files. */
+export async function scratchPageResponse(date: string, name: string): Promise<Response> {
+	if (!isScratchPage(date, name)) return error("Not found", 404);
+	try {
+		const bytes = await fs.promises.readFile(path.join(uploadsLocation(), date, name));
+		return new Response(new Uint8Array(bytes), {
+			headers: { "Content-Type": "image/png", "Cache-Control": "private, max-age=31536000, immutable" },
+		});
+	} catch {
+		return error("Not found", 404);
+	}
 }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ConfidenceRail } from "@/components/confidence-rail";
 import { photoName } from "@/components/ap/photo-name";
+import { ScratchPagePicture } from "@/components/scratch-page-picture";
 import { QuestionFigure } from "@/components/ap/question-figure";
 import { QuestionPages } from "@/components/ap/question-pages";
 import { GlyphMark } from "@/components/ui/glyph-mark";
@@ -286,6 +287,8 @@ export function AnsweredCard({
 				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>
 			)}
 
+			{answer.scratchPage && <ScratchPagePicture path={answer.scratchPage} />}
+
 			{(answer.thinking ?? answer.note) && (
 				/* The SAME unified row (owner round, 2026-10-05): the quiz answer's
 				    thinking is the identical collapsible ThinkingBlock — one
@@ -425,6 +428,7 @@ function FrqAnsweredCard({
 				</div>
 			)}
 			{answer.dontKnow && <div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>}
+			{answer.scratchPage && <ScratchPagePicture path={answer.scratchPage} />}
 		</div>
 	);
 }
@@ -508,6 +512,7 @@ function FrqGenAnsweredCard({
 				</div>
 			)}
 			{answer.dontKnow && <div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>}
+			{answer.scratchPage && <ScratchPagePicture path={answer.scratchPage} />}
 		</div>
 	);
 }

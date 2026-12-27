@@ -989,6 +989,10 @@ export interface QuestionAnswerData {
 	/** frq only: absolute paths of photos of the learner's written work.
 	 *  Kept exactly as given; the photo bytes never enter the record. */
 	photos?: string[];
+	/** Any problem: the saved picture of the handwritten scratch page the
+	 *  learner chose to send with this answer (an absolute path). Absent when
+	 *  they kept the page to themselves. */
+	scratchPage?: string;
 	/** frq only (rendering): the answered card replays the released paper
 	 *  page — title and file are public, none of it is secret. A generated
 	 *  question (`ap_frq_gen`) has no paper, so file and pages are absent. */
@@ -1420,6 +1424,7 @@ export function dismissedAnswer(kind: QuestionKind, questionText: string): Quest
 export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, unknown> {
 	if (ad.dismissed) return { kind: ad.kind, dismissed: true };
 	const out: Record<string, unknown> = { kind: ad.kind };
+	if (ad.scratchPage) out.scratchPage = ad.scratchPage;
 	if (ad.dontKnow) out.dontKnow = true;
 	// Free-response: the learner's part answers and photo paths are the whole
 	// payload; questionId lets the model call ap_rubric. The question itself

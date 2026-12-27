@@ -151,6 +151,37 @@
 	--sheet-shadow: 0 20px 50px -32px rgba(22, 35, 58, 0.55);
 }
 
+/* Scratch paper (components/scratch-pad.tsx): squared paper that follows the
+   app's theme. The canvas reads the two inks from here. */
+.scratch-sheet {
+	--scratch-paper: #fffcf4;
+	--scratch-grid: #ece2c8;
+	background-color: var(--scratch-paper);
+	background-image:
+		linear-gradient(var(--scratch-grid) 1px, transparent 1px),
+		linear-gradient(90deg, var(--scratch-grid) 1px, transparent 1px);
+	background-size: 24px 24px;
+	touch-action: none;
+	-webkit-touch-callout: none;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+:root {
+	--scratch-ink: #1f3a5f;
+	--scratch-red: #c2452d;
+}
+
+:root:is(.dark) {
+	--scratch-ink: #ede6d6;
+	--scratch-red: #ff9b80;
+}
+
+:root:is(.dark) .scratch-sheet {
+	--scratch-paper: #182640;
+	--scratch-grid: #22345a;
+}
+
 /* The app's global border-color reset (`* { border-color }`) beats utility
    border colours (unlayered CSS wins over the utilities layer). Inside the
    document, paper rules take over; the accent rule is opted into by class. */

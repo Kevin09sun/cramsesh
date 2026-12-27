@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useChatSession } from "@/components/session";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -57,7 +58,8 @@ import { ArrowRightIcon, ClipboardListIcon, DumbbellIcon, WaypointsIcon } from "
 import Link from "next/link";
 import type { PlanBlockData } from "@/src/core";
 import { LastAnswerLine } from "@/components/ap/last-answer-line";
-import { QuestionDock } from "@/components/question-dock";
+import { QuestionDock, teaserText } from "@/components/question-dock";
+import { ScratchPad, ScratchPageNotice, ScratchSlotContext, useScratchPad, useTouchDevice, useTyping } from "@/components/scratch-pad";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { PracticeDock } from "@/components/practice-dock";
@@ -606,10 +608,10 @@ export function Chat({
 	// the dock stays mounted (the problem is still active until the agent
 	// concludes).
 	const submitThinking = useCallback(
-		(text: string) => {
+		(text: string, scratchPage?: string) => {
 			const problem = activeProblemRef.current;
 			if (!problem) return;
-			void send({ type: "thinking", problemCallId: problem.toolCallId, text });
+			void send({ type: "thinking", problemCallId: problem.toolCallId, text, ...(scratchPage ? { scratchPage } : {}) });
 		},
 		[send],
 	);
@@ -1122,6 +1124,7 @@ export function Chat({
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
+	const [scratchSlot, setScratchSlot] = useState<HTMLElement | null>(null);
 	const syncTurns = useCallback(async () => {
 		try {
 			const res = await fetch(`/api/chats/${chatId}?messages=none`);
@@ -1599,7 +1602,10 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
-				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
+				{/* The conversation and, on a phone or tablet, the scratch paper
+				    under it (the dock draws the paper into the slot). */}
+				<div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<Conversation className="min-h-0 min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
@@ -1899,6 +1905,8 @@ export function Chat({
 					practice={activeProblem}
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}
+					scratchSlot={scratchSlot}
+					sessionSettled={!turnInFlight && (status === "ready" || status === "streaming")}
 					chatId={chatId}
 					onSkip={kind === "testprep" && testId !== undefined && posed ? skipPendingPoint : undefined}
 					answerHeld={pending !== null && heldAnswer?.key === pending.key}
@@ -1985,6 +1993,8 @@ export function Chat({
 					}}
 				/>
 				</Conversation>
+				<div ref={setScratchSlot} className="contents" />
+				</div>
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
@@ -2155,6 +2165,8 @@ function DockOverlay({
 	tokens,
 	composer,
 	onSubmitAnswer,
+	scratchSlot,
+	sessionSettled,
 	chatId,
 	onSkip,
 	answerHeld,
@@ -2182,7 +2194,7 @@ function DockOverlay({
 	 *  question (the composer is replaced); null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
 	/** (commit, text) — the practice dock's two submit lanes. */
-	onSubmitThinking: (text: string) => void;
+	onSubmitThinking: (text: string, scratchPage?: string) => void;
 	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
 	requiresReveal: boolean;
 	/** The reading-thinking draft (owner 2026-10-03) — owned by ChatView so
@@ -2200,6 +2212,10 @@ function DockOverlay({
 	tokens: TokenTotals | null;
 	composer: React.ReactNode;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
+	/** Where the scratch paper goes: under the conversation. */
+	scratchSlot: HTMLElement | null;
+	/** The session has confirmed where it stands (no send is in doubt). */
+	sessionSettled: boolean;
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	/** Test prep's Skip (issue #13): present only in a test-prep sitting —
@@ -2374,6 +2390,21 @@ function DockOverlay({
 		onReserve(next);
 	}, [onReserve]);
 
+	// ── Scratch paper (phones and tablets) ──
+	const touch = useTouchDevice();
+	// The tutor asking about a preference is not a problem to work out. A
+	// practice problem waiting behind such a question keeps its page.
+	const asking = pending?.tool === "ask_user_question";
+	const problemKey = pending && !asking ? pending.key : (practice?.toolCallId ?? null);
+	const scratch = useScratchPad({ chatId, problemKey, settled: sessionSettled, enabled: touch });
+	const [stageSlot, setStageSlot] = useState<HTMLElement | null>(null);
+	const typing = useTyping(touch && problemKey !== null);
+	const pageAttached = scratch.attached && !asking;
+	const scratchShown = touch && problemKey !== null && !asking && !revealPending && !answerHeld && !typing;
+	const problemText = practice && !pending
+		? (practice.input as { statement?: string }).statement ?? "Problem"
+		: ((pending?.input as { question?: string } | undefined)?.question ?? "Free-response question");
+
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
 	// stable both-edges), so inset the overlay's right edge by the gutter —
@@ -2386,6 +2417,7 @@ function DockOverlay({
 	useDockHeight({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		expanded, enabled: !!pending || !!practice, mode, onScrollbarInset: setSbInset, onHeight: offer,
+		questionMinHeight: scratchShown && !scratch.paperHidden ? 200 : 0,
 	});
 
 	// GROWTH MUTE (owner round, 2026-10-05 — the generation churn): during a
@@ -2528,6 +2560,61 @@ function DockOverlay({
 		if (b) offer(b.getBoundingClientRect().height);
 	};
 
+	// The paper changes the room above it: keep a learner who was at the
+	// question at the question, and never read our own resize as scrolling.
+	const paperLayout = scratchShown ? (scratch.paperHidden ? "bar" : "paper") : "none";
+	const paperLayoutRef = useRef(paperLayout);
+	useIsoLayoutEffect(() => {
+		if (paperLayoutRef.current === paperLayout) return;
+		paperLayoutRef.current = paperLayout;
+		geometryAtRef.current = Date.now();
+		if (expandedRef.current) void suppressFoldDuringReveal();
+	}, [paperLayout]);
+	/** The page is being saved, or could not be. Holds the waiting send. */
+	const [pageSend, setPageSend] = useState<{ state: "saving" | "failed"; key: string; deliver: (page?: string) => void } | null>(null);
+	const pageSending = useRef(false);
+	const latestRef = useRef({ onSubmitAnswer, onSubmitThinking, problemKey });
+	latestRef.current = { onSubmitAnswer, onSubmitThinking, problemKey };
+	const sendPage = async (key: string, deliver: (page?: string) => void) => {
+		if (pageSending.current) return;
+		pageSending.current = true;
+		setPageSend({ state: "saving", key, deliver });
+		try {
+			const path = await scratch.upload();
+			setPageSend(null);
+			// The problem was skipped or replaced meanwhile: nothing to send to.
+			if (latestRef.current.problemKey === key) deliver(path);
+		} catch {
+			setPageSend({ state: "failed", key, deliver });
+		} finally {
+			pageSending.current = false;
+		}
+	};
+	const submitAnswerWithPage = (output: QuestionAnswerData) => {
+		if (!pageAttached || problemKey === null) {
+			setPageSend(null);
+			onSubmitAnswer(output);
+			return;
+		}
+		void sendPage(problemKey, (page) => latestRef.current.onSubmitAnswer(page ? { ...output, scratchPage: page } : output));
+	};
+	const submitThinkingWithPage = (text: string): void | Promise<void> => {
+		if (!pageAttached || problemKey === null) {
+			setPageSend(null);
+			onSubmitThinking(text);
+			return;
+		}
+		return new Promise((sent) => {
+			void sendPage(problemKey, (page) => {
+				latestRef.current.onSubmitThinking(text, page);
+				// The page stays for the next try; sending it is a fresh choice.
+				scratch.setSend(false);
+				sent();
+			});
+		});
+	};
+	const pageNotice = pageSend?.key === problemKey ? pageSend : null;
+
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
 	const initialModeRef = useRef(mode);
@@ -2583,6 +2670,11 @@ function DockOverlay({
 	});
 
 	return (
+		<ScratchSlotContext.Provider value={setStageSlot}>
+		{scratchShown && (stageSlot ?? scratchSlot) && createPortal(
+			<ScratchPad key={problemKey} pad={scratch} problem={teaserText(problemText)} />,
+			(stageSlot ?? scratchSlot)!,
+		)}
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
@@ -2617,6 +2709,16 @@ function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
+					{pageNotice && (
+						<ScratchPageNotice
+							failed={pageNotice.state === "failed"}
+							onRetry={() => void sendPage(pageNotice.key, pageNotice.deliver)}
+							onSendWithout={() => {
+								setPageSend(null);
+								pageNotice.deliver();
+							}}
+						/>
+					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-lg border bg-card shadow-sm">
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -2649,7 +2751,8 @@ function DockOverlay({
 									reveal={revealPending}
 									phase={phase}
 									onExpand={expandAndReveal}
-									onSubmit={onSubmitAnswer}
+									onSubmit={submitAnswerWithPage}
+									pageAttached={pageAttached}
 									initialDraft={initialQuestionDraft}
 									onSaveDraft={onSaveQuestionDraft}
 									onEscape={dictationCancel}
@@ -2668,7 +2771,8 @@ function DockOverlay({
 										setExpanded(true);
 										void suppressFoldDuringReveal();
 									}}
-									onSubmit={onSubmitThinking}
+									onSubmit={submitThinkingWithPage}
+									pageAttached={pageAttached}
 									onEscape={dictationCancel}
 									compactionRunning={compactionRunning}
 								/>
@@ -2734,5 +2838,6 @@ function DockOverlay({
 				)}
 			</div>
 		</div>
+		</ScratchSlotContext.Provider>
 	);
 }

@@ -87,6 +87,12 @@ export const AP_FRQ_ANSWER_FRAME =
 export const AP_FRQ_GEN_ANSWER_FRAME =
 	"The learner answered the free-response question you wrote. This tool result IS the learner's answer to each part and, when present, the paths of photos of their written work — look at each photo with ap_view_photo, grade every rubric point you committed, then call ap_record_gen and, in the same reply, ap_question.";
 
+/** Follows an answer, or a practice submission, that carries the learner's
+ *  handwritten scratch page. Only then: without a page every payload stays
+ *  byte-identical. */
+export const SCRATCH_PAGE_FRAME =
+	"The learner chose to send their handwritten scratch page: `scratchPage` is the path of its picture. Open it with read before you reply, and use it to see how they worked and where they slipped. What they typed or picked is still the answer you judge; where they typed nothing, the page IS their answer. If the picture cannot be opened or you cannot see images, say so and go by what they typed.";
+
 // ─── The record's message type ───────────────────────────────────────────────
 
 /**
@@ -262,6 +268,9 @@ export function newAnswerResult(
 					: toolName === "ap_frq_gen"
 						? AP_FRQ_GEN_ANSWER_FRAME
 						: undefined;
+	const page = (answer as QuestionAnswerData | null)?.scratchPage && !(answer as QuestionAnswerData).dismissed
+		? `\n\n${SCRATCH_PAGE_FRAME}`
+		: "";
 	const framed = frame !== undefined && !(answer as QuestionAnswerData | null)?.dismissed;
 	// A question written ahead sits in an EARLIER call's arguments than the one
 	// this result belongs to, so the result names what it answers — a dismissal
@@ -275,7 +284,7 @@ export function newAnswerResult(
 		toolCallId,
 		// The result belongs to the CALL; `toolName` is the kind of question.
 		toolName: question?.callName ?? toolName,
-		content: [{ type: "text", text: `${framed ? `${frame}\n\n` : ""}${written}${compact}` }],
+		content: [{ type: "text", text: `${framed ? `${frame}\n\n` : ""}${written}${compact}${page}` }],
 		// 0.87.1 narrowed ToolResultMessage.details to JsonRepresentation —
 		// our payloads are JSON-safe answer structures, so the cast is honest.
 		details: answer as ToolResultMessage["details"],
@@ -375,14 +384,16 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
  *  content label is the single "Your thinking"; `details` keeps the raw
  *  payload for the transcript card. One problem may carry many
  *  submissions. */
-export function newThinkingMessage(problemCallId: string, text: string): LhMarkerMessage {
+export function newThinkingMessage(problemCallId: string, text: string, scratchPage?: string): LhMarkerMessage {
 	return {
 		id: newMessageId(),
 		role: "custom",
 		customType: "practice-thinking",
-		content: `${THINKING_LABEL}:\n${text}`,
+		content: `${THINKING_LABEL}:\n${text}${
+			scratchPage ? `${text ? "\n\n" : ""}scratchPage: ${scratchPage}\n\n${SCRATCH_PAGE_FRAME}` : ""
+		}`,
 		display: true,
-		details: { problemCallId, text },
+		details: { problemCallId, text, ...(scratchPage ? { scratchPage } : {}) },
 		timestamp: Date.now(),
 	};
 }
