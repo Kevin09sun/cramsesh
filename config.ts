@@ -253,6 +253,19 @@ export function uploadsLocation(
 	return env.LH_UPLOADS_DIR ? path.resolve(env.LH_UPLOADS_DIR) : path.join(localAppRoot(env, platform, home), "uploads");
 }
 
+/**
+ * The learner's Google sign-in for sync: local app data, never the synced data
+ * folder; learner file tools treat it as protected. LH_GOOGLE_SYNC_FILE
+ * relocates it (tests).
+ */
+export function googleSyncFile(
+	env: Record<string, string | undefined> = process.env,
+	platform: NodeJS.Platform = process.platform,
+	home: string = os.homedir(),
+): string {
+	return env.LH_GOOGLE_SYNC_FILE ? path.resolve(env.LH_GOOGLE_SYNC_FILE) : path.join(localAppRoot(env, platform, home), "google-sync", "sign-in.json");
+}
+
 export const AUTH_FILE = process.env.LH_AUTH_FILE
 	? path.resolve(process.env.LH_AUTH_FILE)
 	: path.join(ROOT, "auth.json");

@@ -352,7 +352,10 @@ async function transcribeOne(
 	if (transcript.unreadable.length === 0) {
 		try {
 			await fsp.mkdir(cacheDir, { recursive: true });
-			await fsp.writeFile(cacheFile, toCache(file, transcript), "utf8");
+			// Whole or not at all: sync may be reading the folder.
+			const unfinished = `${cacheFile}.tmp-${process.pid}`;
+			await fsp.writeFile(unfinished, toCache(file, transcript), "utf8");
+			await fsp.rename(unfinished, cacheFile);
 		} catch {
 			// A cache write failure is not worth failing the sweep over.
 		}
