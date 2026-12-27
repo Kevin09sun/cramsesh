@@ -72,8 +72,8 @@ export interface RoleModelOverride {
 
 /** The capability tiers a user can pin models into (owner-settled mapping):
  *  strong = prober + teacher (also the per-session default-teacher
- *  starting point); cheap = researcher, demo-builder, extractor, auditor,
-; vision = visual-maker + pdf-reader. Resolution per role:
+ *  starting point) + demo-builder + visual-maker; cheap = researcher,
+ *  extractor, auditor; vision = pdf-reader. Resolution per role:
  *  ROLE OVERRIDE → slot → factory pin. */
 export const MODEL_SLOTS = ["strong", "cheap", "vision"] as const;
 export type ModelSlotName = (typeof MODEL_SLOTS)[number];
@@ -327,10 +327,14 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	prober: "strong",
 	teacher: "strong",
 	researcher: "cheap",
-	demoBuilder: "cheap",
+	// Writing a demo or a figure is one long, exact piece of work: the strong
+	// model gets it right in one or two calls where the cheaper ones think for
+	// minutes or draw false geometry (measured 2026-12-26). A strong model that
+	// cannot see images leaves figures on Vision (server/sweep-engines.ts).
+	demoBuilder: "strong",
 	extractor: "cheap",
 	auditor: "cheap",
-	visualMaker: "vision",
+	visualMaker: "strong",
 	pdfReader: "vision",
 	// AP paper indexing (AP prep stage 2): text-only extraction on Cheap.
 	// Deliberately NOT a BACKGROUND_MODEL_ROLES member: the role has no
@@ -347,14 +351,17 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 };
 
 /** The thinking a role runs at whatever its slot's level, so a test's plan
- *  is ready within two minutes of the prompt. Reading and finding are listing
- *  work; writing the plan keeps medium judgement. A level set on the role's
+ *  is ready within two minutes of the prompt and a demo or figure while the
+ *  idea is still on screen. Reading and finding are listing work; writing the
+ *  plan keeps medium judgement. A level set on the role's
  *  own override (Settings → Models) still wins. */
 export const ROLE_THINKING: Readonly<Partial<Record<ModelRole, ThinkingLevel>>> = {
 	sweepReader: "off",
 	sweepExtractor: "off",
 	sweepMerger: "medium",
 	browser: "low",
+	demoBuilder: "low",
+	visualMaker: "low",
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login

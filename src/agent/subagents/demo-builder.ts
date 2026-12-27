@@ -7,14 +7,18 @@ import { runSubagent } from "./pi-run.ts";
 import type { DemoResult } from "../../core/contracts.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
 import { healToolRecord } from "../tools/heal.ts";
+import { applyExactEdits } from "./exact-edits.ts";
 
 /**
  * The demo-builder sub-agent (vision §2 interactive demos + §2.5 "sub-agents
  * verify; they never one-shot"): given a brief it writes a self-contained
- * single-file HTML/JS demo, TESTS IT HEADLESSLY (run_demo), and iterates
- * fix → re-run until clean — before anything reaches the lesson.
+ * single-file HTML/JS demo that is TESTED HEADLESSLY on every write, and
+ * fixes it until clean — before anything reaches the lesson. A test is part
+ * of the write itself, fixes are exact replacements, and the run ends on the
+ * first clean test: model round trips and rewrites are what a build's time
+ * goes on, never the browser.
  *
- * Shape: a ToolLoopAgent with two executable tools (write_demo / run_demo) —
+ * Shape: a tool loop with two executable tools (write_demo / edit_demo) —
  * the engine is injectable (tests use a scripted faux engine) and the headless
  * API is injectable (tests use a fake; production uses the app's own
  * Chromium browser service, system Chrome as fallback).
@@ -34,7 +38,7 @@ export interface DemoBuilderOptions {
 	/** Test seam: scripted engine; production uses the demoBuilder role. */
 	engine?: PiEngine;
 	headless?: HeadlessApi;
-	/** Max agent steps (each write/run/fix is one step). Default 24 ≈ 6 cycles. */
+	/** Max agent steps (each is one write or fix, tested). Default 10. */
 	maxSteps?: number;
 	/** Live activity-line callback (updates the job record). */
 	onActivity?: (line: string) => void;
@@ -63,84 +67,102 @@ Build quality:
 - Smooth enough interaction; requestAnimationFrame for animation, not setInterval when it matters.
 - Dark-mode neutral: pick a clean light background for the demo area so it reads on any card.
 
-THE HOUSE RULE — never deliver untested:
-1. Call write_demo with the complete HTML document.
-2. Call run_demo. It loads the file in a headless browser, waits ~2s, and reports console errors, uncaught
-   errors (window.onerror), and failed requests. Optionally pass a probe: a JS expression evaluated in
-   the page (e.g. "typeof window.simulate === 'function'" or a state assertion) to check deeper.
-3. If run_demo reports problems, FIX the document and call write_demo again, then run_demo again.
-   Iterate until run_demo reports PASSED.
-4. Only then finish. Your final message is 1-3 sentences of NOTES for the teacher (what the demo shows,
-   its controls, what to try) — NEVER the HTML itself.
+THE HOUSE RULE — never deliver untested. Both tools test the document as part of the call: it is loaded in a
+headless browser for ~2s, and console errors, uncaught errors, failed requests and your probe are reported back.
+1. Call write_demo with the complete HTML document, a probe, and your notes for the teacher.
+   The probe is ONE JS expression that is exactly true only when the demo does what the brief says: drive the
+   controls (set a slider's value and dispatch its input event, click a button), then compare the readouts with
+   values you worked out from the brief. Put every check into that one expression.
+2. If the test reports a problem, fix it with edit_demo — all fixes in one call. Use write_demo again only when
+   most of the document must change.
+3. A clean test with a true probe delivers the demo and ends your work.
 
-Never claim success you did not see: a PASSED run_demo is the only definition of done.`;
+The notes are 1-3 finished sentences for the TEACHER (what the demo shows, its controls, what to try) — never the HTML.`;
 
 interface BuilderState {
 	html: string | null;
-	/** The html that the last run_demo tested (null = never tested). */
+	probe: string;
+	notes: string;
+	/** The html that the last test ran on (null = never tested). */
 	testedHtml: string | null;
 	lastResult: DemoRunResult | null;
 }
 
 const writeDemoInput = Type.Object({
 	html: Type.String({ description: "The complete HTML document: <!doctype html>…</html>, all JS inline." }),
+	probe: Type.String({
+		description: "One JS expression, exactly true only when the demo behaves as the brief says. Evaluated in the page after it settles.",
+	}),
+	notes: Type.String({ description: "1-3 finished sentences for the teacher: what the demo shows, its controls, what to try." }),
 });
 
-const runDemoInput = Type.Object({
-	probe: Type.Optional(
-		Type.String({
-			description:
-				"Optional JS expression evaluated in the page after settling, e.g. \"document.querySelectorAll('input').length\".",
-
+const editDemoInput = Type.Object({
+	edits: Type.Array(
+		Type.Object({
+			old_text: Type.String({ description: "The exact text to replace — must appear exactly once in the current document." }),
+			new_text: Type.String({ description: "The replacement text." }),
 		}),
+		{ description: "Every fix, applied in order. Empty when only the probe was wrong." },
 	),
+	probe: Type.Optional(Type.String({ description: "A corrected probe, when the probe itself was wrong." })),
+	notes: Type.Optional(Type.String({ description: "Corrected notes, when the fix changes what they say." })),
 });
+
+/** The demo is deliverable as it stands: this exact html ran clean and its
+ *  probe held. */
+function passed(state: BuilderState): boolean {
+	return state.testedHtml !== null && state.testedHtml === state.html && state.lastResult?.ok === true && state.lastResult.probeResult === true;
+}
 
 export function createDemoBuilderTools(
 	state: BuilderState,
 	headless: HeadlessApi,
 	onActivity?: (line: string) => void,
 ): Record<string, AgentTool<any>> {
+	const test = async (): Promise<string> => {
+		onActivity?.("testing");
+		let result: DemoRunResult;
+		try {
+			result = await headless.runDemo(state.html!, { probe: state.probe });
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			onActivity?.("test: browser error");
+			return `HEADLESS ERROR (calling again may help): ${msg}`;
+		}
+		state.testedHtml = state.html;
+		state.lastResult = result;
+		onActivity?.(!result.ok ? `test: ${summarizeCounts(result)}` : passed(state) ? "test: clean" : "test: probe not true");
+		return formatRunResult(result);
+	};
 	return healToolRecord({
 		write_demo: {
 			name: "write_demo",
 			label: "write_demo",
-			description:
-				"Write the complete self-contained HTML document for the demo (overwrites any previous version). " +
-				"Always follow with run_demo to test it headlessly.",
+			description: "Write the complete self-contained HTML document for the demo (overwrites any previous version) and test it.",
 			parameters: writeDemoInput,
-			execute: serverExecute("write_demo", writeDemoInput, async ({ html }) => {
+			execute: serverExecute("write_demo", writeDemoInput, async ({ html, probe, notes }) => {
 				if (!html || html.trim().length === 0) return "ERROR: empty document — write the full HTML.";
 				state.html = html;
+				state.probe = probe;
+				state.notes = notes;
 				onActivity?.(`write_demo: ${(html.length / 1024).toFixed(1)} KB`);
-				return `Saved (${html.length} bytes). Now call run_demo to test it — never deliver untested.`;
+				return test();
 			}),
 		},
-		run_demo: {
-			name: "run_demo",
-			label: "run_demo",
-			description:
-				"Headlessly execute the current demo in a browser and report console errors, uncaught errors, and failed requests. " +
-				"Optionally pass a probe expression to assert on page state.",
-			parameters: runDemoInput,
-			execute: serverExecute("run_demo", runDemoInput, async ({ probe }) => {
-				if (!state.html) return "ERROR: nothing to run — call write_demo first.";
-				const reason = headless.unavailableReason();
-				if (reason) return `HEADLESS UNAVAILABLE: ${reason}`;
-				let result: DemoRunResult;
-				try {
-					result = await headless.runDemo(state.html, probe ? { probe } : undefined);
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					onActivity?.("run_demo: browser error");
-					return `HEADLESS ERROR (retrying may help): ${msg}`;
-				}
-				state.testedHtml = state.html;
-				state.lastResult = result;
-				onActivity?.(
-					result.ok ? "run_demo: clean" : `run_demo: ${summarizeCounts(result)}`,
-				);
-				return formatRunResult(result);
+		edit_demo: {
+			name: "edit_demo",
+			label: "edit_demo",
+			description: "Apply exact replacements to the current document (or correct the probe) and test it again.",
+			parameters: editDemoInput,
+			execute: serverExecute("edit_demo", editDemoInput, async ({ edits, probe, notes }) => {
+				if (!state.html) return "ERROR: nothing to edit — call write_demo first.";
+				const edited = applyExactEdits(state.html, edits);
+				if (!edited.ok) return `ERROR: ${edited.error}`;
+				state.html = edited.text;
+				if (probe !== undefined) state.probe = probe;
+				if (notes !== undefined) state.notes = notes;
+				onActivity?.("edit_demo: applied");
+				return test();
 			}),
 		},
 	});
@@ -157,11 +179,9 @@ function summarizeCounts(result: DemoRunResult): string {
 
 function formatRunResult(result: DemoRunResult): string {
 	if (result.ok) {
-		const probe =
-			result.probeResult !== undefined
-				? ` Probe result: ${JSON.stringify(result.probeResult) ?? "undefined"}.`
-				: "";
-		return `PASSED: no console errors, no uncaught errors, no failed requests.${probe} If you are satisfied, finish with your notes; otherwise keep improving and re-test.`;
+		if (result.probeResult === true) return "PASSED: no errors, and the probe is true.";
+		return `The page ran without errors, but the probe returned ${JSON.stringify(result.probeResult) ?? "undefined"}, not true. ` +
+			"Work out whether the demo or the probe is wrong and fix that with edit_demo.";
 	}
 	const sections: string[] = [`FAILED: ${summarizeCounts(result)}.`];
 	if (result.consoleErrors.length > 0)
@@ -170,7 +190,7 @@ function formatRunResult(result: DemoRunResult): string {
 		sections.push(`Uncaught errors:\n${result.pageErrors.slice(0, 10).map((e) => `- ${e}`).join("\n")}`);
 	if (result.failedRequests.length > 0)
 		sections.push(`Failed requests:\n${result.failedRequests.slice(0, 10).map((r) => `- ${r}`).join("\n")}`);
-	sections.push("Fix the document (write_demo) and re-test (run_demo).");
+	sections.push("Fix these with edit_demo.");
 	return sections.join("\n");
 }
 
@@ -192,14 +212,14 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 		return { title, html: "", tested: true, notes: `FAILED: ${reason}` };
 	}
 
-	const state: BuilderState = { html: null, testedHtml: null, lastResult: null };
+	const state: BuilderState = { html: null, probe: "", notes: "", testedHtml: null, lastResult: null };
 
 	const prompt = [
 		`Demo title: ${title}`,
 		`Brief (all you know about the lesson — this comes from the teacher, verbatim):`,
 		brief,
 		"",
-		"Build the demo, test it with run_demo, iterate until PASSED, then finish with your notes.",
+		"Build the demo.",
 	].join("\n");
 
 	let finalText = "";
@@ -209,7 +229,8 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 			engine: opts.engine,
 			systemPrompt: INSTRUCTIONS,
 			prompt,
-			maxTurns: opts.maxSteps ?? 24,
+			maxTurns: opts.maxSteps ?? 10,
+			shouldStop: () => passed(state),
 			abortSignal: opts.abortSignal,
 			onUsage: (usage) => opts.onUsage?.(usage),
 			onToolStart: (toolName) => opts.onActivity?.(toolName),
@@ -232,11 +253,12 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 	}
 
 	// The verify gate: the delivered html must have a clean headless run —
-	// even when the model claims success or forgets the final run_demo.
+	// even when the model claims success after a failed or crashed test.
 	if (state.testedHtml !== state.html || !state.lastResult?.ok) {
 		opts.onActivity?.("final verification");
 		let verify: DemoRunResult;
 		try {
+			// Without the probe: a probe that throws must not sink a page that runs.
 			verify = await headless.runDemo(state.html);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -253,5 +275,8 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 		}
 	}
 
-	return { title, html: state.html, tested: true, notes: notes(finalText) };
+	// A page without errors is delivered even when its probe never held (the
+	// probe may be the wrong one), but the teacher must know.
+	const unproven = state.lastResult?.probeResult === true ? "" : " The builder's own check of the behaviour did not pass: try it before relying on it.";
+	return { title, html: state.html, tested: true, notes: notes(`${state.notes}${unproven}`) };
 }

@@ -11,7 +11,7 @@
  *      a fix iteration, untested-final verification, never-clean failure,
  *      no-Chrome failure)
  *   4. the visual-maker loop (fake model + fake headless): render-and-look
- *      success, forced look on premature finish, never-writes failure
+ *      success, edits, render errors, never-writes failure
  *   5. job runners + dispatch (demo part → demo job → steer via a fake
  *      deliver; visual failure path; end-to-end dispatch through
  *      handleChatRequest with the ack protocol)
@@ -152,11 +152,14 @@ const BROKEN_RUN: DemoRunResult = {
 function fakeHeadless(opts: {
 	/** Return BROKEN_RUN for html matching this substring, else CLEAN_RUN. */
 	brokenWhenIncludes?: string;
+	/** What each probe returns, in order; true once they run out. */
+	probeResults?: unknown[];
 	/** Throw for the first N renderSvg calls (then succeed). */
 	renderFailures?: number;
-} = {}): HeadlessApi & { demoRuns: string[]; svgRenders: string[] } {
+} = {}): HeadlessApi & { demoRuns: string[]; probes: string[]; svgRenders: string[] } {
 	const api = {
 		demoRuns: [] as string[],
+		probes: [] as string[],
 		svgRenders: [] as string[],
 		available() {
 			return true;
@@ -164,9 +167,16 @@ function fakeHeadless(opts: {
 		unavailableReason() {
 			return null;
 		},
-		async runDemo(html: string): Promise<DemoRunResult> {
+		async runDemo(html: string, run?: { probe?: string }): Promise<DemoRunResult> {
 			api.demoRuns.push(html);
-			return opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : CLEAN_RUN;
+			if (opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes)) {
+				if (run?.probe !== undefined) api.probes.push(run.probe);
+				return BROKEN_RUN;
+			}
+			if (run?.probe === undefined) return CLEAN_RUN;
+			api.probes.push(run.probe);
+			const result = opts.probeResults?.[api.probes.length - 1];
+			return { ...CLEAN_RUN, probeResult: result === undefined ? true : result };
 		},
 		async renderSvg(svg: string): Promise<Buffer> {
 			api.svgRenders.push(svg);
@@ -180,7 +190,7 @@ function fakeHeadless(opts: {
 			return canvas.toBuffer("image/png");
 		},
 	};
-	return api as HeadlessApi & { demoRuns: string[]; svgRenders: string[] };
+	return api as HeadlessApi & { demoRuns: string[]; probes: string[]; svgRenders: string[] };
 }
 
 function noChromeHeadless(): HeadlessApi {
@@ -289,6 +299,27 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 		assert.match(html, /Research agent/);
 		assert.match(html, /finished/);
 		assert.ok(!html.includes("web_search"), "no stale activity line once settled");
+	});
+
+	it("shows a finished demo or figure while its message is still waiting, and only then", () => {
+		const show = (job: Partial<JobRecord>, messages: { id: string }[], card: "demo" | "visual" = "visual") => {
+			const Card = card === "demo" ? DemoCard : VisualCard;
+			const result = card === "demo" ? { title: "T", html: "<body>x</body>", tested: true } : { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' };
+			return renderToStaticMarkup(
+				<ChatActionsContext.Provider value={{ chatId: "c", messages } as never}>
+					<JobsContext.Provider value={[{ ...mkJob("done"), delivery: { kind: "result", status: "pending" }, kind: card, result, ...job } as JobRecord]}>
+						<Card part={ackPart as never} />
+					</JobsContext.Provider>
+				</ChatActionsContext.Provider>,
+			);
+		};
+		const id = mkJob("done").id;
+		assert.match(show({}, []), /data-testid="visual-card"/, "ready: shown at once, though a question is open");
+		assert.match(show({}, [], "demo"), /<iframe/);
+		assert.doesNotMatch(show({}, [{ id: `steer_${id}` }]), /data-testid="visual-card"/, "its message is in the transcript: not shown twice");
+		assert.doesNotMatch(show({ delivery: { kind: "result", status: "delivered" } }, []), /data-testid="visual-card"/);
+		assert.doesNotMatch(show({ status: "error" }, []), /data-testid="visual-card"/);
+		assert.doesNotMatch(show({ status: "running" }, []), /data-testid="visual-card"/);
 	});
 
 	it("marks a failed job as failed", () => {
@@ -647,47 +678,59 @@ const BROKEN_HTML = "<!doctype html><html><body>BROKEN<script>foo();</script></b
 const GOOD_HTML = "<!doctype html><html><body><canvas id=\"c\"></canvas><script>requestAnimationFrame(function step(){});</script></body></html>";
 
 describe("demo builder (fake model + fake headless)", () => {
-	it("iterates write → run → fix → run → clean → delivers with notes", async () => {
+	const NOTES = "Drag the damping slider to see the oscillation decay.";
+	const write = (html: string, id = "w1") => ({ toolCalls: [{ toolCallId: id, toolName: "write_demo", input: { html, probe: "ok()", notes: NOTES } }] });
+	const edit = (input: object, id = "e1") => ({ toolCalls: [{ toolCallId: id, toolName: "edit_demo", input }] });
+
+	it("tests every write, fixes by edit, and stops on the first clean test", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const activities: string[] = [];
 		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
-			{ toolCalls: [{ toolCallId: "w2", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r2", toolName: "run_demo", input: { probe: "typeof step === 'function'" } }] },
-			{ text: "Drag the damping slider to see the oscillation decay." },
+			write(BROKEN_HTML),
+			edit({ edits: [{ old_text: "BROKEN", new_text: "FIXED" }, { old_text: "foo();", new_text: "" }] }),
+			{ text: "never asked for: the clean test ended the run" },
 		]);
-
+		let calls = 0;
 		const result = await runDemoBuilder(
 			{ title: "Damped oscillator", brief: "A mass on a spring with a damping slider." },
-			{ engine: model, headless, onActivity: (line) => activities.push(line) },
+			{ engine: model, headless, onActivity: (line) => activities.push(line), onUsage: () => { calls++; } },
 		);
-
 		assert.equal(result.title, "Damped oscillator");
-		assert.equal(result.html, GOOD_HTML, "delivers the FIXED html");
+		assert.equal(result.html, BROKEN_HTML.replace("BROKEN", "FIXED").replace("foo();", ""), "delivers the FIXED html");
 		assert.equal(result.tested, true);
-		assert.equal(result.notes, "Drag the damping slider to see the oscillation decay.");
-		assert.equal(headless.demoRuns.length, 2, "ran the broken demo, then the fixed one — no extra verification needed");
-		assert.ok(activities.some((a) => a.startsWith("run_demo: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
-		assert.ok(activities.includes("run_demo: clean"), "clean run recorded in activity");
+		assert.equal(result.notes, NOTES);
+		assert.equal(calls, 2, "one call per version, none to run a test or to finish");
+		assert.equal(headless.demoRuns.length, 2, "each version ran once — no extra verification");
+		assert.deepEqual(headless.probes, ["ok()", "ok()"], "the probe is checked every time");
+		assert.ok(activities.some((a) => a.startsWith("test: 1 console error")), activities.join(" | "));
+		assert.ok(activities.includes("test: clean"));
 	});
 
-	it("verifies headlessly even when the model forgets run_demo before finishing", async () => {
-		const headless = fakeHeadless();
+	it("an edit that does not match exactly once changes nothing and says which one", async () => {
+		const headless = fakeHeadless({ probeResults: [false, true] });
 		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ text: "Done." },
+			write(GOOD_HTML),
+			edit({ edits: [{ old_text: "<canvas", new_text: "<svg" }, { old_text: "NOT-THERE", new_text: "" }] }, "e1"),
+			edit({ edits: [], probe: "better()", notes: "Fixed notes." }, "e2"),
 		]);
 		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
 		assert.equal(result.html, GOOD_HTML);
-		assert.equal(result.tested, true, "tested by the final verification gate");
-		assert.equal(headless.demoRuns.length, 1, "the gate ran the demo once itself");
+		assert.deepEqual(headless.probes, ["ok()", "better()"], "the failed edit was not tested; the new probe was");
+		assert.equal(result.notes, "Fixed notes.");
+	});
+
+	it("keeps going while the probe is not true, and tells the teacher when it never held", async () => {
+		const headless = fakeHeadless({ probeResults: [false] });
+		const model = scriptedModel([write(GOOD_HTML), { text: "The probe is wrong, the demo is fine." }]);
+		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		assert.equal(result.html, GOOD_HTML, "a page that runs is still delivered");
+		assert.match(result.notes ?? "", /check of the behaviour did not pass/);
 	});
 
 	it("fails (empty html + FAILED notes) when the demo never passes verification", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
+			write(BROKEN_HTML),
 			{ text: "It works, trust me." },
 		]);
 		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
@@ -717,11 +760,10 @@ describe("demo builder (fake model + fake headless)", () => {
 const SVG_1 = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><line x1="10" y1="50" x2="290" y2="50"/></svg>';
 
 describe("visual maker (fake model + fake headless)", () => {
-	it("write → render → look → finish delivers the svg with notes", async () => {
+	it("write → look → finish delivers the svg with notes", async () => {
 		const headless = fakeHeadless();
 		const model = scriptedModel([
 			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: SVG_1 } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "render_svg", input: {} }] },
 			{ text: "A number line from -3 to 3 with the root marked at 0." },
 		]);
 		const activities: string[] = [];
@@ -730,32 +772,17 @@ describe("visual maker (fake model + fake headless)", () => {
 		assert.equal(result.svg, SVG_1);
 		assert.equal(result.notes, "A number line from -3 to 3 with the root marked at 0.");
 		assert.equal(headless.svgRenders.length, 1);
-		assert.ok(activities.some((a) => a.startsWith("render_svg")), "render activity recorded");
-	});
-
-	it("forces a look when the model finishes without rendering the final svg", async () => {
-		const headless = fakeHeadless();
-		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: SVG_1 } }] },
-			{ text: "Done." }, // premature finish — no render yet
-			{ text: "Looked at it — correct." }, // after the forced look
-		]);
-		const result = await runVisualMaker({ brief: "b" }, { engine: model, headless });
-		assert.equal(result.svg, SVG_1, "delivered after the forced look");
-		assert.equal(result.notes, "Looked at it — correct.");
-		assert.equal(headless.svgRenders.length, 1, "the gate rendered the svg once itself");
+		assert.ok(activities.some((a) => a.startsWith("render: inspecting")), "render activity recorded");
 	});
 
 	it("edit_svg: exact-match single replacement, with fuzzy context on a miss", async () => {
 		const headless = fakeHeadless();
 		const model = scriptedModel([
 			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: SVG_1 } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "render_svg", input: {} }] },
 			// A miss: old_text not in the document (error fed back, nothing changed)
-			{ toolCalls: [{ toolCallId: "e1", toolName: "edit_svg", input: { old_text: "NOT-PRESENT", new_text: "x" } }] },
+			{ toolCalls: [{ toolCallId: "e1", toolName: "edit_svg", input: { edits: [{ old_text: "NOT-PRESENT", new_text: "x" }] } }] },
 			// A hit: exactly one occurrence — applied
-			{ toolCalls: [{ toolCallId: "e2", toolName: "edit_svg", input: { old_text: '<line x1="10"', new_text: '<line x1="20"' } }] },
-			{ toolCalls: [{ toolCallId: "r2", toolName: "render_svg", input: {} }] },
+			{ toolCalls: [{ toolCallId: "e2", toolName: "edit_svg", input: { edits: [{ old_text: '<line x1="10"', new_text: '<line x1="20"' }] } }] },
 			{ text: "Moved the start of the line." },
 		]);
 		const result = await runVisualMaker({ brief: "b" }, { engine: model, headless });
@@ -769,7 +796,7 @@ describe("visual maker (fake model + fake headless)", () => {
 		const headless = fakeHeadless();
 		const model = scriptedModel([
 			// Nothing written yet — the edit must error, not crash the loop
-			{ toolCalls: [{ toolCallId: "e0", toolName: "edit_svg", input: { old_text: "svg", new_text: "x" } }] },
+			{ toolCalls: [{ toolCallId: "e0", toolName: "edit_svg", input: { edits: [{ old_text: "svg", new_text: "x" }] } }] },
 			{ text: "Cannot proceed." },
 		]);
 		const result = await runVisualMaker({ brief: "b" }, { engine: model, headless });
@@ -781,9 +808,7 @@ describe("visual maker (fake model + fake headless)", () => {
 		const headless = fakeHeadless({ renderFailures: 1 });
 		const model = scriptedModel([
 			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: "<svg>broken" } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "render_svg", input: {} }] },
 			{ toolCalls: [{ toolCallId: "w2", toolName: "write_svg", input: { svg: SVG_1 } }] },
-			{ toolCalls: [{ toolCallId: "r2", toolName: "render_svg", input: {} }] },
 			{ text: "Fixed and verified." },
 		]);
 		const result = await runVisualMaker({ brief: "b" }, { engine: model, headless });
@@ -873,9 +898,7 @@ describe("demo/visual job runners", () => {
 		// runJob has no headless injection point — the module override is the seam.
 		headlessOverride.current = fakeHeadless();
 		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
-			{ text: "Sweep the rate slider." },
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML, probe: "true", notes: "Sweep the rate slider." } }] },
 		]);
 		const { steers, runner } = testRunner();
 		try {
@@ -972,8 +995,7 @@ describe("demo/visual job runners", () => {
 		// The overrides must be live BEFORE the request — dispatch fires the
 		// runner mid-stream, inside the tool execute.
 		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML, probe: "true", notes: "Sweep the rate slider." } }] },
 			{ text: "Sweep it." },
 		]);
 		headlessOverride.current = fakeHeadless();

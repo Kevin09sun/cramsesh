@@ -15,7 +15,7 @@ import {
 import { BrowseRefusal, BrowseStopped, type AgentBrowser, type PageSnapshot } from "../src/core/browse-agent.ts";
 import { buildAbortSteer, buildSubagentSteer, isSubagentFailure, type BrowseResult } from "../src/core/contracts.ts";
 import { listSourceSegments } from "../src/agent/prompt-segments.ts";
-import { composeBrowseModel } from "../components/settings/agent-section.tsx";
+import { composeRoleModels } from "../components/settings/agent-section.tsx";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -358,11 +358,11 @@ describe("tutor instructions", () => {
 
 describe("Settings → Models: the Browse row", () => {
 	it("stores the browsing agent's model as the browser role override; empty clears it", () => {
-		const set = composeBrowseModel({ tools: { web: true } }, "deepseek", "flash", "low");
+		const set = composeRoleModels({ tools: { web: true } }, ["browser"], "deepseek", "flash", "low");
 		assert.deepEqual(set, { tools: { web: true }, models: { browser: { model: { provider: "deepseek", id: "flash" }, thinkingLevel: "low" } } });
-		const level = composeBrowseModel(set, "deepseek", "flash", "high");
+		const level = composeRoleModels(set, ["browser"], "deepseek", "flash", "high");
 		assert.equal(level.models?.browser?.thinkingLevel, "high");
-		const cleared = composeBrowseModel(set, "", "", "");
+		const cleared = composeRoleModels(set, ["browser"], "", "", "");
 		assert.deepEqual(cleared, { tools: { web: true }, models: {} });
 	});
 });

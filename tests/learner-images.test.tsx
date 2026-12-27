@@ -305,7 +305,7 @@ describe("visual maker with a learner image (fake model + fake headless)", () =>
 		const { engine, requests } = scripted([
 			fauxAssistantMessage([fauxToolCall("write_svg", { svg: UNPLACED_SVG }, { id: "w0" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
+				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" })],
 				{ stopReason: "toolUse" },
 			),
 			fauxAssistantMessage([fauxText("Circled the yellow half.")]),
@@ -333,11 +333,11 @@ describe("visual maker with a learner image (fake model + fake headless)", () =>
 		const headless = fakeHeadless();
 		const { engine, requests } = scripted([
 			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
+				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" })],
 				{ stopReason: "toolUse" },
 			),
 			fauxAssistantMessage(
-				[fauxToolCall("edit_svg", { old_text: `href="${LEARNER_IMAGE_HREF}"`, new_text: 'href="photo.png"' }, { id: "e1" })],
+				[fauxToolCall("edit_svg", { edits: [{ old_text: `href="${LEARNER_IMAGE_HREF}"`, new_text: 'href="photo.png"' }] }, { id: "e1" })],
 				{ stopReason: "toolUse" },
 			),
 			fauxAssistantMessage([fauxText("Kept the original placement.")]),
@@ -351,7 +351,7 @@ describe("visual maker with a learner image (fake model + fake headless)", () =>
 	it("without an image the result carries no image field", async () => {
 		const { engine } = scripted([
 			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: UNPLACED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
+				[fauxToolCall("write_svg", { svg: UNPLACED_SVG }, { id: "w1" })],
 				{ stopReason: "toolUse" },
 			),
 			fauxAssistantMessage([fauxText("Done.")]),
@@ -434,7 +434,7 @@ describe("visual job runner with an image", () => {
 		headlessOverride.current = fakeHeadless();
 		visualModelOverride.current = scripted([
 			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
+				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" })],
 				{ stopReason: "toolUse" },
 			),
 			fauxAssistantMessage([fauxText("Circled it.")]),

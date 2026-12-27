@@ -69,8 +69,8 @@ async function isolated<T>(env: Record<string, string>, run: () => Promise<T>): 
 function callsFor(loop: Loop, round: number): Call[] {
 	if (round === 2) return [];
 	if (loop === "visual") return round === 0
-		? [{ name: "write_svg", args: { svg: SVG } }]
-		: [{ name: "render_svg", args: {} }];
+		? [{ name: "edit_svg", args: { edits: [] } }] // refused: nothing written yet
+		: [{ name: "write_svg", args: { svg: SVG } }];
 	return round === 0
 		? [{ name: "pdf_info", args: {} }]
 		: [{ name: "pdf_extract", args: { pages: "1" } }, { name: "pdf_render", args: { pages: "1", dpi: 100 } }];
@@ -126,7 +126,7 @@ function assertSuccess(loop: Loop, run: Awaited<ReturnType<typeof runLoop>>) {
 	assert.deepEqual(run.renders, [loop === "visual" ? "svg" : "pdf:1"]);
 	assert.equal(run.usages.length, 3, "one usage callback per successful stream round");
 	assert.ok(run.activities.some((line) => line.startsWith(loop === "visual" ? "write_svg:" : "pdf_info:")));
-	assert.ok(run.activities.some((line) => line.startsWith(loop === "visual" ? "render_svg:" : "pdf_render:")));
+	assert.ok(run.activities.some((line) => line.startsWith(loop === "visual" ? "render:" : "pdf_render:")));
 }
 
 // All global/env cases in this file are deliberately serial.
@@ -298,7 +298,7 @@ function assertPayload(transport: Transport, loop: Loop, round: number, body: Re
 	const tools = JSON.stringify(body);
 	if (!continuation) {
 		assert.match(tools, new RegExp(loop === "visual" ? "write_svg" : "pdf_extract"));
-		assert.match(tools, new RegExp(loop === "visual" ? "render_svg" : "pdf_render"));
+		assert.match(tools, new RegExp(loop === "visual" ? "edit_svg" : "pdf_render"));
 	}
 	if (transport.api === "google-generative-ai") assert.ok(Array.isArray(body.contents));
 	else if (transport.api === "openai-responses") assert.ok(Array.isArray(body.input));
@@ -309,7 +309,7 @@ function assertPayload(transport: Transport, loop: Loop, round: number, body: Re
 		const supportsImages = piEngineForSpec({ provider: transport.provider, id: transport.id }).model.input.includes("image");
 		assert.equal(json.includes(PNG.toString("base64")), supportsImages, "native modality filtering: only vision models receive rendered images");
 		assert.match(json, new RegExp(transport.api === "google-generative-ai" ? "functionResponse" : transport.api === "openai-responses" ? "function_call_output" : transport.api === "anthropic-messages" ? "tool_result" : '"role":"tool"'));
-		assert.match(json, new RegExp(loop === "visual" ? "Rendered" : "Page 1"));
+		assert.match(json, new RegExp(loop === "visual" ? "Saved" : "Page 1"));
 	}
 }
 
