@@ -49,12 +49,19 @@ export function useTouchDevice(): boolean {
 	return useSyncExternalStore(watchPointer, () => window.matchMedia(COARSE).matches, () => false);
 }
 
-/** The slot the paper is drawn into. The full-screen AP paper covers the chat
- *  column, so while it is open it takes the paper with it. */
-export const ScratchSlotContext = createContext<(slot: HTMLElement | null) => void>(() => {});
+/** What a full-screen problem view needs from the dock that owns the paper. */
+export interface ScratchHost {
+	/** The slot the paper is drawn into. The full-screen AP paper covers the
+	 *  chat column, so while it is open it takes the paper with it. */
+	setSlot: (slot: HTMLElement | null) => void;
+	/** The page is being saved and the answer waits for it: the form must not
+	 *  change, or what goes out would not be what is on screen. */
+	saving: boolean;
+}
+export const ScratchHostContext = createContext<ScratchHost>({ setSlot: () => {}, saving: false });
 
 export function ScratchSlot() {
-	return <div ref={useContext(ScratchSlotContext)} className="contents" />;
+	return <div ref={useContext(ScratchHostContext).setSlot} className="contents" />;
 }
 
 const isTypingSurface = (target: EventTarget | null): boolean =>
@@ -166,7 +173,9 @@ export function useScratchPad({ chatId, problemKey, settled, enabled }: {
 	const actions = useMemo(() => ({
 		setStrokes: (strokes: Stroke[]) => {
 			const now = currentRef.current;
-			update({ ...now, strokes, past: [...now.past, now.strokes].slice(-UNDO_LIMIT) });
+			// A page emptied after "Send" is a new page: sending it is a new choice.
+			const send = now.send && strokes.length > 0;
+			update({ ...now, strokes, send, past: [...now.past, now.strokes].slice(-UNDO_LIMIT) });
 		},
 		undo: () => {
 			const now = currentRef.current;
@@ -370,8 +379,10 @@ const PENS: { tool: InkColor; label: string; dot: string }[] = [
 const TOOL = "flex size-11 items-center justify-center rounded-lg transition-colors disabled:opacity-35 [&_svg]:size-5";
 const BAR_BUTTON = "h-11 shrink-0 px-2 text-sm font-semibold text-primary";
 
-export function ScratchPad({ pad, problem }: {
+export function ScratchPad({ pad, problem, saving = false }: {
 	pad: ScratchPadState;
+	/** The page is being saved: it and the send choice stay as they are. */
+	saving?: boolean;
 	/** The problem in one plain line, shown while the problem is hidden. */
 	problem: string;
 }) {
@@ -418,7 +429,7 @@ export function ScratchPad({ pad, problem }: {
 	return (
 		// The outer box keeps its height while the paper covers the problem, so
 		// the problem's own layout never moves underneath it.
-		<div data-testid="scratch-pad" className={cn("shrink-0 select-none", paper && "h-[46%]")}>
+		<div data-testid="scratch-pad" inert={saving} data-scratch-open={paper || undefined} className={cn("shrink-0 select-none", paper && "h-[46%]")}>
 			<div className={cn("flex flex-col bg-background", tall ? "absolute inset-0 z-30" : paper && "h-full")}>
 				{tall && <p className="shrink-0 truncate border-t border-border bg-card px-4 pt-2 text-sm">{problem}</p>}
 				{bar}
@@ -474,10 +485,10 @@ export function ScratchPageNotice({ failed, onRetry, onSendWithout }: {
 	onSendWithout: () => void;
 }) {
 	if (!failed) {
-		return <p role="status" className="px-1 pb-2 text-sm text-muted-foreground">Sending your page…</p>;
+		return <p role="status" className="px-1 py-2 text-center text-sm text-muted-foreground">Sending your page…</p>;
 	}
 	return (
-		<div role="alert" className="pointer-events-auto mb-2 rounded-lg border border-border bg-popover px-3 py-2 text-sm">
+		<div role="alert" className="pointer-events-auto mx-1 mb-2 rounded-lg border border-border bg-popover px-3 py-2 text-sm">
 			<p>Your scratch page didn’t go through, so your answer hasn’t been sent yet.</p>
 			<div className="mt-1 flex gap-4 font-semibold text-primary">
 				<button type="button" className="h-9" onClick={onRetry}>Try again</button>

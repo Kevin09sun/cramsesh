@@ -59,7 +59,7 @@ import Link from "next/link";
 import type { PlanBlockData } from "@/src/core";
 import { LastAnswerLine } from "@/components/ap/last-answer-line";
 import { QuestionDock, teaserText } from "@/components/question-dock";
-import { ScratchPad, ScratchPageNotice, ScratchSlotContext, useScratchPad, useTouchDevice, useTyping } from "@/components/scratch-pad";
+import { ScratchPad, ScratchPageNotice, ScratchHostContext, useScratchPad, useTouchDevice, useTyping } from "@/components/scratch-pad";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { PracticeDock } from "@/components/practice-dock";
@@ -2591,6 +2591,7 @@ function DockOverlay({
 		}
 	};
 	const submitAnswerWithPage = (output: QuestionAnswerData) => {
+		if (pageSending.current) return; // the answer on screen is already on its way
 		if (!pageAttached || problemKey === null) {
 			setPageSend(null);
 			onSubmitAnswer(output);
@@ -2599,6 +2600,7 @@ function DockOverlay({
 		void sendPage(problemKey, (page) => latestRef.current.onSubmitAnswer(page ? { ...output, scratchPage: page } : output));
 	};
 	const submitThinkingWithPage = (text: string): void | Promise<void> => {
+		if (pageSending.current) return new Promise(() => {}); // already on its way: keep the text
 		if (!pageAttached || problemKey === null) {
 			setPageSend(null);
 			onSubmitThinking(text);
@@ -2614,6 +2616,18 @@ function DockOverlay({
 		});
 	};
 	const pageNotice = pageSend?.key === problemKey ? pageSend : null;
+	const pageSaving = pageNotice?.state === "saving";
+	const scratchHost = useMemo(() => ({ setSlot: setStageSlot, saving: pageSaving }), [pageSaving]);
+	const pageNoticeLine = pageNotice && (
+		<ScratchPageNotice
+			failed={pageNotice.state === "failed"}
+			onRetry={() => void sendPage(pageNotice.key, pageNotice.deliver)}
+			onSendWithout={() => {
+				setPageSend(null);
+				pageNotice.deliver();
+			}}
+		/>
+	);
 
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
@@ -2670,9 +2684,11 @@ function DockOverlay({
 	});
 
 	return (
-		<ScratchSlotContext.Provider value={setStageSlot}>
+		<ScratchHostContext.Provider value={scratchHost}>
+		{/* The full-screen AP paper covers the dock: the notice goes there too. */}
+		{stageSlot && pageNoticeLine && createPortal(pageNoticeLine, stageSlot)}
 		{scratchShown && (stageSlot ?? scratchSlot) && createPortal(
-			<ScratchPad key={problemKey} pad={scratch} problem={teaserText(problemText)} />,
+			<ScratchPad key={problemKey} pad={scratch} problem={teaserText(problemText)} saving={pageSaving} />,
 			(stageSlot ?? scratchSlot)!,
 		)}
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
@@ -2709,22 +2725,14 @@ function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					{pageNotice && (
-						<ScratchPageNotice
-							failed={pageNotice.state === "failed"}
-							onRetry={() => void sendPage(pageNotice.key, pageNotice.deliver)}
-							onSendWithout={() => {
-								setPageSend(null);
-								pageNotice.deliver();
-							}}
-						/>
-					)}
+					{!stageSlot && pageNoticeLine}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-lg border bg-card shadow-sm">
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div
 							ref={contentRef}
 							key={mode}
+							inert={pageSaving}
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
 							{pending && expanded && lastAnswer && (
@@ -2838,6 +2846,6 @@ function DockOverlay({
 				)}
 			</div>
 		</div>
-		</ScratchSlotContext.Provider>
+		</ScratchHostContext.Provider>
 	);
 }

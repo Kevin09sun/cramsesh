@@ -3,7 +3,7 @@
  * learner's choice to send a page with an answer — what the tutor is told,
  * what the record keeps, and which picture the app serves back.
  */
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
@@ -11,7 +11,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { FrqQuestionForm } from "../components/ap/frq-question.tsx";
@@ -19,7 +21,7 @@ import { ThinkingCard } from "../components/practice-cards.tsx";
 import { PracticeDock } from "../components/practice-dock.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import { deletePage, eraseAt, loadPage, maxScroll, paintStroke, pictureFrame, savePage, type InkContext, type Stroke } from "../components/scratch-ink.ts";
-import { ScratchPad, type ScratchPadState } from "../components/scratch-pad.tsx";
+import { ScratchHostContext, ScratchPad, type ScratchPadState } from "../components/scratch-pad.tsx";
 import { scratchPageName, scratchPageUrl } from "../lib/scratch-page.ts";
 import { parseChatInput } from "../src/core/input-events.ts";
 import { newAnswerResult, newThinkingMessage, SCRATCH_PAGE_FRAME, type LhMessage } from "../src/core/native-messages.ts";
@@ -230,5 +232,28 @@ describe("the pad", () => {
 		assert.match(inked, /role="switch" aria-checked="true"/);
 		const hidden = renderToStaticMarkup(<ScratchPad pad={pad({ paperHidden: true })} problem="P" />);
 		assert.ok(hidden.includes("Show scratch paper") && !hidden.includes("<canvas") && !hidden.includes("Hide problem"));
+	});
+
+	it("is locked while its page is being saved, on the sheet and in the full-screen AP paper", async () => {
+		assert.match(renderToStaticMarkup(<ScratchPad pad={pad({})} problem="P" saving />), /data-testid="scratch-pad" inert=""/);
+		const dom = parseHTML("<html><body></body></html>");
+		Object.assign(globalThis, {
+			window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+		});
+		const question = { id: "q", title: "FRQ", file: "f.pdf", pages: [1], present: true, parts: [] };
+		const stage = async (saving: boolean) => {
+			const root = createRoot(dom.document.body.appendChild(dom.document.createElement("div")));
+			await act(async () => root.render(
+				<ScratchHostContext.Provider value={{ setSlot: () => {}, saving }}>
+					<FrqQuestionForm toolCallId="c" apCourseId="ap" question={question} onSubmit={() => {}} />
+				</ScratchHostContext.Provider>,
+			));
+			const locked = dom.document.querySelector('[data-testid="frq-stage"] [inert] [type="submit"]') !== null;
+			assert.ok(dom.document.querySelector('[data-testid="frq-stage"] [type="submit"]'));
+			await act(async () => root.unmount());
+			return locked;
+		};
+		assert.equal(await stage(true), true);
+		assert.equal(await stage(false), false);
 	});
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { XIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 
@@ -18,7 +18,7 @@ import {
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { PathInput } from "@/components/path-input";
-import { ScratchSlot } from "@/components/scratch-pad";
+import { ScratchHostContext, ScratchSlot } from "@/components/scratch-pad";
 import { Button } from "@/components/ui/button";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
@@ -330,6 +330,7 @@ function FrqSheet({
 	// with every typed answer kept, because the state lives here, not in the
 	// portaled DOM.
 	const [stage, setStage] = useState(false);
+	const pageSaving = useContext(ScratchHostContext).saving;
 	useEffect(() => {
 		// A new question (its title) reopens the workspace; closing it keeps it
 		// closed for the question on screen.
@@ -643,9 +644,11 @@ function FrqSheet({
 						Close
 					</Button>
 				</div>
-				<div className="relative flex min-h-0 flex-1 flex-col">
-				<div className="flex min-h-0 flex-1 flex-col md:flex-row">
-					<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 md:border-r md:border-border/60">
+				{/* On a phone, scratch paper leaves too little room for two scroll
+				    areas: pages and answers then scroll as one (max-md:group-has…). */}
+				<div className="group relative flex min-h-0 flex-1 flex-col">
+				<div inert={pageSaving} className="flex min-h-0 flex-1 flex-col max-md:group-has-[[data-scratch-open]]:overflow-y-auto md:flex-row">
+					<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 max-md:group-has-[[data-scratch-open]]:flex-none max-md:group-has-[[data-scratch-open]]:overflow-visible md:border-r md:border-border/60">
 						{details && (
 							<div className="mb-3 text-sm text-muted-foreground">
 								<ToolContentResponse>{details}</ToolContentResponse>
@@ -653,7 +656,7 @@ function FrqSheet({
 						)}
 						{intro}
 					</div>
-					<div className="flex min-h-0 flex-1 flex-col border-t border-border/60 md:flex-none md:w-[28rem] md:shrink-0 md:border-t-0 lg:w-[32rem]">
+					<div className="flex min-h-0 flex-1 flex-col border-t border-border/60 max-md:group-has-[[data-scratch-open]]:flex-none md:flex-none md:w-[28rem] md:shrink-0 md:border-t-0 lg:w-[32rem]">
 						<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{answerSheet}</div>
 						{actions}
 					</div>
