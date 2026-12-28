@@ -16,17 +16,18 @@ import { mergeRecord, tooNew } from "../sync/merge.ts";
 import { SyncError, type RemoteStore } from "../sync/types.ts";
 import { compactionInFlight } from "./compaction.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
+import { sideAnswerRunning } from "./side-chat.ts";
 
 const POLL_MS = 60_000;
 /** After a change, wait for the rest of it. */
 const SETTLE_MS = 5_000;
-const CHANGES: ReadonlySet<ServerEventType> = new Set(["turn-settled", "chats-changed", "record-changed", "jobs-changed", "tests-changed", "ap-changed", "sources-changed"]);
+const CHANGES: ReadonlySet<ServerEventType> = new Set(["turn-settled", "chats-changed", "record-changed", "side-chats-changed", "jobs-changed", "tests-changed", "ap-changed", "sources-changed"]);
 
 const idOf = (record: string): string => record.slice(record.indexOf("/") + 1).replace(/\.json$/, "");
 
 /** Something in this process holds the record in memory and will write it. */
 export function recordBusy(record: string): boolean {
-	if (record.startsWith("chats/")) return isTurnRunning(idOf(record)) || compactionInFlight(idOf(record));
+	if (record.startsWith("chats/")) return isTurnRunning(idOf(record)) || compactionInFlight(idOf(record)) || sideAnswerRunning(idOf(record));
 	if (record.startsWith("jobs/")) return isJobLive(idOf(record));
 	if (record.startsWith("graph/")) return extractionStatuses().length > 0;
 	return false;

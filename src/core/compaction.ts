@@ -335,7 +335,12 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 		} else if (role === "custom") {
 			const marker = m as LhMarkerMessage;
 			if (marker.customType === "plan-block") continue; // UI-only
-			lines.push(`[SYSTEM NOTE] ${marker.content}`);
+			if (marker.customType === "side-question" && !marker.content) continue;
+			if (marker.customType === "side-question") {
+				lines.push(`[LEARNER–HELPER CONVERSATION] ${marker.content}`);
+			} else {
+				lines.push(`[SYSTEM NOTE] ${marker.content}`);
+			}
 		}
 	}
 	return lines.join("\n\n");

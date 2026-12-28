@@ -76,6 +76,10 @@ export interface ChatRecord {
 	studyTime?: StudyTimeDay[];
 	/** Per-chat model/thinking overrides for the conversation agents. */
 	settings?: ChatSettings;
+	/** Side questions: durable clarification threads shown in the small side
+	 *  chat. Absent = none. Delivery to the main tutor uses in-entry
+	 *  watermarks in `messages`, never this list. */
+	sideChats?: SideChatThread[];
 	/** SCHEMA STAMP (schema-versioning wave, owner 2026-10-10): LAZY v1 —
 	 *  existing records stay unstamped (absence reads as v1); every write
 	 *  stamps the current version. A record stamped NEWER than this build
@@ -112,6 +116,43 @@ export interface ChatSettings {
 	thinkingLevel?: ThinkingLevel;
 }
 
+
+// ─── Side questions (inline clarification threads) ───────────────────────────
+
+/** The tutor message the learner was looking at when they opened the side
+ *  chat; null means nothing has been taught yet. */
+export interface SideChatAnchor {
+	messageId: string;
+}
+
+/** One message in a side thread. Plain text, never native pi history: the
+ *  thread is replayed to the side model as user/assistant text turns. */
+export interface SideChatMessage {
+	id: string;
+	role: "user" | "assistant";
+	/** The learner's question, or the side answer (markdown). */
+	text: string;
+	/** user only: the passages the learner attached to this question. */
+	quotes?: string[];
+	/** ISO time the message was saved. */
+	at: string;
+	/** assistant only: provider-qualified model ("provider:id"). */
+	model?: string;
+	/** Idempotency identity of the ask/retry producing this reply. */
+	requestId?: string;
+	/** assistant only: the learner stopped the answer; `text` is partial. */
+	stopped?: boolean;
+	/** assistant only: the call failed; `text` is whatever arrived. */
+	error?: string;
+}
+
+/** One side conversation: durable history of a small side chat. */
+export interface SideChatThread {
+	id: string;
+	anchor: SideChatAnchor | null;
+	createdAt: string;
+	messages: SideChatMessage[];
+}
 
 // ─── Background-extraction usage (the money channel, extraction side) ────────
 

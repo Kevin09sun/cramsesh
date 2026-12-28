@@ -55,6 +55,12 @@ Disconnecting a browser detaches a view, not the agent. Explicit abort is separa
 
 Question drafts survive optimistic unmount in memory. Uncertain submissions reconcile the saved record and running state before resending, scoped to the same question occurrence. Provider-response retry is explicit: it preserves failed attempts on disk while omitting the eligible failed tail from temporary model context. It is not mount-time replay or automatic retry of arbitrary failures.
 
+### Side questions
+
+A session can hold small side conversations in `ChatRecord.sideChats`. `GET/POST /api/chats/:id/side-chats`, `GET .../side-chats/:threadId`, and `POST .../stop` drive the tool-less helper; asks stream NDJSON, never claim turn ownership, and leave messages and pending questions untouched. A running answer streams independently of the browser connection and saves its result (or partial with `stopped: true`) through the store's synchronous read-modify-write `updateSideChats`.
+
+The helper's instructions live in [`src/agent/prompts/side-chat/`](../src/agent/prompts/side-chat/README.md) and use the session's own conversation model. Its lesson document ([`core/side-chat.ts`](../src/core/side-chat.ts)) projects the transcript with a spoiler rule: open question tools and the active practice problem show only their learner-visible half (no answer key, explanation, rubric or committed solution); unknown tools fail closed; the private compaction summary is omitted. Once a side exchange completes, the next main request receives it as append-only `side-question` marker entries (watermarked in their details, so each exchange is delivered once and survives compaction). These markers flatten to clearly labelled learner–helper context for the model but stay invisible to the transcript view, export, extraction, titles and question matching. Deleting a session stops its side answers; deleting the record never lets a late answer recreate it. Side usage is appended to the session's `turns` log. Sync includes side chats, merges them by thread/message id deterministically, and treats a running side answer as busy.
+
 ## Teaching and practice
 
 [`teacher-agent.ts`](../src/agent/teacher-agent.ts) and the [tool registry](../src/agent/tools.ts) compose different agents over the same teaching history:
@@ -179,7 +185,7 @@ Chats and graph-family files have separate version guards; absent stamps read as
 
 Drive has no compare-and-swap, so nothing there is ever overwritten. Each change is a new version that names its ancestors. When two computers wrote at once there are two newest versions; whoever sees them combines them with the pure, order-independent rules in [`merge.ts`](../src/sync/merge.ts) and uploads the result as the successor of both. A deletion is an explicit version: a record that is merely absent, from Drive or from a wiped data folder, is never taken for one. What this computer last agreed on is kept in `data/.sync/`.
 
-[`server/sync.ts`](../src/server/sync.ts) runs a pass at start, every minute, and shortly after a local change. It leaves records alone while a turn or job is writing them and shares only finished jobs, so a second computer never restarts the first one's work. The Google sign-in is stored beside `data`, not in it.
+[`server/sync.ts`](../src/server/sync.ts) runs a pass at start, every minute, and shortly after a local change. It leaves records alone while a turn, side answer, compaction or job is writing them and shares only finished jobs, so a second computer never restarts the first one's work. Side chats merge by thread and message id ordered by time, and a difference only in side chats never creates a copy session. The Google sign-in is stored beside `data`, not in it.
 
 ## Host and providers
 

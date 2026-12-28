@@ -48,6 +48,7 @@ export * from "./native-messages.ts";
 export * from "./question-ahead.ts";
 export * from "./compaction.ts";
 export * from "./input-events.ts";
+export * from "./side-chat.ts";
 export { parseFilePaths, quoteFilePath, filePathLabel, isDirectoryReference, directoryReferencePath } from "./file-paths.ts";
 export type { FilePathPart } from "./file-paths.ts";
 // Wave D (owner-approved 2026-09-26): the client view model — the grouping
@@ -120,6 +121,9 @@ export * from "./plan-timeline.ts";
 // manifest, a sitting's scope/kind and label, and the scoped queue built on
 // test-prep's rules (browser-safe).
 export * from "./ap.ts";
+// session-topics.ts: a practice session's topics for the plan card
+// (browser-safe).
+export * from "./session-topics.ts";
 // ap-frq.ts: the AP real free-response core — the synced question index and
 // its structural check, scoring an attempt by rubric point, and which
 // released questions a sitting may ask (browser-safe).

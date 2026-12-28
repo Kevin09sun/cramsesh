@@ -463,6 +463,7 @@ const SPECIAL_CHAT_KEYS = new Set([
 	"studyTime",
 	"imageSnapshots",
 	"tree",
+	"sideChats",
 ]);
 
 function withoutKeys(obj: Record<string, unknown>, keys: ReadonlySet<string>): Record<string, unknown> {
@@ -693,6 +694,73 @@ function chatCopyExtra(loser: Record<string, unknown>): ExtraRecord {
 	return { path: `chats/${newId}.json`, content: encodeJson(copy) };
 }
 
+function deterministicPick(a: unknown, b: unknown): unknown {
+	if (deepEqual(a, b)) return a;
+	const sa = JSON.stringify(a) ?? "";
+	const sb = JSON.stringify(b) ?? "";
+	return compareStrings(sa, sb) <= 0 ? a : b;
+}
+
+/** Side threads union by id; each thread's messages union by id, ordered by
+ *  `at`. Every choice is content-determined, so the result never depends on
+ *  argument or fold order. */
+function mergeSideChats(aVal: unknown, bVal: unknown): unknown {
+	if (aVal === undefined && bVal === undefined) return undefined;
+	interface SideThreadAcc {
+		id: string;
+		anchor: unknown;
+		createdAt: unknown;
+		messages: Map<string, Record<string, unknown>>;
+	}
+	const threads = new Map<string, SideThreadAcc>();
+	const readMessages = (thread: Record<string, unknown>): Map<string, Record<string, unknown>> => {
+		const out = new Map<string, Record<string, unknown>>();
+		if (!Array.isArray(thread.messages)) return out;
+		for (const item of thread.messages) {
+			if (isPlainObject(item) && typeof item.id === "string") out.set(item.id, item);
+		}
+		return out;
+	};
+	const addSide = (side: unknown) => {
+		if (!Array.isArray(side)) return;
+		for (const raw of side) {
+			if (!isPlainObject(raw) || typeof raw.id !== "string") continue;
+			const existing = threads.get(raw.id);
+			const incoming = readMessages(raw);
+			if (!existing) {
+				threads.set(raw.id, { id: raw.id, anchor: raw.anchor === undefined ? null : raw.anchor, createdAt: raw.createdAt, messages: incoming });
+				continue;
+			}
+			existing.anchor = deterministicPick(existing.anchor, raw.anchor === undefined ? null : raw.anchor);
+			existing.createdAt = deterministicPick(existing.createdAt, raw.createdAt);
+			for (const [id, message] of incoming) {
+				const previous = existing.messages.get(id);
+				existing.messages.set(id, previous === undefined ? message : (deterministicPick(previous, message) as Record<string, unknown>));
+			}
+		}
+	};
+	addSide(aVal);
+	addSide(bVal);
+	if (threads.size === 0) return undefined;
+	return [...threads.values()]
+		.map((thread) => ({
+			id: thread.id,
+			anchor: thread.anchor,
+			createdAt: thread.createdAt,
+			messages: [...thread.messages.values()].sort((x, y) => {
+				const atX = typeof x.at === "string" ? x.at : "";
+				const atY = typeof y.at === "string" ? y.at : "";
+				// Saved in the same instant: the question comes before its answer.
+				return compareStrings(atX, atY) || compareStrings(String(y.role), String(x.role)) || compareStrings(String(x.id), String(y.id));
+			}),
+		}))
+		.sort((x, y) => {
+			const cx = typeof x.createdAt === "string" ? x.createdAt : "";
+			const cy = typeof y.createdAt === "string" ? y.createdAt : "";
+			return compareStrings(cx, cy) || compareStrings(String(x.id), String(y.id));
+		});
+}
+
 function mergeChatTwo(
 	a: SideMeta,
 	b: SideMeta,
@@ -759,6 +827,8 @@ function mergeChatTwo(
 		ctx.aNewer,
 	);
 	if (tree !== undefined) result.tree = tree;
+	const sideChats = mergeSideChats(av.sideChats, bv.sideChats);
+	if (sideChats !== undefined) result.sideChats = sideChats;
 	return { value: result, extras: [] };
 }
 

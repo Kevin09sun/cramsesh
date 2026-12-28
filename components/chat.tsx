@@ -41,6 +41,9 @@ import { SittingProgress } from "@/components/test-prep/sitting-progress";
 import {
 	isProviderKeyRefusal,
 	firstSourceTextParts,
+	firstTeachingStepByNode,
+	sourceTextJumpId,
+	userFacingTextOf,
 	cliContextWindowOf,
 	messageAnchorId,
 	textPartMessageId,
@@ -51,12 +54,13 @@ import {
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
-import { PlanMarginalia, planExists } from "@/components/plan-window";
+import { PLAN_CARD_MIN_W, PlanCard, PlanPill, usePlanCardShrunk, useSessionPlan, type SessionPlan } from "@/components/plan-card";
+import { SideChat } from "@/components/side-chat";
 import { MermaidOverlay, SessionMermaidContext } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, ClipboardListIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, ClipboardListIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import Link from "next/link";
-import type { PlanBlockData } from "@/src/core";
+import type { ApSitting, PlanBlockData } from "@/src/core";
 import { LastAnswerLine } from "@/components/ap/last-answer-line";
 import { QuestionDock, teaserText } from "@/components/question-dock";
 import { ScratchPad, ScratchPageNotice, ScratchHostContext, useScratchPad, useTouchDevice, useTyping } from "@/components/scratch-pad";
@@ -108,19 +112,16 @@ import { currentUserThinkingOpen, setAllUserThinkingOpen } from "@/components/th
  */
 const COLUMN = "mx-auto w-full max-w-none px-6";
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
-// The DOCK container's fixed width (46rem) and the plan marginalia's
-// geometry (owner, plan-placement round): the bare diagram sits in the
-// dock band's RIGHT flank — MARGIN_GAP from the DOCK container's edge and
-// the same from the column's right edge. The box width is pure CSS, so
-// the diagram shrinks CONTINUOUSLY with the flank; MARGIN_MIN_W is only
-// the fade floor (owner, resize round) — below it the marginalia fades
-// out over the normal transition instead of popping away, and it stays
-// mounted while the question owns the band so widening fades it back.
+// The DOCK container's fixed width (46rem) and the gap the plan card keeps
+// from it: beside the dock the card fills the room up to the pane's edge.
 const DOCK_W = 46 * 16;
 const MARGIN_GAP = 16;
-const MARGIN_MIN_W = 220;
 // The dock overlay's gradient band (h-24) — part of the reserved tail.
 const GRADIENT_H = 96;
+// The plan card's least height beside the dock, and the clear space under the
+// lesson that fits it.
+const PLAN_CARD_H = 232;
+const PLAN_TAIL = PLAN_CARD_H + 32;
 // Fold thresholds (owner, scroll round 1, tuned round 3): pixel distance
 // from the bottom — position, not velocity. Leave the bottom → the box
 // folds (visual only); reach it again → it re-opens. 96 (was 64, owner
@@ -230,7 +231,7 @@ export function SessionHomeDoor({
 		return (
 			<Link href={`/tests/${testId}`} data-testid="test-readiness-link" className={className}>
 				<ClipboardListIcon className="size-3.5 text-primary" aria-hidden />
-				Readiness
+				<span className="max-sm:sr-only">Readiness</span>
 			</Link>
 		);
 	}
@@ -238,7 +239,7 @@ export function SessionHomeDoor({
 		return (
 			<Link href={`/ap/${apCourseId}`} data-testid="ap-course-link" className={className}>
 				<ClipboardListIcon className="size-3.5 text-primary" aria-hidden />
-				Course page
+				<span className="max-sm:sr-only">Course page</span>
 			</Link>
 		);
 	}
@@ -303,6 +304,7 @@ export function Chat({
 	kind = "teach",
 	testId,
 	apCourseId,
+	apSitting,
 }: {
 	chatId: string;
 	title: string;
@@ -320,6 +322,8 @@ export function Chat({
 	testId?: string;
 	/** The linked course (ap only) — the course-page link target. */
 	apCourseId?: string;
+	/** AP practice sittings: what this one asks about. */
+	apSitting?: ApSitting;
 	initialPrompt?: string;
 	/** The session's counted study time on load (issue #16) — the header
 	 *  clock's starting total; the clock takes over from there. */
@@ -1068,13 +1072,11 @@ export function Chat({
 	}, []);
 
 	// The live plan popup (wave 4): opened by any transcript plan block, the
-	// top-bar plan chip, and the dock band's marginalia.
+	// top-bar plan chip, and the plan card.
 	const [planOpen, setPlanOpen] = useState(false);
-	// Real plan presence — gates the marginalia's clickable flank. A JSX
-	// element is always truthy; gating on the node alone mounted a phantom
-	// (invisible, clickable) button in the bottom-right whenever a question
-	// was pending with no plan yet (owner report, UI round 2026-10-01).
-	const hasPlan = useMemo(() => planExists(messages), [messages]);
+	const [sideOpen, setSideOpen] = useState(false);
+	// A message still being written is not saved yet, so it can't be asked about.
+	const sideAnchorId = useMemo(() => (busy ? undefined : nativeMessages.findLast((m) => m.role === "assistant" && !m.id.startsWith("c_") && userFacingTextOf(m.content).join("").trim() !== "")?.id), [busy, nativeMessages]);
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -1102,9 +1104,20 @@ export function Chat({
 	planOpenRef.current = planOpen;
 	const setupOpenRef = useRef(setupOpen);
 	setupOpenRef.current = setupOpen;
-	// The session's live plan (drives the top-bar chip; the marginalia
-	// derives its own from the same transcript).
+	// The session's live plan (drives the top-bar chip) and what the plan card
+	// shows: the same map, or a practice session's topics.
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+	const sessionPlan = useSessionPlan({ messages, chatId, testId: kind === "testprep" ? testId : undefined, apCourseId: kind === "ap" ? apCourseId : undefined, apSitting });
+	const planTeachingSteps = useMemo(() => (planOpen ? firstTeachingStepByNode(messages) : null), [planOpen, messages]);
+	const planNodeLink = (nodeId: string) => {
+		const step = planTeachingSteps?.get(nodeId);
+		return step && `#${encodeURIComponent(messageAnchorId(step))}`;
+	};
+	const followPlanNode = (href: string) => {
+		setPlanOpen(false);
+		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
+		else window.location.hash = href;
+	};
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1536,7 +1549,7 @@ export function Chat({
 								setTitleDraft(titleText);
 								setRenaming(true);
 							}}
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
+							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight max-sm:text-lg transition-colors hover:bg-accent"
 						>
 							{titleText}
 							</button>
@@ -1551,12 +1564,29 @@ export function Chat({
 						<SessionClock chatId={chatId} initialMs={initialTimeMs} startRef={clockStartRef} />
 						{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
-					    at every width; the marginalia is the wide-screen glance view. */}
+					    at every width; the plan card is the glance view. */}
+					<Hint label="Ask without leaving the lesson" side="bottom">
+						<button
+							type="button"
+							data-testid="side-chat-chip"
+							aria-label="Ask a side question"
+							aria-expanded={sideOpen}
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								setSideOpen((held) => !held);
+							}}
+							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+						>
+							<MessageCircleQuestionIcon className="size-3.5 text-primary" aria-hidden />
+							Ask
+						</button>
+					</Hint>
 					{planTree && (
 						<Hint label="Open the full plan" side="bottom">
 <button
 							type="button"
 							data-testid="plan-chip"
+							aria-label="Open the full plan"
 							onClick={(e) => {
 								blurAfterPointerClick(e);
 								setPlanOpen(true);
@@ -1564,7 +1594,7 @@ export function Chat({
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
 						>
 							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-							Plan
+							<span className="max-sm:hidden">Plan</span>
 						</button>
 </Hint>
 					)}
@@ -1590,7 +1620,7 @@ export function Chat({
 							data-testid="phase-chip"
 							data-phase="practice"
 							aria-hidden="true"
-							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-sm font-medium text-muted-foreground"
+							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-sm font-medium text-muted-foreground max-sm:hidden"
 						>
 							<DumbbellIcon className="size-3" />
 							Practice
@@ -1783,9 +1813,9 @@ export function Chat({
 												switch (part.type) {
 													case "text": {
 														const sourceId = textPartMessageId(part.id);
-														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
+														const jumpId = sourceTextJumpId(part, sourceTextParts);
 														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+															<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 																<MessageResponse>{part.text}</MessageResponse>
 															</div>
 														);
@@ -1912,7 +1942,7 @@ export function Chat({
 					answerHeld={pending !== null && heldAnswer?.key === pending.key}
 					lastAnswer={lastAnswer}
 					onModelChange={setSelectedModel}
-					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
+					plan={sessionPlan}
 					onOpenPlan={() => setPlanOpen(true)}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
@@ -1995,6 +2025,7 @@ export function Chat({
 				</Conversation>
 				<div ref={setScratchSlot} className="contents" />
 				</div>
+				<SideChat chatId={chatId} areaRef={sessionFindScopeRef} open={sideOpen} onOpenChange={setSideOpen} anchorId={sideAnchorId} questionOpen={pending !== null || activeProblem !== null} />
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
@@ -2010,7 +2041,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} nodeLink={wholeTranscript ? planNodeLink : undefined} onFollowNode={followPlanNode} />}
 				<AbortTurnDialog mode={abortAsk} onClose={() => setAbortAsk(null)} onConfirm={confirmAbort} busy={busy} />
 				</div>
 			</div>
@@ -2229,10 +2260,9 @@ function DockOverlay({
 	/** Reports the dock's settled height (block + gradient) — ChatView's
 	 *  dockReserve state feeds the transcript's spacer from it. */
 	onReserve: (h: number) => void;
-	/** The plan marginalia's content (the bare diagram) — rendered only
-	 *  while a question owns the band. Null until a plan exists. */
-	plan?: React.ReactNode;
-	/** Opens the full-DAG popup (the marginalia + chip share it). */
+	/** What the plan card shows. Null until a plan exists. */
+	plan: SessionPlan | null;
+	/** Opens the full-DAG popup (the plan card + chip share it). */
 	onOpenPlan: () => void;
 	/** The dictation strip (STT wave): rendered in the stats bar's middle
 	 *  slot — the mic button + live meter (components/dictation.tsx). */
@@ -2331,16 +2361,17 @@ function DockOverlay({
 			? `practice:${practice.toolCallId}`
 			: "chat";
 
-	// The plan marginalia's flank width (owner, plan-placement round): from
-	// the DOCK container's right edge to the block's right edge — the bare
-	// diagram's canvas. Tracked LIVE by a ResizeObserver on the block
-	// (owner, resize round): every geometry change — window resize, sidebar
-	// toggle, scrollbar appearance, the box's own rewrap — reports the real
-	// width instantly, so the fade floor never lags behind reality (the old
-	// render-time measurement went stale during drag-resizes and the mount
-	// decision popped late).
+	// The room beside the dock, for the plan card: from the DOCK container's
+	// right edge to the block's. Tracked live by a ResizeObserver on the block
+	// (window resize, sidebar toggle, scrollbar), so the card moves the moment
+	// the room changes.
 	const [flankW, setFlankW] = useState(0);
 	const flankWRef = useRef(0);
+	const roomyPlan = flankW >= PLAN_CARD_MIN_W;
+	const [planShrunk, setPlanShrunk] = usePlanCardShrunk(roomyPlan);
+	const planTail = plan && roomyPlan && !planShrunk ? PLAN_TAIL : 0;
+	const planTailRef = useRef(planTail);
+	planTailRef.current = planTail;
 	// Part A of the same round (the resize mute): any block size change
 	// stamps this — the fold machine ignores scroll events for a beat after,
 	// because a resize/rewrap re-clamps scrollTop and emits PHANTOM scroll
@@ -2379,7 +2410,7 @@ function DockOverlay({
 	const modeRef = useRef(mode);
 	modeRef.current = mode;
 	const offer = useCallback((blockH: number) => {
-		const next = blockH + GRADIENT_H;
+		const next = Math.max(blockH + GRADIENT_H, planTailRef.current);
 		const newQuestion = reserveModeRef.current !== modeRef.current && expandedRef.current;
 		if (next <= reserveRef.current + 0.5 && pendingRef.current && !newQuestion) return;
 		reserveModeRef.current = modeRef.current;
@@ -2389,6 +2420,9 @@ function DockOverlay({
 		reserveRef.current = next;
 		onReserve(next);
 	}, [onReserve]);
+	useIsoLayoutEffect(() => {
+		if (blockRef.current) offer(blockRef.current.getBoundingClientRect().height);
+	}, [planTail, offer]);
 
 	// ── Scratch paper (phones and tablets) ──
 	const touch = useTouchDevice();
@@ -2816,33 +2850,24 @@ function DockOverlay({
 					    context still reaches it — DockOverlay is a Conversation
 					    child. */}
 					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" />
+					{plan && !roomyPlan && !scratchShown && (
+						<div className="absolute bottom-full right-4 mb-2">
+							{planShrunk
+								? <PlanPill plan={plan} onOpen={() => setPlanShrunk(false)} />
+								: <PlanCard plan={plan} onOpenPlan={onOpenPlan} onShrink={() => setPlanShrunk(true)} className="h-64 w-64" />}
+						</div>
+					)}
 				</div>
-				{/* The plan marginalia (owner, plan-placement round): the bare
-				    diagram in the band's right flank — boundaless, meet-fitted, part
-				    of the lesson's page rather than a floating widget. Mounted only
-				    while a question owns the band (its reserved height is the canvas);
-				    folding the dock fades + blurs it out of existence, so reading
-				    the transcript in full wipes the margin clean. Click → popup.
-				    Width (owner, resize round): the box shrinks continuously with
-				    the flank; below MARGIN_MIN_W it FADES (never pops away — no
-				    mid-question unmount), and widening past the floor fades it
-				    back in. */}
-				{pending && plan && (
-					<Hint label="Open the full plan" side="bottom">
-<button
-						type="button"
-						data-testid="plan-marginalia"
-						onClick={onOpenPlan}
-						style={{ left: `calc(50% + ${DOCK_W / 2 + MARGIN_GAP}px)` }}
-						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
-							expanded && flankW >= MARGIN_MIN_W
-								? "pointer-events-auto opacity-100 blur-0"
-								: "pointer-events-none opacity-0 blur-md"
-						}`}
-					>
-						{plan}
-					</button>
-</Hint>
+				{/* The plan card: beside the dock, within the space kept clear
+				    under the lesson, so at rest it covers none of it. Without
+				    that room it sits above the dock instead (and starts as a pill).
+				    The scratch page needs that spot on a phone. */}
+				{plan && roomyPlan && (
+					<div className="pointer-events-none absolute bottom-5 right-4 flex flex-col items-end justify-end" style={{ height: `max(${PLAN_CARD_H}px, calc(100% + ${GRADIENT_H - 32}px))`, left: `calc(50% + ${DOCK_W / 2 + MARGIN_GAP}px)` }}>
+						{planShrunk
+							? <PlanPill plan={plan} onOpen={() => setPlanShrunk(false)} />
+							: <PlanCard plan={plan} onOpenPlan={onOpenPlan} onShrink={() => setPlanShrunk(true)} className={`${plan.kind === "map" ? "" : "h-80"} max-h-full w-full max-w-80`} style={plan.kind === "map" ? { height: PLAN_CARD_H } : undefined} />}
+					</div>
 				)}
 			</div>
 		</div>

@@ -21,6 +21,8 @@ The launcher removes credentials injected **only by Cramsesh's key store**. Orig
 
 Each child runs without a shell in an empty temporary working directory. Cramsesh disables built-in tools, hooks, slash commands, CLI session persistence, and permission prompts, and exposes its own declared tools through a token-protected loopback MCP bridge. Streamed tool intent is insufficient: execution requires an authenticated MCP request whose unique identity, name, and arguments match the stream. There is no stdout-only fallback.
 
+Cramsesh starts its Claude Code sessions in the `default` permission mode, overriding your own `permissions.defaultMode` for those sessions only. Explicit permission rules and managed policies still apply.
+
 These are integration boundaries, **not an OS sandbox or a provider-policy certification**. User settings/authentication remain available. Managed settings still take precedence where the CLI defines them. Bounded CLI stderr is logged when the process closes, so server logs can contain CLI diagnostics.
 
 ### Instruction loading

@@ -116,7 +116,8 @@ export interface LhMarkerMessage {
 		| "practice-thinking"
 		| "practice-next"
 		| "problem-dismissed"
-		| "compaction";
+		| "compaction"
+		| "side-question";
 	/** The model-facing text ("" for plan blocks — UI-only). */
 	content: string;
 	display: boolean;
@@ -901,6 +902,20 @@ function isDismissedResult(m: LhMessage): boolean {
 	return details?.dismissed === true;
 }
 
+/** Neutral record markers that never break a trailing tool-result batch:
+ *  side-question delivery entries, compaction dividers, and UI-only plan
+ *  blocks. */
+export function isNeutralTailMarker(message: unknown): boolean {
+	const marker = message as { role?: unknown; customType?: unknown } | undefined;
+	return marker?.role === "custom" && (marker.customType === "side-question" || marker.customType === "compaction" || marker.customType === "plan-block");
+}
+
+function tailIgnoringNeutralMarkers<T>(messages: readonly T[]): readonly T[] {
+	let end = messages.length;
+	while (end > 0 && isNeutralTailMarker(messages[end - 1])) end--;
+	return end === messages.length ? messages : messages.slice(0, end);
+}
+
 /** The dismissal pause (owner design 2026-10-03, "A2"): the record ends
  *  in user dismissal — the session waits for the USER. While paused,
  *  nothing auto-wakes: the continuation fold demands nothing (below) and
@@ -908,7 +923,8 @@ function isDismissedResult(m: LhMessage): boolean {
  *  next send. Derived from the tail — no latch to persist or clear; any
  *  user message flips it off by changing the record. */
 export function endsInDismissal(messages: readonly LhMessage[]): boolean {
-	const last = messages[messages.length - 1];
+	const tail = tailIgnoringNeutralMarkers(messages);
+	const last = tail[tail.length - 1];
 	return last !== undefined && isDismissedResult(last);
 }
 
@@ -916,7 +932,8 @@ export function endsInDismissal(messages: readonly LhMessage[]): boolean {
  * automatic restart if only the write-ahead error results survived. No new
  * stored latch: explicit input or replacement output changes this tail. */
 export function endsInQuestionRecovery(messages: readonly LhMessage[]): boolean {
-	const last = messages[messages.length - 1];
+	const tail = tailIgnoringNeutralMarkers(messages);
+	const last = tail[tail.length - 1];
 	return last?.role === "toolResult" && last.isError &&
 		(last.details as { questionRecovery?: unknown } | null)?.questionRecovery === true;
 }
@@ -931,7 +948,7 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "custom") {
 		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
 		if (["practice-thinking", "practice-next"].includes(message.customType)) return "learner";
-		return ["graph-context", "plan-block", "problem-dismissed", "compaction"].includes(message.customType) ? "neutral" : "unrecognizable";
+		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question"].includes(message.customType) ? "neutral" : "unrecognizable";
 	}
 	if (message.role === "toolResult") {
 		if (message.isError && (message.details as { questionRecovery?: unknown } | null)?.questionRecovery === true) {
@@ -976,15 +993,16 @@ export function reconstructRequestCause(messages: readonly LhMessage[]): Reconst
 }
 
 export function needsContinuation(messages: readonly LhMessage[]): boolean {
-	const last = messages[messages.length - 1];
+	const tail = tailIgnoringNeutralMarkers(messages);
+	const last = tail[tail.length - 1];
 	if (!last || (last as { role?: string }).role !== "toolResult") return false;
 	// The trailing results batch (contiguous by construction — the agent
 	// appends its batch; the question gate keeps a quiz call and its
 	// learner answer adjacent).
-	let start = messages.length - 1;
+	let start = tail.length - 1;
 	while (
 		start > 0 &&
-		(messages[start - 1] as { role?: string } | undefined)?.role === "toolResult"
+		(tail[start - 1] as { role?: string } | undefined)?.role === "toolResult"
 	) {
 		start--;
 	}
@@ -995,14 +1013,14 @@ export function needsContinuation(messages: readonly LhMessage[]): boolean {
 	// answer = the reaction is owed. One law with the pump's pause
 	// (endsInDismissal reads the same last result), so continuation,
 	// delivery-holding, and the pause can never disagree.
-	if (isDismissedResult(messages[messages.length - 1]!) || endsInQuestionRecovery(messages)) {
+	if (isDismissedResult(tail[tail.length - 1]!) || endsInQuestionRecovery(tail)) {
 		return false;
 	}
-	const owner = messages[start - 1];
+	const owner = tail[start - 1];
 	if (!owner || (owner as { role?: string }).role !== "assistant") return false;
 	const content = (owner as { content?: unknown }).content;
 	if (!Array.isArray(content)) return false;
-	const results = messages.slice(start) as ToolResultMessage[];
+	const results = tail.slice(start) as ToolResultMessage[];
 	// PRACTICE (owner design, 2026-10-04): a batch acking a problem POSE
 	// owes nothing — terminate:true ended that turn DELIBERATELY (the
 	// learner's next thinking submission is the next turn), and unlike a

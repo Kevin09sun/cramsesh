@@ -34,7 +34,7 @@ after(() => {
 const promptText = (relative: string) =>
 	readFileSync(new URL(`../src/agent/prompts/${relative}`, import.meta.url), "utf8").trim();
 
-const AP_SHARED = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-web.md", "36-browse.md", "40-formatting.md"];
+const AP_SHARED = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-side-conversations.md", "35-web.md", "36-browse.md", "40-formatting.md"];
 
 describe("ap prompt composition", () => {
 	it("composes the doctrine and the formatting appendix — never the teaching base or question mechanics", () => {
@@ -150,7 +150,7 @@ describe("ap prompt composition", () => {
 		assert.doesNotMatch(prompt, /`ap_mcq`|`ap_frq`|`ap_frq_gen`/, "the tools it replaced are gone");
 	});
 
-	it("lists own fragments first, then exactly the six allowlisted shared files", () => {
+	it("lists own fragments first, then exactly the seven allowlisted shared files", () => {
 		assert.deepEqual(
 			listSourceSegments("ap").map((segment) => segment.path),
 			[

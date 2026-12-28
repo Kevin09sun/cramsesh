@@ -17,7 +17,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	// render (core/client-record.ts). turnInFlight lets a returning client
 	// re-attach to a running turn; coverage is the chat view's ring meter.
 	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
-	const { imageSnapshots: _imageSnapshots, messages, ...record } = chat;
+	// Side questions have their own endpoint too.
+	const { imageSnapshots: _imageSnapshots, sideChats: _sideChats, messages, ...record } = chat;
 	// ?messages=none: the widgets that need one field (coverage, settings,
 	// usage) don't download the transcript for it.
 	const withMessages = new URL(req.url).searchParams.get("messages") !== "none";
