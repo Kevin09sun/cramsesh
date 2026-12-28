@@ -34,6 +34,8 @@ Your plan stays in the bottom-right corner: the idea you are on, how far along y
 
 Stuck on something small? Choose **Ask** at the top, or select any text and choose **Ask about this**. A small chat opens beside the session, so your place and any open question stay as they are. It explains, but it won't give away the answer to a question you haven't answered yet. Your tutor sees what you asked with its next reply, and the questions are saved with the session.
 
+Need a calculator? Choose **Calculator** at the top of any session, or press Alt+C. The **TI-84** tab looks and works like a TI-84 Plus CE, including graphs, tables, statistics, matrices, finance and programs, and needs no internet. **Desmos Graphing** and **Desmos Scientific** are Desmos's own calculators in the version College Board tests use; they need the internet. On a computer the window floats and you can drag it anywhere; on a phone it fills the screen with the problem on one line above it, and **Hide** goes back. The TI-84 keeps your work on that device. The tutor doesn't see the calculator.
+
 Use the thinking fields to explain your reasoning, uncertainty, or reaction—not only your selected answer. You can type or dictate. Your confidence is self-reported, not an independent assessment.
 
 Choose **Practice** for problems rather than a lesson. Start from selected graph material or describe material directly. Submit your thinking as you work; the model's committed solution is revealed when the problem concludes. Use **Next problem** when ready to continue.

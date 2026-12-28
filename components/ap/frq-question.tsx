@@ -16,6 +16,7 @@ import {
 	UploadRefused,
 } from "@/components/attach-files-button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
+import { CalculatorButton } from "@/components/calculator/calculator-provider";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { PathInput } from "@/components/path-input";
 import { ScratchHostContext, ScratchSlot } from "@/components/scratch-pad";
@@ -640,6 +641,7 @@ function FrqSheet({
 						<div className="text-xs font-medium text-muted-foreground">{header}</div>
 						<div className="truncate text-sm font-medium">{title}</div>
 					</div>
+					<CalculatorButton />
 					<Button type="button" variant="outline" size="sm" onClick={() => setStage(false)}>
 						Close
 					</Button>

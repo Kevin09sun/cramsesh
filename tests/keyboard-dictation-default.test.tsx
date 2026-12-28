@@ -10,8 +10,8 @@ import {
 /**
  * Dictation claims Alt+M's default action (owner follow-up): Option+M on
  * macOS reports `key: "µ"` and would otherwise type that character, and a
- * browser could act on the chord. The dispatcher now calls preventDefault
- * for toggle-dictation ONLY — every other action keeps its default.
+ * browser could act on the chord. The calculator's Alt+C does the same for
+ * "ç". Every other action keeps its default.
  */
 
 const { window, document } = parseHTML("<html><body></body></html>");
@@ -65,6 +65,18 @@ describe("toggle-dictation claims Alt+M's default action", () => {
 		const { event, seen } = dispatchAndCollect({ key: "µ", code: "KeyM", altKey: true });
 		assert.equal(event.defaultPrevented, true, "Option+M must not type µ into the field");
 		assert.deepEqual(seen, [kbdEventForAction("toggle-dictation")]);
+	});
+
+	it("Alt+C, and macOS Option+C reporting \"ç\", open the calculator without typing", () => {
+		for (const key of ["c", "ç"]) {
+			let heard = 0;
+			const listen = () => { heard++; };
+			window.addEventListener(kbdEventForAction("toggle-calculator"), listen);
+			const event = keydown({ key, code: "KeyC", altKey: true });
+			dispatchRegistryAction(event, handlers);
+			window.removeEventListener(kbdEventForAction("toggle-calculator"), listen);
+			assert.deepEqual([heard, event.defaultPrevented], [1, true]);
+		}
 	});
 
 	it("the claim is scoped: another registry action keeps its default", () => {
