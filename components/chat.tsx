@@ -231,7 +231,7 @@ export function SessionHomeDoor({
 		return (
 			<Link href={`/tests/${testId}`} data-testid="test-readiness-link" className={className}>
 				<ClipboardListIcon className="size-3.5 text-primary" aria-hidden />
-				Readiness
+				<span className="max-sm:sr-only">Readiness</span>
 			</Link>
 		);
 	}
@@ -239,7 +239,7 @@ export function SessionHomeDoor({
 		return (
 			<Link href={`/ap/${apCourseId}`} data-testid="ap-course-link" className={className}>
 				<ClipboardListIcon className="size-3.5 text-primary" aria-hidden />
-				Course page
+				<span className="max-sm:sr-only">Course page</span>
 			</Link>
 		);
 	}
@@ -1549,7 +1549,7 @@ export function Chat({
 								setTitleDraft(titleText);
 								setRenaming(true);
 							}}
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
+							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight max-sm:text-lg transition-colors hover:bg-accent"
 						>
 							{titleText}
 							</button>
@@ -1620,7 +1620,7 @@ export function Chat({
 							data-testid="phase-chip"
 							data-phase="practice"
 							aria-hidden="true"
-							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-sm font-medium text-muted-foreground"
+							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-sm font-medium text-muted-foreground max-sm:hidden"
 						>
 							<DumbbellIcon className="size-3" />
 							Practice
