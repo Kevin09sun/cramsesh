@@ -129,9 +129,9 @@ export function BrowserPanel() {
 	return <aside
 		data-testid="browser-panel"
 		aria-label="Browser"
-		className="fixed inset-0 z-40 flex flex-col border-border bg-background md:static md:inset-auto md:z-auto md:h-dvh md:w-[min(46vw,720px)] md:min-w-[360px] md:shrink-0 md:border-l"
+		className="lh-docked-panel fixed inset-0 z-40 flex flex-col border-border bg-background md:static md:inset-auto md:z-auto md:h-dvh md:w-[min(46vw,720px)] md:min-w-[360px] md:shrink-0 md:border-l"
 	>
-		<header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+		<header className="lh-drag lh-wco-gutter flex h-15 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
 			<span className="flex items-center gap-1.5 text-xs text-muted-foreground">
 				<GlobeIcon className="size-3" /> Browser
 			</span>

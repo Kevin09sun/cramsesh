@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { FilePickerBusy, FOLDER_NEEDS_COMPUTER, FolderNeedsComputer, PICKER_BUSY_NOTICE, requestNativePaths } from "@/components/attach-files-button";
-import { SidebarToggle } from "@/components/sidebar";
+import { TopBar } from "@/components/top-bar";
 import { SessionStarter } from "@/components/start-session";
 import { StudySessionList } from "@/components/study-session-list";
 import { CoverageLine } from "@/components/test-prep/coverage-line";
@@ -620,7 +620,7 @@ export function ReadinessView({
 									{section.solid}/{section.total}
 								</span>
 							</button>
-							<div className="mt-2 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+							<div className="mt-2 h-2 overflow-hidden rounded-full bg-border" aria-hidden="true">
 								<div
 									className="h-full rounded-full bg-green-500 transition-[width]"
 									style={{ width: `${sectionPercent}%` }}
@@ -705,15 +705,14 @@ export function ReadinessPage({ test, sessions }: { test: TestRecord; sessions: 
 	const router = useRouter();
 	return (
 		<div className="relative flex h-dvh flex-col">
-			<header className="flex h-15 shrink-0 items-center gap-2 border-b border-border px-3">
-				<SidebarToggle />
+			<TopBar>
 				<Link
 					href="/tests"
 					className="text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					Tests
 				</Link>
-			</header>
+			</TopBar>
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-3xl px-6 py-8">
 					<ReadinessView

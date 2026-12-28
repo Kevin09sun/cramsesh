@@ -75,6 +75,7 @@ import { useActivity } from "@/components/activity-dock";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { MenuShell } from "@/components/menu-shell.tsx";
 import { DeleteNodeDialog } from "@/components/delete-node-dialog.tsx";
+import { MapLoadFailed } from "@/components/map-load-failed.tsx";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { Hint } from "@/components/ui/hint";
 import {
@@ -941,6 +942,24 @@ export function GraphChromeRow({
 	);
 }
 
+/** The empty graph keeps the first action clear without zero-valued statistics.
+ *  Left-aligned like a page head, not a centred stock empty state. */
+export function EmptyGraph() {
+	return (
+		<div className="flex h-full w-full items-start px-8 pt-20">
+			<div className="max-w-md">
+				<h1 className="font-title text-2xl text-foreground">Knowledge graph</h1>
+				<p className="mt-3 max-w-sm text-base text-muted-foreground">
+					Start a session to begin learning.
+				</p>
+				<p className="mt-1 max-w-sm text-sm text-muted-foreground">
+					Attach your material with the paperclip, or drag and drop it here.
+				</p>
+			</div>
+		</div>
+	);
+}
+
 export function GraphView({
 	chainSelectOpen = false,
 	practiceSelection,
@@ -1066,14 +1085,23 @@ export function GraphView({
 	useEffect(() => {
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
+	const [loadFailed, setLoadFailed] = useState(false);
 	useEffect(() => {
 		let cancelled = false;
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then((data) => {
-				if (!cancelled) setSnapshot(data);
+			.then((res) => {
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				return res.json() as Promise<GraphSnapshot>;
 			})
-			.catch((err) => console.error("[graph] fetch failed:", err));
+			.then((data) => {
+				if (cancelled) return;
+				setSnapshot(data);
+				setLoadFailed(false);
+			})
+			.catch((err) => {
+				console.error("[graph] fetch failed:", err);
+				if (!cancelled) setLoadFailed(true);
+			});
 		return () => {
 			cancelled = true;
 		};
@@ -1485,20 +1513,12 @@ export function GraphView({
 
 	return (
 		<div className="relative h-full w-full">
-			{isEmpty ? (
-				// The empty graph keeps the first action clear without zero-valued statistics.
-				// Left-aligned like a page head, not a centred stock empty state.
-				<div className="flex h-full w-full items-start px-8 pt-20">
-					<div className="max-w-md">
-						<h1 className="font-title text-2xl text-foreground">Knowledge graph</h1>
-						<p className="mt-3 max-w-sm text-base text-muted-foreground">
-							Start a session to begin learning.
-						</p>
-						<p className="mt-1 max-w-sm text-sm text-muted-foreground">
-							Attach your material with the paperclip, or drag and drop it here.
-						</p>
-					</div>
-				</div>
+			{/* Nothing while the map loads: "Start a session" is only for a
+			    learner who has none. */}
+			{snapshot === null ? (
+				loadFailed && <MapLoadFailed onRetry={() => setRefreshTick((tick) => tick + 1)} />
+			) : isEmpty ? (
+				<EmptyGraph />
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
@@ -1695,7 +1715,8 @@ export function GraphView({
 			    covers. (DeleteNodeDialog is body-portaled — DOM-irrelevant
 			    here.) */}
 			<ChainTableOverlay
-				open={chainsOpen}
+				// Not while the map loads: it would claim "0 chains".
+				open={chainsOpen && (snapshot !== null || loadFailed)}
 				nodes={snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}

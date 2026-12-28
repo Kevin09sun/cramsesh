@@ -651,6 +651,12 @@ body {
 .lh-electron[data-lh-platform="darwin"] .lh-closed-toggle {
 	margin-left: calc(92px / var(--lh-zoom));
 }
+/* The browser panel fills a narrow window, lights included. */
+@media (width < 48rem) {
+	.lh-electron[data-lh-platform="darwin"] .lh-docked-panel > header {
+		padding-left: calc(92px / var(--lh-zoom));
+	}
+}
 
 /* Windows/Linux Window Controls Overlay: Chromium publishes the usable
    titlebar rectangle in CSS coordinates (including resize/zoom changes).
@@ -667,6 +673,27 @@ body {
 .lh-electron .lh-wco-floating {
 	right: calc(0.5rem + var(--lh-wco-right, 0px));
 	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px)));
+}
+/* With the browser panel docked on the right, the window buttons sit over
+   the panel, so the page beside it has nothing to clear. */
+@media (min-width: 48rem) {
+	.lh-electron :has(+ .lh-docked-panel) {
+		--lh-wco-right: 0px;
+	}
+}
+
+/* Surfaces that open OVER a drag band. Electron ignores stacking: a band
+   underneath still swallows the clicks, so a pop-up's own area is carved
+   out, and the page's bands let go while the drawer covers them. */
+.lh-electron :is([role="dialog"], [role="menu"], [data-lh-menu]) {
+	-webkit-app-region: no-drag;
+}
+/* A window so narrow that the drawer reaches the window buttons. */
+.lh-electron .lh-drawer .lh-lights-gutter {
+	padding-right: max(1rem, calc(18rem - 100vw + var(--lh-wco-right, 0px) + 0.5rem));
+}
+.lh-electron .lh-drawer[data-open] ~ * .lh-drag {
+	-webkit-app-region: no-drag;
 }
 
 /* Card enter (owner round, 2026-10-05): the transcript cards' one-shot

@@ -16,7 +16,7 @@ export function SittingProgressPill({ done, total }: { done: number; total: numb
 			className="flex shrink-0 select-none items-center gap-1.5 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
 		>
 			<span
-				className="h-1.5 w-14 overflow-hidden rounded-full bg-muted"
+				className="h-1.5 w-14 @max-sm/bar:sr-only overflow-hidden rounded-full bg-border"
 				role="progressbar"
 				aria-label="Questions answered this session"
 				aria-valuemin={0}

@@ -187,7 +187,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 			{...backdropDismiss}
 		>
 			<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-lg border bg-card p-5 shadow-sm"
+				className="mx-4 max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-lg border bg-card p-5 shadow-sm"
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="mb-4 flex items-baseline justify-between">

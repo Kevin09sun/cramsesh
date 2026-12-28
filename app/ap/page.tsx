@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { SidebarToggle } from "@/components/sidebar";
+import { TopBar } from "@/components/top-bar";
 import { NewCourseLink } from "@/components/study-session-list";
 import { readinessPercent } from "@/src/core";
 import { stores } from "@/src/server";
@@ -24,13 +24,12 @@ export default function ApCoursesPage() {
 
 	return (
 		<div className="relative flex h-dvh flex-col">
-			<header className="flex h-15 shrink-0 items-center gap-2 border-b border-border px-3">
-				<SidebarToggle />
+			<TopBar>
 				<h1 className="font-title text-xl tracking-tight">AP</h1>
 				<div className="ml-auto">
 					<NewCourseLink />
 				</div>
-			</header>
+			</TopBar>
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-3xl px-6 py-8">
 					{courses.length === 0 ? (
@@ -83,7 +82,7 @@ export default function ApCoursesPage() {
 												</div>
 												{setUp && (
 													<div
-														className="mt-3 h-2 overflow-hidden rounded-full bg-muted"
+														className="mt-3 h-2 overflow-hidden rounded-full bg-border"
 														aria-hidden="true"
 													>
 														<div

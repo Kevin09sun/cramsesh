@@ -19,6 +19,8 @@ const TABS = [["ti84", "TI-84"], ["graphing", "Desmos Graphing"], ["scientific",
 type TabId = (typeof TABS)[number][0];
 interface Place { tab: TabId; x: number | null; y: number; w: number; h: number }
 const FRESH: Place = { tab: "ti84", x: null, y: 56, w: 680, h: 540 };
+/** Never under the desktop app's window buttons, wherever it is dragged. */
+const topAt = (y: number) => `max(${y}px, env(titlebar-area-height, 0px))`;
 const HANDSET = { w: 336, h: 660 }, SMALLEST = { w: 340, h: 360 }, GAP = 8;
 
 function readPlace(): Place {
@@ -154,7 +156,7 @@ export default function CalculatorWindow({ open, onClose, problem }: { open: boo
 			data-testid="calculator-window"
 			tabIndex={-1}
 			hidden={!open}
-			style={full ? undefined : { left: x, top: y, width: w, height: h }}
+			style={full ? undefined : { left: x, top: topAt(y), width: w, height: h, maxHeight: `calc(100dvh - env(titlebar-area-height, 0px) - ${2 * GAP}px)` }}
 			className={cn(
 				"lh-calculator lh-no-print lh-no-drag fixed z-[55] flex flex-col overflow-hidden bg-card text-card-foreground outline-none [&[hidden]]:hidden",
 				full ? "inset-0" : "rounded-xl border border-border shadow-2xl",
@@ -162,9 +164,10 @@ export default function CalculatorWindow({ open, onClose, problem }: { open: boo
 		>
 			<div
 				data-testid="calculator-bar"
-				className={cn("flex shrink-0 items-center border-b border-border", full ? "flex-wrap gap-x-3 gap-y-1.5 px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1" : "cursor-grab touch-none gap-1 p-1 active:cursor-grabbing")}
-				onPointerDown={(e) => grab(e, [x, y])}
-				onPointerMove={(e) => pull(e, (a, b) => [Math.max(GAP, Math.min(a, vw - w - GAP)), Math.max(GAP, Math.min(b, vh - h - GAP))], (el, a, b) => { el.style.left = `${a}px`; el.style.top = `${b}px`; })}
+				className={cn("flex shrink-0 items-center border-b border-border", full ? "lh-lights-gutter lh-wco-gutter flex-wrap gap-x-3 gap-y-1.5 px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1" : "cursor-grab touch-none gap-1 p-1 active:cursor-grabbing")}
+				// From where it is shown: the window buttons may hold it lower than `y`.
+				onPointerDown={(e) => grab(e, [x, panel.current?.offsetTop ?? y])}
+				onPointerMove={(e) => pull(e, (a, b) => [Math.max(GAP, Math.min(a, vw - w - GAP)), Math.max(GAP, Math.min(b, vh - h - GAP))], (el, a, b) => { el.style.left = `${a}px`; el.style.top = topAt(b); })}
 				onPointerUp={() => drop((a, b) => change({ x: a, y: b }))}
 				onPointerCancel={() => drop((a, b) => change({ x: a, y: b }))}
 				onClickCapture={(e) => { if (drag.current?.moved) e.stopPropagation(); }}

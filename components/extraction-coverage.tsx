@@ -298,7 +298,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 
 	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
 	return (
-		<div ref={rootRef} className="lh-no-drag relative shrink-0">
+		<div ref={rootRef} className="lh-no-drag relative shrink-0 @max-2xs/bar:hidden">
 			<Hint
 				// Trimmed (owner, subtlety round 2026-09-25).
 				label="How much of this session isn't mapped yet"

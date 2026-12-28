@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { GraphChromeRow, GraphView } from "../components/graph-view.tsx";
+import { GraphChromeRow, EmptyGraph, GraphView } from "../components/graph-view.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 
@@ -50,10 +50,15 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 	});
 
 	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
-		const html = renderToStaticMarkup(createElement(ServerEventsProvider, { children: createElement(GraphView, {}) }));
+		const html = renderToStaticMarkup(createElement(EmptyGraph));
 		assert.ok(html.includes("Start a session to begin learning."));
 		assert.ok(html.includes("Attach your material with the paperclip, or drag and drop it here."));
 		assert.ok(!html.includes("import notes to build"));
+	});
+
+	it("a map that is still loading does not claim to be empty", () => {
+		const html = renderToStaticMarkup(createElement(ServerEventsProvider, { children: createElement(GraphView, {}) }));
+		assert.ok(!html.includes("Start a session to begin learning."));
 	});
 
 	it("POPULATED graph: all four render, the gated trio carries the fade", () => {
