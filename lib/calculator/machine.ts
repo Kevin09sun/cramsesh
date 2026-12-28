@@ -164,9 +164,10 @@ export class Calculator {
 		try {
 			const kept = JSON.parse(text) as Kept;
 			if (kept.v !== 1) return;
-			const items = kept.items, line = new LineEditor(kept.line);
+			const list = <T>(v: T[]): T[] => (Array.isArray(v) ? v : []);
+			const items = list(kept.items).filter((item) => (item?.k === "report" ? Array.isArray(item.lines) : Array.isArray(item?.row))), line = new LineEditor(list(kept.line));
 			this.env.load(kept.saved);
-			Object.assign(this, { items, line, entries: kept.entries, remember: kept.remember });
+			Object.assign(this, { items, line, entries: list(kept.entries).filter(Array.isArray), remember: { ...kept.remember } });
 			this.changed();
 		} catch { /* unreadable: start fresh */ }
 	}

@@ -150,9 +150,24 @@ export const binomcdf = (n: number, p: number, x: number): number => {
 export function invBinom(area: number, n: number, p: number): number {
 	needTrials(n, p);
 	if (!(area >= 0 && area <= 1)) return fail("DOMAIN");
-	let x = 0;
-	while (x < n && binomcdf(n, p, x) < area - 1e-13) x++;
-	return x;
+	let lo = 0, hi = n;
+	while (lo < hi) {
+		const mid = Math.floor((lo + hi) / 2);
+		if (binomcdf(n, p, mid) < area - 1e-13) lo = mid + 1; else hi = mid;
+	}
+	return lo;
+}
+/** How many of n trials succeed. Counted one by one while that is quick; past
+ *  that, by jumping from one success to the next, or by the bell curve. */
+export function randBin(random: () => number, n: number, p: number): number {
+	needTrials(n, p);
+	if (n <= 1000) { let hits = 0; for (let i = 0; i < n; i++) if (random() < p) hits++; return hits; }
+	if (p > 0.5) return n - randBin(random, n, 1 - p);
+	if (p === 0) return 0;
+	if (n * p > 1000) return Math.min(n, Math.max(0, Math.round(n * p + Math.sqrt(n * p * (1 - p)) * invNorm(Math.max(1e-15, random())))));
+	let hits = -1;
+	for (let at = 0; at <= n; hits++) at += Math.floor(Math.log(1 - random()) / Math.log1p(-p)) + 1;
+	return hits;
 }
 export const poissonpdf = (mu: number, x: number): number => (!(mu > 0) || !isInt(x) ? fail("DOMAIN") : x < 0 ? 0 : Math.exp(x * Math.log(mu) - mu - lnGamma(x + 1)));
 export const poissoncdf = (mu: number, x: number): number => (!(mu > 0) ? fail("DOMAIN") : x < 0 ? 0 : gammaPQ(Math.floor(x) + 1, mu)[1]);

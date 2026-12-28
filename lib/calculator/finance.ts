@@ -1,6 +1,6 @@
 /** The Finance app: loans and savings, cash flows, dates. */
 
-import { chk, fail } from "./num.ts";
+import { chk, fail, isInt } from "./num.ts";
 import { solveNear } from "./numeric.ts";
 
 export interface Tvm { N: number; I: number; PV: number; PMT: number; FV: number; PY: number; CY: number; begin: boolean }
@@ -35,6 +35,7 @@ export function tvmSolve(what: "fin§N" | "I%" | "PV" | "PMT" | "FV", t: Tvm): n
 const rounded = (x: number, digits: number | undefined) => (digits === undefined ? x : Math.round(x * 10 ** digits) / 10 ** digits);
 /** The loan's balance after n payments. */
 export function balance(t: Tvm, n: number, digits?: number): number {
+	if (n < 0 || n > 100_000) return fail("DOMAIN");
 	const i = rounded(rate(t.I, t), digits === undefined ? undefined : 12), pay = rounded(t.PMT, digits);
 	let left = rounded(t.PV, digits);
 	for (let k = 1; k <= n; k++) {
@@ -48,7 +49,8 @@ export const interest = (t: Tvm, a: number, b: number, digits?: number) => chk((
 
 const spreadFlows = (flows: number[], freq?: number[]) => {
 	if (freq && freq.length !== flows.length) return fail("DIMENSION MISMATCH");
-	return freq ? flows.flatMap((v, i) => Array.from({ length: Math.max(0, Math.round(freq[i]!)) }, () => v)) : flows;
+	if (freq?.some((f) => !isInt(f) || f < 0 || f >= 10_000)) return fail("DOMAIN");
+	return freq ? flows.flatMap((v, i) => Array.from({ length: Math.round(freq[i]!) }, () => v)) : flows;
 };
 export const npv = (percent: number, first: number, flows: number[], freq?: number[]) => chk(spreadFlows(flows, freq).reduce((s, v, i) => s + v / (1 + percent / 100) ** (i + 1), first));
 export function irr(first: number, flows: number[], freq?: number[]): number {
@@ -62,8 +64,9 @@ export function daysBetween(a: number, b: number): number {
 		const [front, back = ""] = v.toFixed(4).split(".");
 		const dayFirst = Number(front) > 12;
 		const [m, d, y] = dayFirst ? [Number(front) % 100, Math.floor(Number(front) / 100), Number(back.slice(0, 2))] : [Number(front), Number(back.slice(0, 2)), Number(back.slice(2))];
-		if (m! < 1 || m! > 12 || d! < 1 || d! > 31) return fail("DOMAIN");
-		return Date.UTC(y! < 50 ? 2000 + y! : 1900 + y!, m! - 1, d!);
+		const date = new Date(Date.UTC(y! < 50 ? 2000 + y! : 1900 + y!, m! - 1, d!));
+		// 31 February would roll over into March.
+		return date.getUTCMonth() === m! - 1 && date.getUTCDate() === d ? date.getTime() : fail("DOMAIN");
 	};
 	return Math.round((read(b) - read(a)) / 86_400_000);
 }

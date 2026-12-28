@@ -64,9 +64,10 @@ function twoVarStats(env: Env, args: Ast[], host: Host): void {
 	const xs = asList(value(env, args[0] ?? { t: "list", n: "L1" })), ys = asList(value(env, args[1] ?? { t: "list", n: "L2" }));
 	if (xs.length !== ys.length) return fail("DIMENSION MISMATCH");
 	const f = freqOf(env, args[2], xs.length), x = S.oneVar(xs, f), y = S.oneVar(ys, f);
+	const counted = (vs: number[]) => vs.filter((_, i) => f[i]! > 0);
 	report(env, host, "2-Var Stats", [
 		["x̄", x.mean], ["Σx", x.sum], ["Σx²", x.sumSq], ["Sx", x.Sx], ["σx", x.sigma], ["n", x.n], ["ȳ", y.mean], ["Σy", y.sum], ["Σy²", y.sumSq], ["Sy", y.Sx], ["σy", y.sigma],
-		["Σxy", xs.reduce((s, v, i) => s + f[i]! * v * ys[i]!, 0)], ["minX", Math.min(...xs)], ["maxX", Math.max(...xs)], ["minY", Math.min(...ys)], ["maxY", Math.max(...ys)],
+		["Σxy", xs.reduce((s, v, i) => s + f[i]! * v * ys[i]!, 0)], ["minX", Math.min(...counted(xs))], ["maxX", Math.max(...counted(xs))], ["minY", Math.min(...counted(ys))], ["maxY", Math.max(...counted(ys))],
 	]);
 }
 
@@ -90,6 +91,7 @@ const regression = (kind: S.RegressionKind): Handler => (env, args, host) => {
 	const list = [...args];
 	const target = list.at(-1)?.t === "eq" ? (list.pop() as Ast & { t: "eq" }) : null;
 	if (kind === "SinReg" && list[0] && list[0].t !== "list" && list[0].t !== "items") options.iterations = intOf(env, list.shift());
+	if (options.iterations !== undefined && (options.iterations < 1 || options.iterations > 16)) return fail("DOMAIN");
 	const xs = asList(value(env, list[0] ?? { t: "list", n: "L1" })), ys = asList(value(env, list[1] ?? { t: "list", n: "L2" }));
 	if (kind === "SinReg" && list[2]) options.period = realOf(env, list[2]);
 	const fit = S.regress(kind, xs, ys, kind === "SinReg" || kind === "Logistic" && !list[2] ? undefined : freqOf(env, list[2], xs.length), options);

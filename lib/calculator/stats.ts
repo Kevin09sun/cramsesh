@@ -7,10 +7,12 @@ export type Results = Record<string, number>;
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 const dot = (xs: readonly number[], ys: readonly number[]) => xs.reduce((a, x, i) => a + x * ys[i]!, 0);
 
+/** More points than this are not written out one by one. */
+const MOST_POINTS = 200_000;
 /** Every value as often as its frequency says; null when a frequency is not a
  *  whole number (then there are no quartiles). */
 function expand(xs: readonly number[], freq: readonly number[]): number[] | null {
-	if (freq.some((f) => !isInt(f)) || sum(freq) > 200_000) return null;
+	if (freq.some((f) => !isInt(f)) || sum(freq) > MOST_POINTS) return null;
 	return xs.flatMap((x, i) => Array.from({ length: Math.round(freq[i]!) }, () => x)).sort((a, b) => a - b);
 }
 export const medianOf = (sorted: readonly number[]): number => {
@@ -204,6 +206,7 @@ export function regress(kind: RegressionKind, xs: readonly number[], ys: readonl
 			return { coef, form: "y=a*sin(bx+c)+d", predict: (t) => f(t, coef) };
 		}
 		case "Med-Med": {
+			if (sum(w) > MOST_POINTS) return fail("DOMAIN");
 			const points = x.flatMap((t, i) => Array.from({ length: Math.round(w[i]!) }, () => [t, y[i]!] as const)).sort((a, b) => a[0] - b[0]);
 			const third = Math.floor(points.length / 3), extra = points.length % 3;
 			const side = third + (extra === 2 ? 1 : 0);

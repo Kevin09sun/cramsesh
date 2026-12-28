@@ -67,7 +67,7 @@ export function choose(n: Num, r: Num, ordered: boolean): number {
 	if (k > top) return 0;
 	const steps = ordered ? k : Math.min(k, top - k);
 	let out = 1;
-	for (let i = 0; i < steps; i++) out = ordered ? out * (top - i) : Math.round((out * (top - i)) / (i + 1) * 1e6) / 1e6;
+	for (let i = 0; i < steps && out < Infinity; i++) out = ordered ? out * (top - i) : Math.round((out * (top - i)) / (i + 1) * 1e6) / 1e6;
 	return chk(out);
 }
 const weighted = (args: Value[]) => { const xs = asList(args[0]!); return oneVar(xs, args[1] === undefined ? undefined : asList(args[1])); };
@@ -89,7 +89,7 @@ const total = (name: "sum" | "prod") => whole(1, 3, (_, args) => {
 	const part = args[0].slice(lo - 1, hi);
 	return name === "sum" ? part.reduce<Num>(add, 0) : part.reduce<Num>(mul, 1);
 });
-const pmfList = (n: number, f: (x: number) => number): Value => Array.from({ length: n + 1 }, (_, x) => f(x));
+const pmfList = (n: number, f: (x: number) => number): Value => (n < 0 ? fail("DOMAIN") : n >= MAX_LIST ? fail("INVALID DIMENSION") : Array.from({ length: n + 1 }, (_, x) => f(x)));
 const binomial = (f: (n: number, p: number, x: number) => number) => whole(2, 3, (_, args) => (args[2] === undefined ? pmfList(asInt(args[0]!), (x) => f(asInt(args[0]!), asReal(args[1]!), x)) : spread(args, (n, p, x) => f(real(n), real(p), real(x!)))));
 const tvm = (solve: "fin§N" | "I%" | "PV" | "PMT" | "FV") => whole(0, 7, (env, args) => {
 	const names = ["fin§N", "I%", "PV", "PMT", "FV", "P/Y", "C/Y"] as const;
@@ -146,7 +146,7 @@ const FUNCTIONS: Record<string, Fun> = {
 	rand: whole(0, 1, (e, [n]) => listOf(n === undefined ? undefined : num(n), () => e.random())),
 	"randInt(": whole(2, 3, (e, [a, b, n]) => listOf(n === undefined ? undefined : num(n), () => between(e, asReal(a!), asReal(b!)))),
 	"randNorm(": whole(2, 3, (e, [m, s, n]) => listOf(n === undefined ? undefined : num(n), () => D.invNorm(Math.max(1e-15, e.random()), asReal(m!), asReal(s!)))),
-	"randBin(": whole(2, 3, (e, [n, p, k]) => listOf(k === undefined ? undefined : num(k), () => { let hits = 0; for (let i = count(num(n!)); i > 0; i--) if (e.random() < asReal(p!)) hits++; return hits; })),
+	"randBin(": whole(2, 3, (e, [n, p, k]) => listOf(k === undefined ? undefined : num(k), () => D.randBin(() => e.random(), count(num(n!)), asReal(p!)))),
 	"randIntNoRep(": whole(2, 3, (e, [a, b, n]) => {
 		const lo = Math.min(asInt(a!), asInt(b!)), hi = Math.max(asInt(a!), asInt(b!)), size = n === undefined ? hi - lo + 1 : asInt(n);
 		if (size < 1 || size > hi - lo + 1) return fail("DOMAIN");
@@ -263,7 +263,9 @@ const LAZY: Record<string, Lazy> = {
 	"fMax(": { min: 4, max: 5, run: (env, args) => { const f = along(env, args[0]!, varName(args[1])); return lowest((x) => -f(x), ...bounds(env, args)); } },
 	"solve(": { min: 3, max: 4, run: (env, args) => {
 		const guess = evaluate(env, args[2]!), range = args[3] ? asList(evaluate(env, args[3])) : [];
-		return solveNear(along(env, args[0]!, varName(args[1])), asReal(isList(guess) ? guess[0]! : guess), range[0], range[1]);
+		// X²=2 is solved as X²−2; the "=" alone would only say true or false.
+		const body = args[0]!, zero: Ast = body.t === "bin" && body.op === "=" ? { ...body, op: "−" } : body;
+		return solveNear(along(env, zero, varName(args[1])), asReal(isList(guess) ? guess[0]! : guess), range[0], range[1]);
 	} },
 	"seq(": { min: 4, max: 5, run: (env, args) => {
 		const name = varName(args[1]), from = at(env, args, 2), to = at(env, args, 3), step = args[4] ? at(env, args, 4) : 1;

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { randBin } from "../lib/calculator/dist.ts";
 import { Env } from "../lib/calculator/env.ts";
 import { compute, showFor, showValue, store } from "../lib/calculator/eval.ts";
 import { CalcError } from "../lib/calculator/num.ts";
@@ -45,6 +46,41 @@ const check = (cases: [string, string][], setup: (env: Env) => void = () => {}) 
 	}
 	assert.deepEqual(wrong, []);
 };
+
+describe("calculator, from the release review", () => {
+	it("solves an equation as well as an expression", () => check([
+		["solve(X²=2,X,1)", "1.414213562"], ["solve(cos(X)=X,X,1)", ".7390851332"], ["solve(X²−2,X,1)", "1.414213562"],
+	]));
+	it("answers at once when asked for too much", () => {
+		const start = performance.now();
+		check([
+			["binompdf(1000000,.5)", "ERR:INVALID DIMENSION"], ["binomcdf(1000000,.5)", "ERR:INVALID DIMENSION"], ["1000000000nCr500000000", "ERR:OVERFLOW"], ["1000000000nPr500000000", "ERR:OVERFLOW"],
+			["randBin(1000000000,0)", "0"], ["randBin(1000000000,1)", "1000000000"], ["invBinom(.5,1000000,.5)", "500000"], ["dim(binompdf(998,.5))", "999"],
+			["npv(5,0,{1},{1000000000})", "ERR:DOMAIN"], ["bal(1000000000)", "ERR:DOMAIN"],
+		]);
+		assert.ok(performance.now() - start < 2000);
+	});
+	it("draws large random counts from the right spread", () => {
+		const env = new Env();
+		for (const [n, p] of [[5000, 0.05], [5000, 0.95], [100_000, 0.4]] as const) {
+			const draws = Array.from({ length: 4000 }, () => randBin(() => env.random(), n, p)), mean = draws.reduce((a, b) => a + b) / draws.length;
+			const spread = Math.sqrt(draws.reduce((a, b) => a + (b - mean) ** 2, 0) / draws.length), sd = Math.sqrt(n * p * (1 - p));
+			assert.ok(Math.abs(mean - n * p) < 6 * sd / Math.sqrt(draws.length), `${n} ${p} mean ${mean}`);
+			assert.ok(Math.abs(spread / sd - 1) < 0.08, `${n} ${p} spread ${spread} for ${sd}`);
+		}
+	});
+	it("adds up a loan without rounding unless told to", () => check([["round(ΣPrn(1,60),2)", "⁻4930.14"]], (env) => {
+		Object.assign(env.s.sys, { "fin§N": 360, "I%": 8, PV: 100000, FV: 0, "P/Y": 12, "C/Y": 12 });
+		env.s.sys.PMT = -733.7645738793778;
+	}));
+	it("refuses dates that do not exist", () => check([["dbd(2.3124,3.0124)", "ERR:DOMAIN"], ["dbd(2.2924,3.0124)", "1"], ["dbd(2.2923,3.0123)", "ERR:DOMAIN"]]));
+	it("keeps its defaults when what was saved is damaged", () => {
+		const env = new Env();
+		env.load({ lists: null, sys: { Xmin: null, Xmax: 5 }, mode: "x", plots: [{ on: 3 }], eqs: [] } as never);
+		const base = new Env().s;
+		assert.deepEqual([env.s.lists, env.s.sys.Xmin, env.s.sys.Xmax, env.s.mode, env.s.plots, env.s.eqs], [base.lists, base.sys.Xmin, 5, base.mode, base.plots, base.eqs]);
+	});
+});
 
 describe("calculator arithmetic", () => {
 	it("follows the TI order of operations", () => check([

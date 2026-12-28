@@ -202,6 +202,21 @@ describe("calculator programs", () => {
 	});
 });
 
+describe("calculator saves", () => {
+	it("opens whatever was kept, and keeps the good parts", () => {
+		for (const text of ['{"v":1,"saved":{}}', '{"v":1}', '{"v":1,"saved":{},"items":[null,{"k":"entry"}],"entries":[3],"line":4}', "null", "nonsense"]) {
+			const c = make(); assert.doesNotThrow(() => { c.load(text); press(c, "2 + 3 enter"); }, text); assert.equal(last(c), "5", text); assert.deepEqual([c.items.length, c.entries.length], [1, 1], text);
+		}
+		const a = make(); press(a, "6 × 7 enter"); const b = make(); b.load(a.save()); assert.equal(last(b), "42"); press(b, "+ 1 enter"); assert.equal(last(b), "43");
+	});
+	it("leaves rows with frequency 0 out of 2-Var Stats and limits SinReg", () => {
+		const c = make(); Object.assign(c.env.s.lists, { L1: [1, 2, 99], L2: [3, 4, -99], L3: [1, 1, 0] });
+		c.line.set(["2-Var Stats", "L1", ",", "L2", ",", "L3"]); c.press("enter"); c.drain(5);
+		assert.match(last(c), /minX=1\|maxX=2\|minY=3\|maxY=4/);
+		const d = make(); Object.assign(d.env.s.lists, { L1: [1, 2, 3, 4, 5], L2: [1, 3, 1, 3, 1] }); d.line.set(["SinReg", "9", "9", ",", "L1", ",", "L2"]); d.press("enter"); d.drain(5); assert.equal(d.error?.code, "DOMAIN");
+	});
+});
+
 describe("every calculator key and menu item", () => {
 	it("does something without breaking", () => {
 		const screens = ["2nd mode", "y=", "graph", "trace", "2nd graph", "stat 1", "mode", "window", "2nd inv right right 1"];

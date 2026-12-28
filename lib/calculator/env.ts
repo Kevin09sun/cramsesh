@@ -82,6 +82,15 @@ const fresh = (): Saved => ({
 	programs: [], ans: 0, tableAsk: { x: false, y: false }, editorLists: ["L1", "L2", "L3", "L4", "L5", "L6"], pictures: {}, databases: {},
 });
 
+const kind = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? "list" : typeof v);
+/** What was saved, over the defaults; a part of the wrong kind is left out. */
+function mend<T extends object>(base: T, saved: unknown): T {
+	if (kind(saved) !== "object") return base;
+	const out = { ...base, ...(saved as object) } as Record<string, unknown>;
+	for (const [name, was] of Object.entries(base)) if (was !== null && kind(out[name]) !== kind(was)) out[name] = was;
+	return out as T;
+}
+
 export class Env {
 	s: Saved = fresh();
 	drawings: Drawing[] = [];
@@ -97,13 +106,14 @@ export class Env {
 	private seed: [number, number] = [1 + Math.floor(Math.random() * 2147483000), 1 + Math.floor(Math.random() * 2147483000)];
 
 	reset(): void { this.s = fresh(); this.clearDrawings(); }
-	/** Put back what was saved; anything missing keeps its default. */
+	/** Put back what was saved; anything missing or damaged keeps its default. */
 	load(saved: Partial<Saved>): void {
-		const base = fresh();
+		const base = fresh(), top = mend(base, saved);
 		this.s = {
-			...base, ...saved,
-			lists: { ...base.lists, ...saved.lists }, eqs: { ...base.eqs, ...saved.eqs }, sys: { ...base.sys, ...saved.sys },
-			mode: { ...base.mode, ...saved.mode }, format: { ...base.format, ...saved.format },
+			...top, ans: saved.ans ?? base.ans,
+			lists: mend(base.lists, top.lists), eqs: mend(base.eqs, top.eqs), seqStart: mend(base.seqStart, top.seqStart), sys: mend(base.sys, top.sys),
+			mode: mend(base.mode, top.mode), format: mend(base.format, top.format), tableAsk: mend(base.tableAsk, top.tableAsk),
+			plots: base.plots.map((plot, i) => mend(plot, top.plots[i])),
 		};
 	}
 	touch(): void { this.graphStamp++; this.seqCache.clear(); }

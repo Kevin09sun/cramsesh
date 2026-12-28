@@ -6,7 +6,7 @@
  * in the background, so it is there the moment the button is pressed.
  */
 import { CalculatorIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { kbdEventForAction } from "@/src/core";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -14,7 +14,9 @@ import { Hint } from "@/components/ui/hint";
 
 type WindowView = typeof import("./calculator-window").default;
 let ready: WindowView | null = null;
-const load = async () => (ready ??= (await import("./calculator-window")).default);
+/** Fetched once; if that fails (offline), the next press tries again. */
+let coming: Promise<WindowView | null> | null = null;
+const load = () => (coming ??= import("./calculator-window").then((m) => (ready = m.default), () => (coming = null)));
 
 interface CalculatorApi {
 	open: boolean;
@@ -28,10 +30,15 @@ export function CalculatorProvider({ children }: { children: ReactNode }) {
 	const [open, setOpen] = useState(false);
 	const [View, setView] = useState<WindowView | null>(null);
 	const [problem, setProblem] = useState<string | null>(null);
+	const waiting = useRef(false);
 	const toggle = useCallback(() => {
 		// At once, even while a long session is still busy drawing itself.
 		const show = (view: WindowView) => flushSync(() => { setView(() => view); setOpen((was) => !was); });
-		if (ready) show(ready); else void load().then(show);
+		if (ready) return show(ready);
+		// Pressing again while it is still on its way does not close it again.
+		if (waiting.current) return;
+		waiting.current = true;
+		void load().then((view) => { waiting.current = false; if (view) show(view); });
 	}, []);
 	const close = useCallback(() => setOpen(false), []);
 	const api = useMemo(() => ({ open, toggle, setProblem }), [open, toggle]);

@@ -19,12 +19,13 @@ const TABS = [["ti84", "TI-84"], ["graphing", "Desmos Graphing"], ["scientific",
 type TabId = (typeof TABS)[number][0];
 interface Place { tab: TabId; x: number | null; y: number; w: number; h: number }
 const FRESH: Place = { tab: "ti84", x: null, y: 56, w: 680, h: 540 };
-const HANDSET = { w: 336, h: 660 }, GAP = 8;
+const HANDSET = { w: 336, h: 660 }, SMALLEST = { w: 340, h: 360 }, GAP = 8;
 
 function readPlace(): Place {
 	try {
 		const kept = { ...FRESH, ...(JSON.parse(localStorage.getItem(PLACE) ?? "{}") as Partial<Place>) };
-		return TABS.some(([id]) => id === kept.tab) && [kept.y, kept.w, kept.h].every(Number.isFinite) ? kept : FRESH;
+		const usable = TABS.some(([id]) => id === kept.tab) && [kept.x ?? 0, kept.y, kept.w, kept.h].every(Number.isFinite) && kept.w >= SMALLEST.w && kept.h >= SMALLEST.h;
+		return usable ? kept : FRESH;
 	} catch { return FRESH; }
 }
 const keep = (key: string, text: string) => { try { localStorage.setItem(key, text); } catch { /* storage full or off: it still works, it just isn't remembered */ } };
@@ -106,6 +107,8 @@ export default function CalculatorWindow({ open, onClose, problem }: { open: boo
 			if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
 			event.stopPropagation();
 			if (event.key === "Escape") { event.preventDefault(); if (tab !== "ti84" || !calc.escape()) onClose(); return; }
+			// Tab does nothing here either, or it would walk off into the lesson.
+			if (event.key === "Tab") { event.preventDefault(); return; }
 			if (tab !== "ti84") return;
 			calc.held = event.repeat ? calc.held + 1 : 0;
 			if (calc.type(event.key)) event.preventDefault();
@@ -186,7 +189,7 @@ export default function CalculatorWindow({ open, onClose, problem }: { open: boo
 					data-testid="calculator-resize"
 					className="absolute right-0 bottom-0 z-10 size-5 cursor-nwse-resize touch-none bg-[linear-gradient(135deg,transparent_50%,#93979e_50%,#93979e_58%,transparent_58%,transparent_70%,#93979e_70%,#93979e_78%,transparent_78%)]"
 					onPointerDown={(e) => grab(e, [w, h])}
-					onPointerMove={(e) => pull(e, (a, b) => [Math.max(340, Math.min(a, vw - x - GAP)), Math.max(360, Math.min(b, vh - y - GAP))], (el, a, b) => { el.style.width = `${a}px`; el.style.height = `${b}px`; })}
+					onPointerMove={(e) => pull(e, (a, b) => [Math.max(SMALLEST.w, Math.min(a, vw - x - GAP)), Math.max(SMALLEST.h, Math.min(b, vh - y - GAP))], (el, a, b) => { el.style.width = `${a}px`; el.style.height = `${b}px`; })}
 					onPointerUp={() => drop((a, b) => change({ x, y, w: a, h: b }))}
 					onPointerCancel={() => drop((a, b) => change({ x, y, w: a, h: b }))}
 				/>
