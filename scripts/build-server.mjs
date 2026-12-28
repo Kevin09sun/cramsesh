@@ -84,6 +84,7 @@ const linkDir = path.join(STANDALONE, ".next", "node_modules");
 const links = !exists(linkDir) ? [] : fs.readdirSync(linkDir).flatMap((name) =>
 	name.startsWith("@") ? fs.readdirSync(path.join(linkDir, name)).map((inner) => path.join(name, inner)) : [name]);
 for (const link of links) {
+	if (!fs.lstatSync(path.join(linkDir, link)).isSymbolicLink()) continue;
 	const target = fs.realpathSync(path.join(linkDir, link));
 	const inside = path.relative(fs.realpathSync(path.join(STANDALONE, "node_modules")), target);
 	if (!inside.split(path.sep).includes("node_modules")) continue;

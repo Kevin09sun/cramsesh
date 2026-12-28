@@ -103,6 +103,15 @@ describe("desktop standalone payload", () => {
 		}
 	});
 
+	it("leaves a package that is already a plain folder alone", () => {
+		withPayload(({ write, run }) => {
+			write(path.join(STANDALONE, "node_modules", "next", "package.json"), "{}");
+			write(path.join(STANDALONE, ".next", "node_modules", "plain-1a2b", "package.json"), "{}");
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+		});
+	});
+
 	it("still refuses a missing runtime prompt asset", () => {
 		withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, PROMPT));
