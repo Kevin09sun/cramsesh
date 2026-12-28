@@ -2,9 +2,10 @@
 
 import "./calculator.css";
 import { XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { teaserText } from "@/components/question-dock";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Calculator } from "@/lib/calculator/machine";
 import { Desmos } from "./desmos";
@@ -35,8 +36,24 @@ const useViewport = () => {
 	return { vw, vh, full: vw < 640 || vh < 420 };
 };
 
-function useCalculator(): Calculator {
-	const [calc] = useState(() => {
+/** A fault in the calculator stays in the calculator: the lesson behind it,
+ *  and an answer being typed there, carry on. */
+export class CalculatorGuard extends Component<{ onReset: () => void; children: ReactNode }, { broken: boolean }> {
+	state = { broken: false };
+	static getDerivedStateFromError() { return { broken: true }; }
+	render() {
+		if (!this.state.broken) return this.props.children;
+		return (
+			<div role="alert" className="grid size-full place-content-center justify-items-center gap-3 px-6 text-center text-sm">
+				<p>The calculator stopped working.<br />Starting it again clears what was saved in it.</p>
+				<Button type="button" size="sm" onClick={() => { this.props.onReset(); this.setState({ broken: false }); }}>Start again</Button>
+			</div>
+		);
+	}
+}
+
+function useCalculator(): [Calculator, () => void] {
+	const [calc, setCalc] = useState(() => {
 		const made = new Calculator();
 		const kept = localStorage.getItem(WORK);
 		if (kept) made.load(kept);
@@ -47,15 +64,17 @@ function useCalculator(): Calculator {
 		const save = () => { clearTimeout(timer); timer = undefined; keep(WORK, calc.save()); };
 		const leave = () => { if (timer) save(); };
 		const off = calc.subscribe(() => { clearTimeout(timer); timer = setTimeout(save, 500); });
+		// Starting again also replaces the save that broke it.
+		save();
 		window.addEventListener("pagehide", leave);
 		document.addEventListener("visibilitychange", leave);
 		return () => { leave(); off(); window.removeEventListener("pagehide", leave); document.removeEventListener("visibilitychange", leave); };
 	}, [calc]);
-	return calc;
+	return [calc, () => setCalc(new Calculator())];
 }
 
 export default function CalculatorWindow({ open, onClose, problem }: { open: boolean; onClose: () => void; problem: string | null }) {
-	const calc = useCalculator();
+	const [calc, startAgain] = useCalculator();
 	const [place, setPlace] = useState(readPlace);
 	const [visited, setVisited] = useState<ReadonlySet<TabId>>(() => new Set([place.tab]));
 	const { vw, vh, full } = useViewport();
@@ -159,7 +178,7 @@ export default function CalculatorWindow({ open, onClose, problem }: { open: boo
 			</div>
 			<div className="relative min-h-0 flex-1">
 				{/* Each one stays loaded once used, so nothing typed is lost. */}
-				{TABS.map(([id]) => visited.has(id) && <div key={id} role="tabpanel" hidden={tab !== id} className="absolute inset-0 [&[hidden]]:hidden">{id === "ti84" ? <Ti84 calc={calc} /> : <Desmos kind={id} />}</div>)}
+				{TABS.map(([id]) => visited.has(id) && <div key={id} role="tabpanel" hidden={tab !== id} className="absolute inset-0 [&[hidden]]:hidden">{id === "ti84" ? <CalculatorGuard onReset={startAgain}><Ti84 calc={calc} /></CalculatorGuard> : <Desmos kind={id} />}</div>)}
 			</div>
 			{!full && tab !== "ti84" && (
 				<div
