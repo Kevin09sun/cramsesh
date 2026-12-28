@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { SessionRenameInput, useSessionContextMenu } from "@/components/session-context-menu";
 import { BrowserDoor, BrowserPanel, BrowserPanelProvider } from "./browser-panel.tsx";
+import { CalculatorProvider } from "./calculator/calculator-provider.tsx";
 import { ClipboardListIcon, ClockIcon, DumbbellIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CramseshMark } from "@/components/cramsesh-mark";
@@ -909,6 +910,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 	return (
 		<BrowserPanelProvider>
 		<SettingsDialogProvider>
+		<CalculatorProvider>
 			<SessionsSidebar />
 			<FilePathDropZone className="relative min-w-0 flex-1">{children}</FilePathDropZone>
 			<BrowserPanel />
@@ -916,6 +918,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 			    after the content in the tree, but it's window-level so order only
 			    matters for the events it dispatches, never for DOM priority. */}
 			<KeyboardShortcuts />
+		</CalculatorProvider>
 		</SettingsDialogProvider>
 		</BrowserPanelProvider>
 	);

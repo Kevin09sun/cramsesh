@@ -134,11 +134,11 @@ export function dispatchRegistryAction(e: KeyboardEvent, handlers: RegistryDispa
 	// field keeps them. Tab already returned in the caller.
 	if (isTypingSurface(e) && !(e.metaKey || e.ctrlKey || e.altKey)) return;
 
-	// Dictation is the one binding that must also claim the key's default:
-	// on macOS Option+M reports "µ" and would otherwise type it, and a
-	// browser could act on the chord. Scoped to dictation — every other
-	// action keeps its existing default behavior.
-	if (action === "toggle-dictation") e.preventDefault();
+	// The Alt+letter bindings must also claim the key's default: on macOS
+	// Option+M reports "µ" and Option+C "ç", which would otherwise be typed,
+	// and a browser could act on the chord. Scoped to those two — every
+	// other action keeps its existing default behavior.
+	if (action === "toggle-dictation" || action === "toggle-calculator") e.preventDefault();
 
 	// Dispatch: global commands we own run here; surface commands ride the
 	// window event for the mounted surface to catch.

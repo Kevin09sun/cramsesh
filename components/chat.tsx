@@ -27,6 +27,7 @@ import { artifactRenderers } from "@/components/artifacts";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
+import { CalculatorButton, useCalculatorProblem } from "@/components/calculator/calculator-provider";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
@@ -1578,9 +1579,10 @@ export function Chat({
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
 						>
 							<MessageCircleQuestionIcon className="size-3.5 text-primary" aria-hidden />
-							Ask
+							<span className="max-sm:hidden">Ask</span>
 						</button>
 					</Hint>
+					<CalculatorButton shortcut />
 					{planTree && (
 						<Hint label="Open the full plan" side="bottom">
 <button
@@ -2438,6 +2440,7 @@ function DockOverlay({
 	const problemText = practice && !pending
 		? (practice.input as { statement?: string }).statement ?? "Problem"
 		: ((pending?.input as { question?: string } | undefined)?.question ?? "Free-response question");
+	useCalculatorProblem((pending && !asking) || practice ? problemText : null);
 
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:

@@ -18,8 +18,13 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | New session | Mod+N |
 | Rename current session | F2 |
 | Toggle all your thinking in the session | Mod+T |
+| Calculator | Alt+C |
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
+
+While the calculator is selected, the keyboard types into it: digits, letters,
+Enter, arrows, and names such as `sqrt(` or `sin(`. F1–F5 are the row under its
+screen and Esc steps back, then closes it. Click the lesson to type there again.
 
 Surface-specific actions require their surface to be mounted. Bare shortcuts
 such as **?** and **F2** do not fire while typing; modifier shortcuts still do.

@@ -1,0 +1,178 @@
+/* The on-screen calculator. Its own look on purpose: a dark handset with a
+   white screen in both app themes. Inside the screen every size is in --u,
+   one dot of a 320-wide display. */
+
+.ti {
+	container-type: size;
+	width: 100%;
+	height: 100%;
+	background: linear-gradient(#34373d, #24262b);
+	color: #fff;
+	font-family: Arial, Helvetica, sans-serif;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	touch-action: manipulation;
+}
+.ti-face {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	box-sizing: border-box;
+	padding: 0 10px max(8px, env(safe-area-inset-bottom));
+}
+.ti * { border-color: currentColor; }
+.lh-calculator[data-dragging] iframe { pointer-events: none; }
+.ti button { font: inherit; color: inherit; }
+
+.ti-top { flex: none; display: flex; flex-direction: column; align-items: center; }
+.ti-brand { height: 18px; line-height: 21px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #cfd3da; }
+
+/* ── screen ── */
+.ti-screen {
+	--w: min(100cqw - 20px, 48cqh);
+	--u: calc((var(--w) - 10px) / 320);
+	flex: none;
+	box-sizing: border-box;
+	width: var(--w);
+	height: calc(240 * var(--u) + 10px);
+	margin: 2px 0;
+	border: 5px solid #0b0c0e;
+	border-radius: 6px;
+	overflow: hidden;
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	background: #fff;
+	color: #111;
+	font-family: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+	font-size: calc(19 * var(--u));
+	line-height: 1.25;
+	font-weight: 500;
+}
+/* A phone on its side: screen and keys next to each other. */
+@container (min-aspect-ratio: 1.15) {
+	.ti-face { flex-direction: row; gap: 12px; }
+	.ti-face .ti-screen { --w: min(44cqw, (100cqh - 20px) * 1.3); margin: 0; }
+	.ti-face .ti-top { justify-content: center; }
+}
+.ti-screen.off { background: #17191c; }
+.ti-status {
+	flex: none;
+	height: calc(24 * var(--u));
+	padding: 0 calc(6 * var(--u));
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	background: #5b6067;
+	color: #fff;
+	font-size: calc(12 * var(--u));
+	white-space: nowrap;
+}
+.ti-status i { width: calc(8 * var(--u)); height: calc(8 * var(--u)); border-radius: 50%; background: #ffd36b; animation: ti-blink 0.6s steps(2) infinite; }
+.ti-body { flex: 1; min-height: 0; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+.ti-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: none; padding: calc(4 * var(--u)) calc(6 * var(--u)); }
+.ti-scroll::-webkit-scrollbar { display: none; }
+.ti-split { flex: 1 1 50%; min-height: 0; min-width: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
+.ti-body.side { flex-direction: row; }
+.ti-body.side .ti-split + .ti-split { border-left: 1px solid #5b6067; }
+.ti-body.over .ti-split + .ti-split { border-top: 1px solid #5b6067; }
+
+.ti-line { min-height: 1.25em; overflow-wrap: anywhere; }
+.ti-line.right { text-align: right; }
+.ti-line.tap { cursor: pointer; }
+.ti-line.picked { background: #1f4fd8; color: #fff; }
+.ti-line.rule { border-top: 1px dotted #b9bcc2; }
+.ti-report b { display: block; font-weight: 700; text-align: center; }
+.ti-placed { position: absolute; white-space: pre; background: #fff; }
+
+/* ── typeset maths ── */
+.ti-row { display: inline; }
+.ti-frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 0.82em; line-height: 1.12; margin: 0 0.12em; }
+.ti-frac > :first-child { border-bottom: max(1px, 0.08em) solid; padding: 0 0.15em; }
+.ti-frac > :last-child { padding: 0 0.15em; }
+.ti-pow { display: inline-block; font-size: 0.74em; vertical-align: 0.55em; line-height: 1; }
+.ti-low { display: inline-block; font-size: 0.7em; vertical-align: -0.4em; line-height: 1; }
+.ti-root { display: inline-flex; align-items: stretch; vertical-align: middle; margin: 0 0.08em; }
+.ti-root > svg { width: 0.6em; flex: none; overflow: visible; }
+.ti-root > span { border-top: max(1px, 0.08em) solid; padding: 0.04em 0.12em 0; }
+.ti-abs { border-left: max(1px, 0.08em) solid; border-right: max(1px, 0.08em) solid; padding: 0 0.15em; margin: 0 0.12em; display: inline-block; }
+.ti-big { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; font-size: 0.68em; line-height: 1.05; margin: 0 0.15em; }
+.ti-big > b { font-size: 1.75em; font-weight: 400; line-height: 1; }
+.ti-grid { display: inline-grid; gap: 0 0.7em; vertical-align: middle; max-width: 100%; overflow-x: auto; padding: 0 0.3em; border-left: 2px solid; border-right: 2px solid; border-radius: 0.35em; text-align: right; }
+.ti-slot { display: inline-block; min-width: 0.6em; height: 0.95em; border: 1px dotted #777; vertical-align: middle; }
+.ti-cursor { background: #111; color: #fff; }
+.ti-cursor.end { display: inline-block; width: 0.6em; height: 1.05em; vertical-align: text-bottom; text-align: center; font-size: inherit; line-height: 1.05; }
+.ti-cursor.ins { background: none; color: inherit; box-shadow: inset 0 -0.14em #111; }
+/* Hollow while the keyboard is typing somewhere else. */
+.ti-cursor:not(.ins) { background: none; color: inherit; box-shadow: inset 0 0 0 1px #111; }
+[data-calculator]:focus-within .ti-cursor:not(.ins) { background: #111; color: #fff; box-shadow: none; animation: ti-blink 1.1s steps(2, jump-none) infinite; }
+@keyframes ti-blink { 50% { opacity: 1; } 100% { opacity: 0.25; } }
+
+/* ── menus, forms, tables ── */
+.ti-tabs { flex: none; display: flex; gap: calc(3 * var(--u)); padding: calc(3 * var(--u)) calc(5 * var(--u)); font-size: calc(14 * var(--u)); overflow-x: auto; scrollbar-width: none; }
+.ti-tabs button { padding: calc(2 * var(--u)) calc(6 * var(--u)); border-radius: 2px; white-space: nowrap; cursor: pointer; }
+.ti-tabs button[aria-selected="true"] { background: #111; color: #fff; }
+.ti-items { padding-top: 0; }
+.ti-item { display: flex; width: 100%; text-align: left; align-items: center; cursor: pointer; height: calc(20.6 * var(--u)); font-size: calc(17 * var(--u)); white-space: nowrap; overflow: hidden; }
+.ti-item > b { flex: none; min-width: 1.4em; font-weight: 500; padding: 0 0.1em; }
+.ti-item[aria-selected="true"] > b { background: #111; color: #fff; }
+.ti-swatch { flex: none; width: 1em; height: 0.8em; margin: 0 0.4em; border: 1px solid #888 !important; }
+.ti-title { flex: none; background: #e4e7ec; text-align: center; font-size: calc(13 * var(--u)); padding: calc(2 * var(--u)); font-weight: 700; }
+.ti-field { display: flex; flex-wrap: wrap; align-items: center; gap: 0 calc(5 * var(--u)); font-size: calc(15.5 * var(--u)); min-height: calc(20 * var(--u)); padding: calc(1 * var(--u)) calc(3 * var(--u)); cursor: pointer; border-radius: 2px; }
+.ti-field.on { background: #e9effc; }
+.ti-field .opt { padding: 0 calc(4 * var(--u)); border-radius: 2px; }
+.ti-field .opt.at { background: #111; color: #fff; }
+.ti-field.on .opt.hover { outline: 1.5px solid #1f4fd8; outline-offset: 0; }
+.ti-field .dot { width: calc(15 * var(--u)); height: calc(15 * var(--u)); border: 1px solid #888; border-radius: 2px; }
+.ti-field .dot.at { outline: 2px solid #111; outline-offset: 1px; }
+.ti-go { background: #111; color: #fff !important; padding: calc(1 * var(--u)) calc(12 * var(--u)); border-radius: 3px; }
+.ti-field.on .ti-go { background: #1f4fd8; }
+.ti-table { flex: 1; min-height: 0; display: grid; align-content: start; font-size: calc(14 * var(--u)); padding: calc(2 * var(--u)) calc(3 * var(--u)); touch-action: none; }
+.ti-table > * { height: calc(20 * var(--u)); padding: 0 calc(4 * var(--u)); overflow: hidden; white-space: nowrap; text-align: right; border-right: 1px solid #c4c7cc !important; cursor: pointer; line-height: calc(20 * var(--u)); }
+.ti-table > .head { background: #e4e7ec; text-align: center; font-weight: 700; }
+.ti-table > .at { background: #111; color: #fff; }
+.ti-foot { flex: none; border-top: 1px solid #c4c7cc !important; padding: calc(2 * var(--u)) calc(6 * var(--u)); min-height: 1.35em; overflow: hidden; }
+.ti-y { display: flex; align-items: baseline; gap: 0.15em; font-size: calc(17 * var(--u)); min-height: 1.3em; padding: 0 calc(3 * var(--u)); cursor: pointer; }
+.ti-y .style { width: 0.7em; height: 0.95em; align-self: center; flex: none; border-radius: 2px; }
+.ti-y .hot { background: #111; color: #fff; }
+.ti-y .style.hot { outline: 2px solid #111; outline-offset: 1px; background: inherit; }
+.ti-y .name { flex: none; white-space: nowrap; }
+.ti-y > :last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ti-plots { display: flex; gap: 1em; font-size: calc(14 * var(--u)); padding: calc(3 * var(--u)) calc(6 * var(--u)); background: #e4e7ec; flex: none; }
+.ti-plots button { cursor: pointer; padding: 0 0.3em; }
+.ti-plots .on { background: #111; color: #fff; }
+.ti-plots .hot { outline: 2px solid #1f4fd8; }
+.ti-graph { flex: 1; min-height: 0; position: relative; touch-action: none; cursor: crosshair; }
+.ti-graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ti-over { position: absolute; left: 0; right: 0; padding: 0 calc(6 * var(--u)); background: #fffffff0; font-size: calc(15 * var(--u)); display: flex; gap: 1em; justify-content: space-between; pointer-events: none; white-space: nowrap; overflow: hidden; }
+.ti-over.top { top: 0; color: #1f4fd8; }
+.ti-over.bottom { bottom: 0; flex-wrap: wrap; }
+.ti-over.bottom > .ask { flex-basis: 100%; font-weight: 700; }
+.ti-error { padding: calc(8 * var(--u)); flex: 1; display: flex; flex-direction: column; align-items: flex-start; }
+.ti-error > b { color: #b3261e; margin-bottom: calc(4 * var(--u)); }
+.ti-error > p { margin: auto 0 0; font-size: calc(14 * var(--u)); font-family: Arial, Helvetica, sans-serif; }
+
+/* ── keypad ── */
+.ti-keys { flex: 1; min-height: 0; display: grid; grid-template: repeat(10, minmax(0, 1fr)) / repeat(5, minmax(0, 1fr)); gap: 0 5px; position: relative; }
+.ti-key { all: unset; box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; min-width: 0; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.ti-key .legend { flex: none; display: flex; justify-content: space-between; height: 12px; line-height: 12px; padding: 0 2px; font-size: clamp(8px, 2.7cqw, 10.5px); font-weight: 700; white-space: nowrap; }
+.ti-key .legend .b { color: #74c5ff; }
+.ti-key .legend .g { color: #78e086; margin-left: auto; }
+.ti[data-shift="second"] .legend .g, .ti[data-shift="alpha"] .legend .b { opacity: 0.3; }
+.ti-key .cap { flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 5px; font-size: min(clamp(11px, 3.9cqw, 15px), 4.4cqh); line-height: 1; font-weight: 700; white-space: nowrap; background: linear-gradient(#1b1c1f, #0c0d0f); box-shadow: inset 0 1px 0 #ffffff26, 0 1.5px 0 #000; }
+.ti-key.white .cap { background: linear-gradient(#fff, #d9dce1); color: #15171a; font-size: min(clamp(15px, 5cqw, 20px), 5.2cqh); box-shadow: inset 0 1px 0 #fff, 0 1.5px 0 #0008; }
+.ti-key.gray .cap { background: linear-gradient(#d5d9df, #b1b7c0); color: #15171a; box-shadow: inset 0 1px 0 #fff, 0 1.5px 0 #0008; }
+.ti-key.gray.op .cap { font-size: min(clamp(14px, 4.8cqw, 19px), 5cqh); }
+.ti-key.second .cap { background: linear-gradient(#3f9fe8, #2079c4); }
+.ti-key.alpha .cap { background: linear-gradient(#45b457, #2c8c3e); }
+.ti-key.lit .cap { box-shadow: inset 0 0 0 2px #fff, 0 1.5px 0 #000; }
+.ti-key.down .cap { filter: brightness(0.82); transform: translateY(1.5px); box-shadow: none; }
+.ti-arrows { grid-area: 2 / 4 / 4 / 6; position: relative; margin: 10px 0 1px 3px; }
+.ti-arrows .ti-key { position: absolute; }
+.ti-arrows .cap { font-size: 11px; border-radius: 7px; }
+.ti-arrows .up { inset: 0 28% 66% 28%; }
+.ti-arrows .down-key { inset: 66% 28% 0 28%; }
+.ti-arrows .left { inset: 18% 74% 18% 0; }
+.ti-arrows .right { inset: 18% 0 18% 74%; }
+@media (prefers-reduced-motion: reduce) { .ti-cursor, .ti-status i { animation: none !important; } }
