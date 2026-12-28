@@ -76,6 +76,7 @@ const encoder = new TextEncoder();
 // chat, and chat deletion stops answers from every service instance.
 interface SideChatGlobal {
 	__lhSideChatRuns?: Map<string, Set<AbortController>>;
+	__lhSideAnswers?: Map<string, SideRun>;
 }
 function activeRuns(): Map<string, Set<AbortController>> {
 	const g = globalThis as typeof globalThis & SideChatGlobal;
@@ -106,8 +107,7 @@ export function sideAnswerRunning(chatId: string): boolean {
 	return false;
 }
 
-export function createSideChatService(deps: SideChatDeps): SideChatService {
-	const runs = new Map<string, SideRun>();
+export function createSideChatService(deps: SideChatDeps, runs = new Map<string, SideRun>()): SideChatService {
 	const announce = (chatId: string) => emit("side-chats-changed", { chatId });
 	function read(chatId: string): ChatRecord | null {
 		return deps.chatStore.getChat(chatId);
@@ -414,4 +414,6 @@ export const sideChats: SideChatService = createSideChatService({
 	chatStore: stores.chatStore,
 	engineFor: productionEngineFor,
 	instructions: () => composeSideChatInstructions(effectiveSettings().agent.prompts),
-});
+// Every route must see the same answers in progress, even when Next loads this
+// module more than once.
+}, ((globalThis as typeof globalThis & SideChatGlobal).__lhSideAnswers ??= new Map()));

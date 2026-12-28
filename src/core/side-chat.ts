@@ -289,8 +289,8 @@ function optionLabels(raw: unknown): string[] {
 	return labels;
 }
 
-function labelledOptions(labels: string[]): string {
-	return labels.map((label, index) => `- ${String.fromCharCode(65 + (index % 26))}. ${label}`).join("\n");
+function optionList(labels: string[]): string {
+	return labels.map((label) => `- ${label}`).join("\n");
 }
 
 function questionHeading(tool: string): string {
@@ -374,7 +374,7 @@ function openQuestionBody(tool: string, input: unknown): string[] | null {
 	if (details) lines.push(details);
 	if (tool === "ask_user_question") {
 		const options = optionLabels(args.options);
-		if (options.length > 0) lines.push(labelledOptions(options));
+		if (options.length > 0) lines.push(optionList(options));
 		const parts = Array.isArray(args.parts) ? args.parts : [];
 		for (const rawPart of parts) {
 			const part = recordOf(rawPart);
@@ -404,7 +404,9 @@ function openQuestionBody(tool: string, input: unknown): string[] | null {
 	}
 	if (tool === "quiz" || tool === "probe" || tool === "ap_mcq" || (tool === "ap_question" && kind === "mcq")) {
 		const options = optionLabels(args.options);
-		if (options.length > 0) lines.push(labelledOptions(options));
+		// The dock shuffles these and shows no letters: a letter here would name
+		// a different option than the learner sees.
+		if (options.length > 0) lines.push(`Options (unlettered, and in a different order on the learner's screen; refer to them by content):\n${optionList(options)}`);
 	}
 	return lines;
 }

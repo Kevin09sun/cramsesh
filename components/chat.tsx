@@ -43,6 +43,7 @@ import {
 	firstSourceTextParts,
 	firstTeachingStepByNode,
 	sourceTextJumpId,
+	userFacingTextOf,
 	cliContextWindowOf,
 	messageAnchorId,
 	textPartMessageId,
@@ -54,9 +55,10 @@ import {
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PLAN_CARD_MIN_W, PlanCard, PlanPill, usePlanCardShrunk, useSessionPlan, type SessionPlan } from "@/components/plan-card";
+import { SideChat } from "@/components/side-chat";
 import { MermaidOverlay, SessionMermaidContext } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, ClipboardListIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, ClipboardListIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import Link from "next/link";
 import type { ApSitting, PlanBlockData } from "@/src/core";
 import { LastAnswerLine } from "@/components/ap/last-answer-line";
@@ -1072,6 +1074,9 @@ export function Chat({
 	// The live plan popup (wave 4): opened by any transcript plan block, the
 	// top-bar plan chip, and the plan card.
 	const [planOpen, setPlanOpen] = useState(false);
+	const [sideOpen, setSideOpen] = useState(false);
+	// A message still being written is not saved yet, so it can't be asked about.
+	const sideAnchorId = useMemo(() => (busy ? undefined : nativeMessages.findLast((m) => m.role === "assistant" && userFacingTextOf(m.content).join("").trim() !== "")?.id), [busy, nativeMessages]);
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -1560,11 +1565,28 @@ export function Chat({
 						{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the plan card is the glance view. */}
+					<Hint label="Ask about something without leaving the lesson" side="bottom">
+						<button
+							type="button"
+							data-testid="side-chat-chip"
+							aria-label="Ask a side question"
+							aria-expanded={sideOpen}
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								setSideOpen((held) => !held);
+							}}
+							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+						>
+							<MessageCircleQuestionIcon className="size-3.5 text-primary" aria-hidden />
+							<span className="max-sm:hidden">Ask</span>
+						</button>
+					</Hint>
 					{planTree && (
 						<Hint label="Open the full plan" side="bottom">
 <button
 							type="button"
 							data-testid="plan-chip"
+							aria-label="Open the full plan"
 							onClick={(e) => {
 								blurAfterPointerClick(e);
 								setPlanOpen(true);
@@ -1572,7 +1594,7 @@ export function Chat({
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
 						>
 							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-							Plan
+							<span className="max-sm:hidden">Plan</span>
 						</button>
 </Hint>
 					)}
@@ -2003,6 +2025,7 @@ export function Chat({
 				</Conversation>
 				<div ref={setScratchSlot} className="contents" />
 				</div>
+				<SideChat chatId={chatId} areaRef={sessionFindScopeRef} open={sideOpen} onOpenChange={setSideOpen} anchorId={sideAnchorId} questionOpen={pending !== null || activeProblem !== null} />
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
