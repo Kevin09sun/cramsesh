@@ -783,8 +783,8 @@ const POPUP_PAD = GLOW_REACH;
  * ABSOLUTE inside the chat page's session-area div (chat.tsx) — below the
  * 60px drag bar, right of the sidebar — instead of a fixed inset-0 overlay.
  * The top bar stays sharp and draggable, and the X can never land in drag
- * territory. Surface 80% + blur (owner decision): the transcript ghosts
- * through while the focus owns the session area.
+ * territory. The surface is solid, like every flat surface since #53: text
+ * showing through made the plan hard to read.
  */
 export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 	messages: readonly PopupMessage[];
@@ -950,8 +950,8 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 			data-testid="plan-popup"
 			// SESSION-SCOPED (absolute, not fixed): the chat page mounts this
 			// INSIDE the session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through.
-			className="absolute inset-0 z-40 flex flex-col bg-background/80 p-4"
+			// sidebar.
+			className="absolute inset-0 z-40 flex flex-col bg-background p-4"
 			role="dialog"
 			aria-modal="true"
 			aria-label="The full plan"

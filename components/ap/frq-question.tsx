@@ -636,7 +636,7 @@ function FrqSheet({
 				data-testid="frq-stage"
 				className="fixed inset-0 z-50 flex flex-col bg-background"
 			>
-				<div className="flex items-center gap-3 border-b border-border/60 px-5 py-2.5">
+				<div className="lh-drag lh-lights-gutter lh-wco-gutter @container/bar flex items-center gap-3 border-b border-border/60 px-5 py-2.5">
 					<div className="min-w-0 flex-1">
 						<div className="text-xs font-medium text-muted-foreground">{header}</div>
 						<div className="truncate text-sm font-medium">{title}</div>

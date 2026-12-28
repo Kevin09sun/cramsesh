@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { StartSitting } from "@/components/ap/start-sitting";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { SidebarToggle } from "@/components/sidebar";
+import { TopBar } from "@/components/top-bar";
 import { SessionStarter } from "@/components/start-session";
 import { StudySessionList } from "@/components/study-session-list";
 import { PlanEditor } from "@/components/test-prep/plan-editor";
@@ -396,7 +396,7 @@ export function CourseView({
 									</div>
 								</div>
 								{course.planConfirmed && (
-									<div className="flex shrink-0 flex-wrap gap-2">
+									<div className="ml-auto flex shrink-0 flex-wrap gap-2">
 										<Button
 											type="button"
 											variant="ghost"
@@ -420,7 +420,7 @@ export function CourseView({
 									</div>
 								)}
 							</div>
-							<div className="mt-2 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+							<div className="mt-2 h-2 overflow-hidden rounded-full bg-border" aria-hidden="true">
 								<div
 									className="h-full rounded-full bg-green-500 transition-[width]"
 									style={{ width: `${sectionPercent}%` }}
@@ -438,7 +438,7 @@ export function CourseView({
 											className="flex flex-wrap items-center justify-between gap-2"
 										>
 											<span className="min-w-0 text-sm">{point.text}</span>
-											<div className="flex shrink-0 items-center gap-2">
+											<div className="ml-auto flex shrink-0 items-center gap-2">
 												<span
 													data-testid="topic-status"
 													className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${STATUS_CLASS[point.status]}`}
@@ -589,15 +589,14 @@ export function CoursePage({
 	const router = useRouter();
 	return (
 		<div className="relative flex h-dvh flex-col">
-			<header className="flex h-15 shrink-0 items-center gap-2 border-b border-border px-3">
-				<SidebarToggle />
+			<TopBar>
 				<Link
 					href="/ap"
 					className="text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					AP
 				</Link>
-			</header>
+			</TopBar>
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-3xl px-6 py-8">
 					<CourseView

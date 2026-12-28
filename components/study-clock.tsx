@@ -218,9 +218,9 @@ export function SessionClock({
 			role="timer"
 			aria-label={`Study time in this session: ${formatStudySpan(totalMs)}`}
 			title="Time counted in this session"
-			className="flex shrink-0 items-center gap-1 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
+			className="flex shrink-0 items-center gap-1 rounded-full border border-border/80 @max-2xs/bar:hidden px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
 		>
-			<ClockIcon className="size-3.5" aria-hidden />
+			<ClockIcon className="size-3.5 @max-sm/bar:hidden" aria-hidden />
 			{formatStudyTime(totalMs)}
 		</span>
 	);

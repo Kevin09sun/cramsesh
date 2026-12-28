@@ -232,7 +232,7 @@ export function SessionHomeDoor({
 		return (
 			<Link href={`/tests/${testId}`} data-testid="test-readiness-link" className={className}>
 				<ClipboardListIcon className="size-3.5 text-primary" aria-hidden />
-				<span className="max-sm:sr-only">Readiness</span>
+				<span className="@max-2xl/bar:sr-only">Readiness</span>
 			</Link>
 		);
 	}
@@ -240,7 +240,7 @@ export function SessionHomeDoor({
 		return (
 			<Link href={`/ap/${apCourseId}`} data-testid="ap-course-link" className={className}>
 				<ClipboardListIcon className="size-3.5 text-primary" aria-hidden />
-				<span className="max-sm:sr-only">Course page</span>
+				<span className="@max-2xl/bar:sr-only">Course page</span>
 			</Link>
 		);
 	}
@@ -1529,7 +1529,7 @@ export function Chat({
 								spellCheck={false}
 								aria-label="Session title"
 								title="Rename this session"
-								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
+								className="lh-no-drag min-w-4 shrink bg-transparent font-title text-3xl tracking-tight @max-lg/bar:text-lg caret-current outline-none [field-sizing:content]"
 							/>
 							{/* flex-1 spacer during rename too, so the chips stay at
 							    the right edge; clicks here commit via the header
@@ -1550,7 +1550,7 @@ export function Chat({
 								setTitleDraft(titleText);
 								setRenaming(true);
 							}}
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight max-sm:text-lg transition-colors hover:bg-accent"
+							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight @max-lg/bar:text-lg transition-colors hover:bg-accent"
 						>
 							{titleText}
 							</button>
@@ -1579,7 +1579,7 @@ export function Chat({
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
 						>
 							<MessageCircleQuestionIcon className="size-3.5 text-primary" aria-hidden />
-							<span className="max-sm:hidden">Ask</span>
+							<span className="@max-2xl/bar:hidden">Ask</span>
 						</button>
 					</Hint>
 					<CalculatorButton shortcut />
@@ -1596,7 +1596,7 @@ export function Chat({
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
 						>
 							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-							<span className="max-sm:hidden">Plan</span>
+							<span className="@max-2xl/bar:hidden">Plan</span>
 						</button>
 </Hint>
 					)}
@@ -1622,7 +1622,7 @@ export function Chat({
 							data-testid="phase-chip"
 							data-phase="practice"
 							aria-hidden="true"
-							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-sm font-medium text-muted-foreground max-sm:hidden"
+							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-sm font-medium text-muted-foreground @max-2xl/bar:hidden"
 						>
 							<DumbbellIcon className="size-3" />
 							Practice

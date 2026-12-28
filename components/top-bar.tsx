@@ -21,6 +21,11 @@
  * - SidebarToggle FIRST — the sidebar reopen when closed, with its
  *   Electron traffic-light gutter (lh-closed-toggle).
  * - border-b border-border px-3, gap-3 rhythm.
+ * - lh-wco-gutter — clear of the Windows/Linux minimize/maximize/close
+ *   buttons. tests/top-bar-law.test.ts fails on a page bar without it.
+ * - @container/bar — children shorten their labels by the room the bar
+ *   really has (`@max-2xl/bar:hidden`), not by the window's width: an open
+ *   sidebar, a side panel or the window buttons all take from it.
  *
  * The consumer brings the title (font-title text-3xl tracking-tight) and
  * any right-side controls. THE TITLE LAW (owner round 11, 2026-10-05):
@@ -40,12 +45,15 @@
 
 import type { ReactNode } from "react";
 import { SidebarToggle } from "@/components/sidebar";
+import { cn } from "@/lib/utils";
 
 export function TopBar({
+	className,
 	drag = true,
 	onMouseDown,
 	children,
 }: {
+	className?: string;
 	drag?: boolean;
 	onMouseDown?: React.MouseEventHandler<HTMLElement>;
 	children?: ReactNode;
@@ -53,7 +61,7 @@ export function TopBar({
 	return (
 		<header
 			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}lh-wco-gutter flex h-15 select-none items-center gap-3 border-b border-border px-3`}
+			className={cn(drag && "lh-drag", "lh-wco-gutter @container/bar relative z-20 flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3", className)}
 		>
 			<SidebarToggle />
 			{children}

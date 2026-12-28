@@ -883,10 +883,13 @@ export function SidebarShell({ children }: { children: React.ReactNode }) {
 				/>
 				<aside
 					data-testid="sidebar"
+					data-open={open || undefined}
 					aria-hidden={!open}
+					// Closed means gone for the keyboard too, not only for the eye.
+					inert={!open}
 					className={cn(
-						"sidebar-motion fixed inset-y-0 left-0 z-40 w-72 overflow-hidden border-r bg-background shadow-xl duration-200",
-						open ? "translate-x-0" : "-translate-x-full",
+						"lh-drawer sidebar-motion fixed inset-y-0 left-0 z-40 w-72 overflow-hidden border-r bg-background duration-200",
+						open ? "translate-x-0 shadow-xl" : "-translate-x-full",
 					)}
 				>
 					{children}
@@ -899,6 +902,7 @@ export function SidebarShell({ children }: { children: React.ReactNode }) {
 			data-testid="sidebar"
 			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
+			inert={!open}
 		>
 			{children}
 		</aside>

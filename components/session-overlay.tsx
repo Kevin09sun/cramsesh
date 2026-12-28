@@ -16,9 +16,9 @@ import { SvgImage } from "@/components/artifacts/svg-image";
  * below the top bar, right of the sidebar, where the transcript and dock
  * live), so the 60px drag bar stays sharp, visible, and draggable and the X
  * can never land in drag territory — the old `fixed inset-0` overlays put it
- * exactly there, which is what drove this redesign. Surface: 80% background +
- * blur (user-decided) — the transcript ghosts through while the focus owns
- * the session area.
+ * exactly there, which is what drove this redesign. The surface is solid,
+ * like every flat surface since #53: text showing through made the chart
+ * hard to read.
  *
  * The chart source registers from wherever it lives in the transcript
  * (md-blocks' expand button) via the context below; the CHAT PAGE owns the
@@ -214,9 +214,8 @@ export function MermaidOverlay({
 			data-testid="mermaid-overlay"
 			// SESSION-SCOPED (not fixed): mounts absolute inside the chat
 			// page's session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through (owner
-			// decision, 2026-09-19).
-			className="absolute inset-0 z-40 flex flex-col bg-background/80 p-4"
+			// sidebar.
+			className="absolute inset-0 z-40 flex flex-col bg-background p-4"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Diagram focus"

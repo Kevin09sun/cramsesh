@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { SidebarToggle } from "@/components/sidebar";
+import { TopBar } from "@/components/top-bar";
 import { buttonVariants } from "@/components/ui/button";
 import { NewTestLink } from "@/components/study-session-list";
 import { readinessPercent } from "@/src/core";
@@ -26,16 +26,15 @@ export default function TestsPage() {
 
 	return (
 		<div className="relative flex h-dvh flex-col">
-			<header className="flex h-15 shrink-0 items-center gap-2 border-b border-border px-3">
-				<SidebarToggle />
+			<TopBar>
 				<h1 className="font-title text-xl tracking-tight">Tests</h1>
 				<div className="ml-auto flex items-center gap-2">
-					<Link href="/tests/speed-test" data-testid="speed-test-link" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+					<Link href="/tests/speed-test" data-testid="speed-test-link" className={buttonVariants({ variant: "ghost", size: "sm", className: "@max-2xs/bar:hidden" })}>
 						Speed test
 					</Link>
 					<NewTestLink />
 				</div>
-			</header>
+			</TopBar>
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-3xl px-6 py-8">
 					{tests.length === 0 ? (
@@ -85,7 +84,7 @@ export default function TestsPage() {
 													</span>
 												</div>
 												<div
-													className="mt-3 h-2 overflow-hidden rounded-full bg-muted"
+													className="mt-3 h-2 overflow-hidden rounded-full bg-border"
 													aria-hidden="true"
 												>
 													<div

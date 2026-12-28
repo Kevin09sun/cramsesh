@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { SidebarToggle } from "@/components/sidebar";
+import { TopBar } from "@/components/top-bar";
 import { SpeedTestRunView } from "@/components/speed-test/speed-test-run-view";
 import { speedTestRun } from "@/src/server";
 
@@ -15,8 +15,7 @@ export default async function SpeedTestRunPage({ params }: { params: Promise<{ i
 	if (!item) notFound();
 	return (
 		<div className="relative flex h-dvh flex-col">
-			<header className="flex h-15 shrink-0 items-center gap-2 border-b border-border px-3">
-				<SidebarToggle />
+			<TopBar>
 				<Link href="/tests/speed-test" className="text-sm text-muted-foreground hover:text-foreground">
 					Speed test
 				</Link>
@@ -24,7 +23,7 @@ export default async function SpeedTestRunPage({ params }: { params: Promise<{ i
 				<h1 className="font-title text-xl tracking-tight">
 					{new Date(item.run.createdAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
 				</h1>
-			</header>
+			</TopBar>
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-3xl px-6 py-8">
 					<SpeedTestRunView item={item} />

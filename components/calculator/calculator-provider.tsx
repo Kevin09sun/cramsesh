@@ -80,7 +80,7 @@ export function CalculatorButton({ shortcut = false }: { shortcut?: boolean }) {
 				className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
 			>
 				<CalculatorIcon className="size-3.5 text-primary" aria-hidden />
-				<span className="max-lg:hidden">Calculator</span>
+				<span className="@max-3xl/bar:hidden">Calculator</span>
 			</button>
 		</Hint>
 	);

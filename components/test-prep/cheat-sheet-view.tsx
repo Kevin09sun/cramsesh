@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { SidebarToggle } from "@/components/sidebar";
+import { TopBar } from "@/components/top-bar";
 import { normalizeCheatSheet } from "@/src/core";
 import type { CheatSheet, CheatSheetBuild, CheatSheetSection, TestRecord } from "@/src/core";
 
@@ -372,8 +372,7 @@ export function CheatSheetPage({ test }: { test: TestRecord }) {
 	const router = useRouter();
 	return (
 		<div className="relative flex h-dvh flex-col">
-			<header className="flex h-15 shrink-0 items-center gap-2 border-b border-border px-3 print:hidden">
-				<SidebarToggle />
+			<TopBar className="print:hidden">
 				<Link
 					href="/tests"
 					className="text-xs text-muted-foreground transition-colors hover:text-foreground"
@@ -381,7 +380,7 @@ export function CheatSheetPage({ test }: { test: TestRecord }) {
 					Tests
 				</Link>
 				<span className="min-w-0 truncate text-sm text-muted-foreground">{test.title}</span>
-			</header>
+			</TopBar>
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-[920px] px-6 py-8 print:p-0">
 					<CheatSheetView test={test} navigate={(target) => router.push(target)} />

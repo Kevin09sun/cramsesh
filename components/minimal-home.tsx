@@ -136,13 +136,13 @@ export function MinimalHome({
 		<div className="relative h-full">
 			{/* The quiet summary — centered, biased up off the composer. */}
 			<div className="pointer-events-none flex h-full items-center justify-center pb-40">
-				<KnowledgeSummary
-					propositions={snapshot?.propositions.length ?? 0}
-					chains={snapshot?.chains.length ?? 0}
+				{snapshot !== null && <KnowledgeSummary
+					propositions={snapshot.propositions.length}
+					chains={snapshot.chains.length}
 					teachSessions={teachSessions}
 					practiceSessions={practiceSessions}
-					importedNotes={Object.keys(snapshot?.fileSources ?? {}).length}
-				/>
+					importedNotes={Object.keys(snapshot.fileSources ?? {}).length}
+				/>}
 			</div>
 
 			{/* The chrome survivors in the graph view's own places (owner,
@@ -182,7 +182,8 @@ export function MinimalHome({
 			    order, so a full-bleed surface covering the drag band must
 			    paint after everything it covers. */}
 			<ChainTableOverlay
-				open={chainsOpen}
+				// Not before the map has loaded: it would claim "0 chains".
+				open={chainsOpen && snapshot !== null}
 				nodes={snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}
