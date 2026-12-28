@@ -1565,7 +1565,7 @@ export function Chat({
 						{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the plan card is the glance view. */}
-					<Hint label="Ask about something without leaving the lesson" side="bottom">
+					<Hint label="Ask without leaving the lesson" side="bottom">
 						<button
 							type="button"
 							data-testid="side-chat-chip"
@@ -1578,7 +1578,7 @@ export function Chat({
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1 text-sm font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
 						>
 							<MessageCircleQuestionIcon className="size-3.5 text-primary" aria-hidden />
-							<span className="max-sm:hidden">Ask</span>
+							Ask
 						</button>
 					</Hint>
 					{planTree && (

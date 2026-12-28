@@ -296,10 +296,12 @@ export function SideChat({ chatId, areaRef, open, onOpenChange, anchorId, questi
 								}}
 								className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4"
 							>
+								{!thread && !sending && !loaded && chosen !== null && !error && <div className="m-auto"><BrailleSpinner label="Loading" /></div>}
 								{!thread && !sending && (loaded || chosen === null) && (
 									<div className="m-auto max-w-64 text-center text-sm text-balance text-muted-foreground">
 										<p>Stuck on something? Ask here. Your place in the lesson stays put.</p>
-										{questionOpen && <p className="mt-2">You can ask about the open question too. You&apos;ll get help understanding it, not the answer.</p>}
+										{questionOpen && <p className="mt-2">Ask about the open question too. You&apos;ll get help, not the answer.</p>}
+										<p className="mt-2">You can also select text in the lesson to ask about it.</p>
 									</div>
 								)}
 								<SideMessages thread={thread} sending={sending} answer={answer} />

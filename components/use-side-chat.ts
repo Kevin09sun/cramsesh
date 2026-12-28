@@ -66,6 +66,7 @@ export function canRetrySide(thread: SideChatThread | undefined): boolean {
 export function useSideChat(chatId: string, active: boolean) {
 	const [threads, setThreads] = useState<SideChatThread[]>([]);
 	const [loaded, setLoaded] = useState(false);
+	const [loadFailed, setLoadFailed] = useState(false);
 	/** Text so far, per conversation being answered. */
 	const [answering, setAnswering] = useState<Record<string, string>>({});
 	const [sending, setSending] = useState<SideDraft | null>(null);
@@ -114,7 +115,8 @@ export function useSideChat(chatId: string, active: boolean) {
 	const refresh = useCallback(async () => {
 		const before = revision.current;
 		const res = await fetch(`/api/chats/${chatId}/side-chats`, { cache: "no-store" }).catch(() => null);
-		if (!res?.ok || !mounted.current) return;
+		if (!mounted.current) return;
+		if (!res?.ok) { setLoadFailed(true); return; }
 		const listed = (await res.json()) as { threads: SideChatThread[]; answering: Record<string, string> };
 		if (!mounted.current) return;
 		setLoaded(true);
@@ -183,5 +185,5 @@ export function useSideChat(chatId: string, active: boolean) {
 		void fetch(`/api/chats/${chatId}/side-chats/${threadId}/stop`, { method: "POST" }).catch(() => {});
 	}, [chatId]);
 
-	return { threads, loaded, answering, sending, error, clearError: useCallback(() => setError(null), []), ask, stop };
+	return { threads, loaded, answering, sending, error: error ?? (loadFailed && !loaded ? "Your earlier questions couldn't be loaded. Close this and open it again." : null), clearError: useCallback(() => setError(null), []), ask, stop };
 }

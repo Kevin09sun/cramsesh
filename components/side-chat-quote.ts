@@ -21,8 +21,21 @@ function elementOf(node: Node): Element | null {
 	return node.nodeType === 1 ? (node as Element) : node.parentElement;
 }
 
+const WORD = /[\p{L}\p{N}'’]/u;
+
+/** Grow a cut to the ends of the words it falls in. */
+export function wordEdges(before: string, from: number, after: string, to: number): [number, number] {
+	if (WORD.test(before[from] ?? "")) while (from > 0 && WORD.test(before[from - 1]!)) from--;
+	if (WORD.test(after[to - 1] ?? "")) while (to < after.length && WORD.test(after[to]!)) to++;
+	return [from, to];
+}
+
 export function rangeQuote(range: Range): string {
 	const whole = range.cloneRange();
+	const text = (node: Node) => (node.nodeType === 3 ? node.textContent ?? "" : "");
+	const [start, end] = wordEdges(text(range.startContainer), range.startOffset, text(range.endContainer), range.endOffset);
+	whole.setStart(range.startContainer, start);
+	whole.setEnd(range.endContainer, end);
 	// Half a formula has no source of its own: take all of it.
 	const from = elementOf(whole.startContainer)?.closest(".katex");
 	const to = elementOf(whole.endContainer)?.closest(".katex");

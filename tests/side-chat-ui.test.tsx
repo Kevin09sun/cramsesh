@@ -4,7 +4,7 @@ import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { sideChatLessonDocument, type LhMessage, type SideChatThread } from "../src/core/index.ts";
 import { SideMessages } from "../components/side-chat.tsx";
-import { fragmentText } from "../components/side-chat-quote.ts";
+import { fragmentText, wordEdges } from "../components/side-chat-quote.ts";
 import { canRetrySide, readSideStream, sideChatsByRecency, SideStreamLost } from "../components/use-side-chat.ts";
 
 const thread = (id: string, messages: Partial<SideChatThread["messages"][number]>[]): SideChatThread => ({
@@ -63,6 +63,13 @@ describe("quoting the lesson", () => {
 	it("writes each formula once, as it was typed", () => {
 		assert.equal(quote(`<p>At ${math("t=0")}, it falls.</p>`), "At $t=0$, it falls.");
 		assert.equal(quote(`<p>So</p><span class="katex-display">${math("v=at")}</span>`), "So\n\n$$\nv=at\n$$");
+	});
+	it("takes whole words, and nothing beyond them", () => {
+		const text = "from the ground up";
+		assert.deepEqual(wordEdges(text, 2, text, 11), [0, 15]);
+		assert.deepEqual(wordEdges(text, 5, text, 8), [5, 8]);
+		assert.deepEqual(wordEdges(text, 4, text, 9), [4, 9]);
+		assert.deepEqual(wordEdges("", 3, "", 1), [3, 1], "an element's offset is left alone");
 	});
 	it("keeps paragraphs apart and leaves buttons out", () => {
 		assert.equal(quote("<p>One</p><p>Two<button>Copy</button></p>"), "One\nTwo");
