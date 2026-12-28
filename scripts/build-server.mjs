@@ -77,6 +77,22 @@ for (const extra of ["dist", path.join("node_modules", "electron")]) {
 	}
 }
 
+// 2d) The installer copies links as plain folders. A linked package at the top
+// of node_modules still finds its dependencies after that; one nested inside
+// another package leaves them behind and fails only in the installed app.
+const linkDir = path.join(STANDALONE, ".next", "node_modules");
+const links = !exists(linkDir) ? [] : fs.readdirSync(linkDir).flatMap((name) =>
+	name.startsWith("@") ? fs.readdirSync(path.join(linkDir, name)).map((inner) => path.join(name, inner)) : [name]);
+for (const link of links) {
+	if (!fs.lstatSync(path.join(linkDir, link)).isSymbolicLink()) continue;
+	const target = fs.realpathSync(path.join(linkDir, link));
+	const inside = path.relative(fs.realpathSync(path.join(STANDALONE, "node_modules")), target);
+	if (!inside.split(path.sep).includes("node_modules")) continue;
+	console.error(`[build-server] REFUSING: ${link} points at ${inside}, which loses its dependencies in the installer.`);
+	console.error("             Bundle that package: add it to transpilePackages in next.config.ts.");
+	process.exit(1);
+}
+
 // 3) Sanity: the runtime-read prompt assets must be present (the teacher
 //    agent reads them from disk at request time).
 for (const asset of [
