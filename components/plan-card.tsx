@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { CheckIcon, MinusIcon, WaypointsIcon } from "lucide-react";
 import {
 	apSessionTopics,
@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 
 /** Room beside the dock below which the card starts as a pill. */
 export const PLAN_CARD_MIN_W = 168;
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 const SHRUNK_KEY = "lh:plan-card-shrunk";
 
 export type SessionPlan =
@@ -74,7 +75,9 @@ export function useSessionPlan({ messages, chatId, testId, apCourseId, apSitting
 		if (!source) return;
 		try {
 			const res = await fetch(source, { cache: "no-store" });
-			if (res.ok) setRecord((await res.json()) as TestRecord | ApCourseRecord);
+			const next = res.ok ? ((await res.json()) as TestRecord | ApCourseRecord) : null;
+			// Two reads can finish out of order; the older one must not win.
+			if (next) setRecord((held) => (held && held.updatedAt > next.updatedAt ? held : next));
 		} catch {
 			// A failed read keeps the last list; the next event retries.
 		}
@@ -98,17 +101,19 @@ export function useSessionPlan({ messages, chatId, testId, apCourseId, apSitting
 /** "Idea 5 of 12" for a lesson, "7 of 18 questions" for practice. */
 export function planCount(plan: SessionPlan): string {
 	if (plan.kind === "topics") return `${plan.done} of ${plan.total} ${plan.unit}`;
-	return plan.started ? `Idea ${plan.position} of ${plan.tree.nodes.length}` : `${plan.tree.nodes.length} ideas`;
+	return plan.started ? `Idea ${plan.position} of ${plan.tree.nodes.length}` : plan.tree.nodes.length === 1 ? "1 idea" : `${plan.tree.nodes.length} ideas`;
 }
 
-export function PlanCard({ plan, onOpenPlan, onShrink, className }: {
+export function PlanCard({ plan, onOpenPlan, onShrink, className, style }: {
 	plan: SessionPlan;
 	onOpenPlan: () => void;
 	onShrink: () => void;
 	className?: string;
+	style?: CSSProperties;
 }) {
 	return (
 		<section
+			style={style}
 			data-testid="plan-card"
 			aria-label="Your plan"
 			className={cn("pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card shadow-sm", className)}
@@ -221,7 +226,8 @@ export function PlanPill({ plan, onOpen }: { plan: SessionPlan; onOpen: () => vo
 export function usePlanCardShrunk(roomy: boolean): [boolean, (shrunk: boolean) => void] {
 	const [beside, setBeside] = useState(false);
 	const [over, setOver] = useState(true);
-	useEffect(() => {
+	// Before the first paint, or a shrunk card would flash open.
+	useIsoLayoutEffect(() => {
 		try { setBeside(localStorage.getItem(SHRUNK_KEY) === "1"); } catch { /* storage blocked: shown */ }
 	}, []);
 	const set = useCallback((shrunk: boolean) => {

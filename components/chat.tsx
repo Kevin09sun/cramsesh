@@ -2843,7 +2843,7 @@ function DockOverlay({
 					<div className="pointer-events-none absolute bottom-5 right-4 flex flex-col items-end justify-end" style={{ height: `max(${PLAN_CARD_H}px, calc(100% + ${GRADIENT_H - 32}px))`, left: `calc(50% + ${DOCK_W / 2 + MARGIN_GAP}px)` }}>
 						{planShrunk
 							? <PlanPill plan={plan} onOpen={() => setPlanShrunk(false)} />
-							: <PlanCard plan={plan} onOpenPlan={onOpenPlan} onShrink={() => setPlanShrunk(true)} className={`${plan.kind === "map" ? "h-[232px]" : "h-80"} max-h-full w-full max-w-80`} />}
+							: <PlanCard plan={plan} onOpenPlan={onOpenPlan} onShrink={() => setPlanShrunk(true)} className={`${plan.kind === "map" ? "" : "h-80"} max-h-full w-full max-w-80`} style={plan.kind === "map" ? { height: PLAN_CARD_H } : undefined} />}
 					</div>
 				)}
 			</div>

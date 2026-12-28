@@ -692,6 +692,8 @@ export function PlanDiagram({
 						href={href}
 						aria-label={`${n.title}: go to where it was taught`}
 						className="group/plan-node cursor-pointer outline-none"
+						// The browser would drag the link instead of panning the map.
+						onDragStart={(event) => event.preventDefault()}
 						onClick={(event) => onNodeClick?.(href, event)}
 					>
 						{node}
@@ -959,7 +961,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		>
 			<div className="mb-2 flex items-center gap-2">
 				<span className="text-sm font-medium">The plan</span>
-				<span className="text-xs text-muted-foreground">Click an idea to go to where it was taught</span>
+				{tree?.nodes.some((node) => nodeLink?.(node.id)) && <span className="text-xs text-muted-foreground">Click an idea to go to where it was taught</span>}
 				<Hint label="Close" binding="escape" side="left">
 <button
 					type="button"
