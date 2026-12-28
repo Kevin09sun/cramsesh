@@ -1076,7 +1076,7 @@ export function Chat({
 	const [planOpen, setPlanOpen] = useState(false);
 	const [sideOpen, setSideOpen] = useState(false);
 	// A message still being written is not saved yet, so it can't be asked about.
-	const sideAnchorId = useMemo(() => (busy ? undefined : nativeMessages.findLast((m) => m.role === "assistant" && userFacingTextOf(m.content).join("").trim() !== "")?.id), [busy, nativeMessages]);
+	const sideAnchorId = useMemo(() => (busy ? undefined : nativeMessages.findLast((m) => m.role === "assistant" && !m.id.startsWith("c_") && userFacingTextOf(m.content).join("").trim() !== "")?.id), [busy, nativeMessages]);
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);

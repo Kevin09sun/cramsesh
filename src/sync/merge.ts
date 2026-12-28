@@ -750,7 +750,8 @@ function mergeSideChats(aVal: unknown, bVal: unknown): unknown {
 			messages: [...thread.messages.values()].sort((x, y) => {
 				const atX = typeof x.at === "string" ? x.at : "";
 				const atY = typeof y.at === "string" ? y.at : "";
-				return compareStrings(atX, atY) || compareStrings(String(x.id), String(y.id));
+				// Saved in the same instant: the question comes before its answer.
+				return compareStrings(atX, atY) || compareStrings(String(y.role), String(x.role)) || compareStrings(String(x.id), String(y.id));
 			}),
 		}))
 		.sort((x, y) => {

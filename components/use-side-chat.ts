@@ -72,6 +72,8 @@ export function useSideChat(chatId: string, active: boolean) {
 	const [sending, setSending] = useState<SideDraft | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const streams = useRef(new Map<string, AbortController>());
+	// Every open request, including one whose conversation has no id yet.
+	const controllers = useRef(new Set<AbortController>());
 	// A list read before a stream event is older than that event.
 	const revision = useRef(0);
 	const mounted = useRef(true);
@@ -87,10 +89,17 @@ export function useSideChat(chatId: string, active: boolean) {
 	const follow = useCallback(async (request: (signal: AbortSignal) => Promise<Response>, known: string | undefined, onThread?: (id: string) => void) => {
 		const controller = new AbortController();
 		let id = known;
-		if (id) streams.current.set(id, controller);
+		// One follower per conversation: two would each add the same words.
+		const claim = (threadId: string) => {
+			const other = streams.current.get(threadId);
+			if (other !== controller) other?.abort();
+			streams.current.set(threadId, controller);
+		};
+		if (id) claim(id);
+		controllers.current.add(controller);
 		try {
 			await readSideStream(await request(controller.signal), (event) => {
-				if (!mounted.current) return;
+				if (!mounted.current || controller.signal.aborted) return;
 				if (event.type === "text") {
 					if (id) setAnswering((held) => ({ ...held, [id!]: (held[id!] ?? "") + event.text }));
 				} else if (event.type === "error") {
@@ -99,12 +108,13 @@ export function useSideChat(chatId: string, active: boolean) {
 					adopt(event.thread);
 					if (event.type !== "thread") return;
 					id = event.thread.id;
-					streams.current.set(id, controller);
+					claim(id);
 					setAnswering((held) => ({ ...held, [id!]: "" }));
 					onThread?.(id);
 				}
 			});
 		} finally {
+			controllers.current.delete(controller);
 			if (id && streams.current.get(id) === controller) {
 				streams.current.delete(id);
 				if (mounted.current) setAnswering((held) => Object.fromEntries(Object.entries(held).filter(([key]) => key !== id)));
@@ -136,10 +146,10 @@ export function useSideChat(chatId: string, active: boolean) {
 	useServerResync(() => { if (asked.current) void refresh(); });
 	useEffect(() => {
 		mounted.current = true;
-		const open = streams.current;
+		const open = controllers.current;
 		return () => {
 			mounted.current = false;
-			for (const controller of open.values()) controller.abort();
+			for (const controller of open) controller.abort();
 			open.clear();
 		};
 	}, []);
@@ -148,6 +158,7 @@ export function useSideChat(chatId: string, active: boolean) {
 	const unconfirmed = useRef<{ key: string; requestId: string } | null>(null);
 	/** Resolves true once the server has the question. */
 	const ask = useCallback(async (input: SideDraft & { threadId?: string; anchorId?: string; retry?: boolean }, onThread: (id: string) => void): Promise<boolean> => {
+		if (input.threadId && streams.current.has(input.threadId)) return false; // a second click
 		const key = JSON.stringify([input.threadId, input.text, input.quotes, input.retry]);
 		const requestId = unconfirmed.current?.key === key ? unconfirmed.current.requestId : newMessageId();
 		unconfirmed.current = { key, requestId };
@@ -165,7 +176,7 @@ export function useSideChat(chatId: string, active: boolean) {
 					...(input.threadId ? { threadId: input.threadId } : input.anchorId ? { anchor: { messageId: input.anchorId } } : {}),
 					...(input.retry ? { retry: true } : { text: input.text, quotes: input.quotes }),
 				}),
-			}), undefined, (id) => {
+			}), input.threadId, (id) => {
 				saved = true;
 				unconfirmed.current = null;
 				settle();

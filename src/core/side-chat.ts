@@ -515,15 +515,15 @@ function concludedMarkdown(messages: readonly LhMessage[], input: unknown, resul
 }
 
 /** The shared spoiler-safe lesson projection. */
-function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut = false) {
+function projectSideChatLesson(messages: readonly LhMessage[]) {
 	const blocks: { index: number; text: string; assessment?: boolean }[] = [];
 	const add = (index: number, text: string, assessment = false) => { blocks.push({ index, text, assessment }); };
 	let start = 0;
 	const marker = activeCompactionOf(messages);
 	if (marker) {
 		const kept = keptIndexFor(messages, marker);
-		if (kept >= 0 || conservativeCut) {
-			start = kept >= 0 ? kept : messages.indexOf(marker) + 1;
+		if (kept >= 0) {
+			start = kept;
 			// A model-private summary may contain the open assessment's key.
 			add(-1, "### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.");
 		}

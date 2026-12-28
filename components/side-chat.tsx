@@ -190,6 +190,9 @@ export function SideChat({ chatId, areaRef, open, onOpenChange, anchorId, questi
 	const canSend = !busy && text.trim() !== "";
 
 	useEffect(() => { if (open && !listing) inputRef.current?.focus({ preventScroll: true }); }, [open, listing, thread?.id]);
+	// Settle on one conversation, or an answer arriving elsewhere would swap it.
+	const newest = recent[0]?.id ?? null;
+	useEffect(() => { if (loaded && chosen === undefined) setChosen(newest); }, [loaded, chosen, newest]);
 	useLayoutEffect(() => {
 		const scroller = scrollRef.current;
 		if (scroller && pinned.current) scroller.scrollTop = scroller.scrollHeight;
@@ -213,6 +216,28 @@ export function SideChat({ chatId, areaRef, open, onOpenChange, anchorId, questi
 		setQuotes((held) => (held.length > 0 ? held : draft.quotes));
 	};
 
+	// Plain keys belong to the panel; the open question also listens for Enter,
+	// Tab, arrows and Space. It listens on the document, and so does React, so
+	// only a listener on the panel itself is early enough to keep them apart.
+	const panelRef = useRef<HTMLElement>(null);
+	const sendRef = useRef(send);
+	sendRef.current = send;
+	useEffect(() => {
+		const panel = panelRef.current;
+		if (!open || !panel) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.ctrlKey || event.metaKey || event.altKey) return;
+			event.stopPropagation();
+			if (event.key === "Escape") onOpenChange(false);
+			else if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.target === inputRef.current) {
+				event.preventDefault();
+				void sendRef.current();
+			}
+		};
+		panel.addEventListener("keydown", onKeyDown);
+		return () => panel.removeEventListener("keydown", onKeyDown);
+	}, [open, onOpenChange]);
+
 	return (
 		<>
 			<SelectionAsk
@@ -229,6 +254,7 @@ export function SideChat({ chatId, areaRef, open, onOpenChange, anchorId, questi
 			/>
 			{open && (
 				<aside
+					ref={panelRef}
 					aria-label="Side questions"
 					data-testid="side-chat"
 					data-beside={beside || undefined}
@@ -237,12 +263,6 @@ export function SideChat({ chatId, areaRef, open, onOpenChange, anchorId, questi
 						"flex min-h-0 flex-col bg-background outline-none",
 						beside ? "w-[22rem] shrink-0 border-l" : "absolute inset-0 z-30",
 					)}
-					onKeyDown={(event) => {
-						if (event.key === "Escape") onOpenChange(false);
-						// Plain keys belong to this panel: the open question also
-						// listens for Enter, Tab, arrows and Space.
-						if (!event.ctrlKey && !event.metaKey && !event.altKey) event.stopPropagation();
-					}}
 				>
 					<div className="flex h-12 shrink-0 items-center gap-1 border-b pl-4 pr-2">
 						{listing && (
@@ -332,11 +352,6 @@ export function SideChat({ chatId, areaRef, open, onOpenChange, anchorId, questi
 										placeholder={quotes.length > 0 ? "What about it?" : thread ? "Ask a follow-up…" : "Ask a question…"}
 										className="max-h-40 min-h-9 resize-none border-0 bg-transparent px-2 py-1.5 shadow-none focus-visible:ring-0 dark:bg-transparent"
 										onChange={(event) => setText(event.target.value)}
-										onKeyDown={(event) => {
-											if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-											event.preventDefault();
-											void send();
-										}}
 									/>
 									{answer !== undefined && thread ? (
 										<Button type="button" variant="secondary" size="icon" aria-label="Stop answering" onClick={() => stop(thread.id)}>
