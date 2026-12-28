@@ -85,6 +85,24 @@ describe("desktop standalone payload", () => {
 		}
 	});
 
+	it("refuses a linked package that would lose its dependencies in the installer", () => {
+		for (const [name, target, status] of [
+			["pdfjs-dist-1a2b", "pdfjs-dist", 0],
+			["@napi-rs/canvas-1a2b", "@napi-rs/canvas", 0],
+			["shiki-1a2b", "@streamdown/code/node_modules/shiki", 1],
+		] as const) {
+			withPayload(({ root, write, run }) => {
+				write(path.join(STANDALONE, "node_modules", target, "package.json"), "{}");
+				const link = path.join(root, STANDALONE, ".next", "node_modules", name);
+				fs.mkdirSync(path.dirname(link), { recursive: true });
+				fs.symlinkSync(path.join(root, STANDALONE, "node_modules", target), link, "junction");
+				const result = run();
+				assert.equal(result.status, status, String(result.stderr));
+				if (status) assert.match(String(result.stderr), /REFUSING: shiki-1a2b[\s\S]*transpilePackages/);
+			});
+		}
+	});
+
 	it("still refuses a missing runtime prompt asset", () => {
 		withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, PROMPT));

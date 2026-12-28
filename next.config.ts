@@ -121,6 +121,12 @@ const nextConfig: NextConfig = {
 			"node_modules/bignumber.js/**/*",
 		],
 	},
+	// Next keeps shiki out of the bundle by default and reaches it through a
+	// link in .next/node_modules. Ours is nested in @streamdown/code, and the
+	// installer copies links as plain folders, so it lost its @shikijs parts
+	// and every directly opened session page answered 500. build-server.mjs
+	// refuses any other nested package that would break the same way.
+	transpilePackages: ["shiki"],
 	// Framework-free core lives in src/ (plain TS, imported by routes and CLI alike).
 	// The pi engine must stay external: its providers are runtime-loaded Node
 	// code (undici streams, catalog data) that breaks when bundled into routes.
