@@ -47,16 +47,27 @@ export function balance(t: Tvm, n: number, digits?: number): number {
 export const principal = (t: Tvm, a: number, b: number, digits?: number) => chk(balance(t, b, digits) - balance(t, a - 1, digits));
 export const interest = (t: Tvm, a: number, b: number, digits?: number) => chk((b - a + 1) * rounded(t.PMT, digits) - principal(t, a, b, digits));
 
-const spreadFlows = (flows: number[], freq?: number[]) => {
-	if (freq && freq.length !== flows.length) return fail("DIMENSION MISMATCH");
-	if (freq?.some((f) => !isInt(f) || f < 0 || f >= 10_000)) return fail("DOMAIN");
-	return freq ? flows.flatMap((v, i) => Array.from({ length: Math.round(freq[i]!) }, () => v)) : flows;
+/** How often each cash flow comes, one after the other. */
+const timesOf = (flows: number[], freq?: number[]): number[] => {
+	if (!freq) return flows.map(() => 1);
+	if (freq.length !== flows.length) return fail("DIMENSION MISMATCH");
+	return freq.some((f) => !isInt(f) || f < 0 || f >= 10_000) ? fail("DOMAIN") : freq.map(Math.round);
 };
-export const npv = (percent: number, first: number, flows: number[], freq?: number[]) => chk(spreadFlows(flows, freq).reduce((s, v, i) => s + v / (1 + percent / 100) ** (i + 1), first));
+/** A flow that repeats is added up in one step, so long lists stay quick. */
+export function npv(percent: number, first: number, flows: number[], freq?: number[]): number {
+	if (percent <= -100) return fail("DOMAIN");
+	const shrink = -Math.log1p(percent / 100);
+	let total = first, before = 0;
+	timesOf(flows, freq).forEach((times, i) => {
+		total += flows[i]! * Math.exp(shrink * (before + 1)) * (shrink === 0 ? times : Math.expm1(shrink * times) / Math.expm1(shrink));
+		before += times;
+	});
+	return chk(total);
+}
 export function irr(first: number, flows: number[], freq?: number[]): number {
-	const all = [first, ...spreadFlows(flows, freq)];
+	const times = timesOf(flows, freq), all = [first, ...flows.filter((_, i) => times[i]! > 0)];
 	if (!all.some((v) => v > 0) || !all.some((v) => v < 0)) return fail("NO SIGN CHANGE");
-	return solveNear((p) => npv(p, first, flows, freq), 10, -99, 1e6);
+	return solveNear((p) => npv(p, first, flows, times), 10, -99, 1e6);
 }
 /** Days from one date to another, written MM.DDYY or DDMM.YY. */
 export function daysBetween(a: number, b: number): number {

@@ -167,7 +167,7 @@ export class Calculator {
 			const list = <T>(v: T[]): T[] => (Array.isArray(v) ? v : []);
 			const items = list(kept.items).filter((item) => (item?.k === "report" ? Array.isArray(item.lines) : Array.isArray(item?.row))), line = new LineEditor(list(kept.line));
 			this.env.load(kept.saved);
-			Object.assign(this, { items, line, entries: list(kept.entries).filter(Array.isArray), remember: { ...kept.remember } });
+			Object.assign(this, { items, line, entries: list(kept.entries).filter(Array.isArray), remember: Object.fromEntries(Object.entries(kept.remember ?? {}).filter(([, row]) => Array.isArray(row))) });
 			this.changed();
 		} catch { /* unreadable: start fresh */ }
 	}

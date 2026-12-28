@@ -17,7 +17,9 @@ export const MAX_LIST = 999;
 
 const num = (v: Value): Num => (typeof v === "number" || isCx(v) ? v : fail("DATA TYPE"));
 export const asReal = (v: Value): number => real(num(v));
-export const asInt = (v: Value): number => { const x = asReal(v); return isInt(x) ? Math.round(x) : fail("DOMAIN"); };
+/** A whole number to count with. Past 2^53 adding 1 changes nothing, so a
+ *  count would never end. */
+export const asInt = (v: Value): number => { const x = asReal(v); return isInt(x) && Number.isSafeInteger(Math.round(x)) ? Math.round(x) : fail("DOMAIN"); };
 export const asList = (v: Value): number[] => (isList(v) ? v.map(real) : fail("DATA TYPE"));
 const asMat = (v: Value): number[][] => (isMat(v) ? v.mat : fail("DATA TYPE"));
 export const asStr = (v: Value): Row => (isStr(v) ? v.str : fail("DATA TYPE"));
@@ -444,7 +446,7 @@ export function equation(env: Env, name: string, x: Num | null): Value {
 export function sequence(env: Env, name: string, n: number): Num {
 	const first = Math.round(env.sys("nMin"));
 	const start = env.s.seqStart[name]!;
-	if (n < first) return fail("DOMAIN");
+	if (n < first || n > Number.MAX_SAFE_INTEGER) return fail("DOMAIN");
 	if (n - first < start.length) return start[n - first]!;
 	const known = env.seqCache.get(`${name}${n}`);
 	if (known !== undefined) return known;

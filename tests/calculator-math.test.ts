@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { randBin } from "../lib/calculator/dist.ts";
+import { irr, npv } from "../lib/calculator/finance.ts";
 import { Env } from "../lib/calculator/env.ts";
 import { compute, showFor, showValue, store } from "../lib/calculator/eval.ts";
 import { CalcError } from "../lib/calculator/num.ts";
@@ -56,8 +57,9 @@ describe("calculator, from the release review", () => {
 		check([
 			["binompdf(1000000,.5)", "ERR:INVALID DIMENSION"], ["binomcdf(1000000,.5)", "ERR:INVALID DIMENSION"], ["1000000000nCr500000000", "ERR:OVERFLOW"], ["1000000000nPr500000000", "ERR:OVERFLOW"],
 			["randBin(1000000000,0)", "0"], ["randBin(1000000000,1)", "1000000000"], ["invBinom(.5,1000000,.5)", "500000"], ["dim(binompdf(998,.5))", "999"],
-			["npv(5,0,{1},{1000000000})", "ERR:DOMAIN"], ["bal(1000000000)", "ERR:DOMAIN"],
-		]);
+			["npv(5,0,{1},{1000000000})", "ERR:DOMAIN"], ["npv(0,0,L1,L2)", "4994500500"], ["abs(npv(irr(⁻1,L1,L2),⁻1,L1,L2))<1ᴇ⁻6", "1"],
+			["Σ(1,X,10000000000000000,10000000000000000)", "ERR:DOMAIN"], ["u(10000000000000000)", "ERR:DOMAIN"], ["bal(1000000000)", "ERR:DOMAIN"],
+		], (env) => { env.s.lists.L1 = Array.from({ length: 999 }, (_, i) => i + 1); env.s.lists.L2 = env.s.lists.L1.map(() => 9999); env.s.sys.nMin = 1e16; env.s.eqs.u!.row = ["n"]; });
 		assert.ok(performance.now() - start < 2000);
 	});
 	it("draws large random counts from the right spread", () => {
@@ -73,12 +75,21 @@ describe("calculator, from the release review", () => {
 		Object.assign(env.s.sys, { "fin§N": 360, "I%": 8, PV: 100000, FV: 0, "P/Y": 12, "C/Y": 12 });
 		env.s.sys.PMT = -733.7645738793778;
 	}));
+	it("adds up repeated cash flows as if written out", () => {
+		for (const p of [12, 0.0001, 0, -3]) {
+			const plain = npv(p, -100, [30, 30, 30, 50, 50, 20]), short = npv(p, -100, [30, 99, 50, 20], [3, 0, 2, 1]);
+			assert.ok(Math.abs(plain - short) < 1e-10, `${p}: ${plain} ${short}`);
+			assert.ok(Math.abs(plain - [30, 30, 30, 50, 50, 20].reduce((s, v, i) => s + v / (1 + p / 100) ** (i + 1), -100)) < 1e-10);
+		}
+		assert.ok(Math.abs(irr(-100, [60, 60]) - irr(-100, [60], [2])) < 1e-10);
+	});
 	it("refuses dates that do not exist", () => check([["dbd(2.3124,3.0124)", "ERR:DOMAIN"], ["dbd(2.2924,3.0124)", "1"], ["dbd(2.2923,3.0123)", "ERR:DOMAIN"]]));
 	it("keeps its defaults when what was saved is damaged", () => {
 		const env = new Env();
-		env.load({ lists: null, sys: { Xmin: null, Xmax: 5 }, mode: "x", plots: [{ on: 3 }], eqs: [] } as never);
+		env.load({ lists: null, sys: { Xmin: null, Xmax: 5 }, mode: "x", ans: "x", plots: [{ on: 3 }], eqs: [] } as never);
 		const base = new Env().s;
-		assert.deepEqual([env.s.lists, env.s.sys.Xmin, env.s.sys.Xmax, env.s.mode, env.s.plots, env.s.eqs], [base.lists, base.sys.Xmin, 5, base.mode, base.plots, base.eqs]);
+		assert.deepEqual([env.s.lists, env.s.sys.Xmin, env.s.sys.Xmax, env.s.mode, env.s.ans, env.s.plots, env.s.eqs], [base.lists, base.sys.Xmin, 5, base.mode, 0, base.plots, base.eqs]);
+		env.load({ mode: { fix: -1 } } as never); assert.equal(env.s.mode.fix, null); env.load({ mode: { fix: 2 } } as never); assert.equal(env.s.mode.fix, 2);
 	});
 });
 

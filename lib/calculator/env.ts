@@ -108,11 +108,11 @@ export class Env {
 	reset(): void { this.s = fresh(); this.clearDrawings(); }
 	/** Put back what was saved; anything missing or damaged keeps its default. */
 	load(saved: Partial<Saved>): void {
-		const base = fresh(), top = mend(base, saved);
+		const base = fresh(), top = mend(base, saved), mode = mend(base.mode, top.mode);
 		this.s = {
-			...top, ans: saved.ans ?? base.ans,
+			...top, ans: typeof saved.ans === "number" || (typeof saved.ans === "object" && saved.ans) ? saved.ans : base.ans,
 			lists: mend(base.lists, top.lists), eqs: mend(base.eqs, top.eqs), seqStart: mend(base.seqStart, top.seqStart), sys: mend(base.sys, top.sys),
-			mode: mend(base.mode, top.mode), format: mend(base.format, top.format), tableAsk: mend(base.tableAsk, top.tableAsk),
+			mode: { ...mode, fix: Number.isInteger(mode.fix) && mode.fix! >= 0 && mode.fix! <= 9 ? mode.fix : null }, format: mend(base.format, top.format), tableAsk: mend(base.tableAsk, top.tableAsk),
 			plots: base.plots.map((plot, i) => mend(plot, top.plots[i])),
 		};
 	}
