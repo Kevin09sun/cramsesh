@@ -27,6 +27,7 @@ import type {
 	SessionCheckpoint,
 	TurnUsage,
 	NotesSource,
+	SideChatThread,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 import type { ApLearnScope, ApSitting } from "./ap.ts";
@@ -69,6 +70,11 @@ export interface ChatStore {
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
 	/** Persist the session plan tree (plan tools call this in execute). */
 	saveTree(id: string, tree: PlanTree): void;
+	/** Read-modify-write the side-question threads synchronously. Returns the
+	 *  stored threads, or null when the chat is gone (a side answer settling
+	 *  after deletion never recreates it). Silent and not conversation
+	 *  activity: updatedAt stays put. */
+	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
 	/** Append one usage entry to the record's turn log (the money channel,
 	 * 2026-09): idempotent per turn id — each request carries its own, so
 	 * a turn persisted twice appends once while continuation turns (which

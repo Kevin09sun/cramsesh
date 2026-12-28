@@ -10,6 +10,7 @@ import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
+import { sideChats } from "./side-chat.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -103,6 +104,9 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 	}
 	const blocker = runningWorkBlocker(chatId);
 	if (blocker) return blocker;
+	// Side answers never block deletion: stop them before the purge so no
+	// in-flight helper result can race the record removal.
+	sideChats.stopAll(chatId);
 	if (extractionStatuses().some((run) => run.chatId === chatId)) {
 		abortExtraction(chatId); // true cancellation — spend stops, nothing merges
 		const deadline = Date.now() + WIND_DOWN_TIMEOUT_MS;
@@ -171,6 +175,7 @@ function removeChatFiles(chatId: string): void {
 }
 
 function finishChatRecordDeletion(chatId: string): number {
+	sideChats.stopAll(chatId);
 	// Read the record before it is gone: an AP sitting's answers, and a
 	// linked Learn session's graded checks, live in its course (apCourseId
 	// is the link), and deletion forgets them there.
