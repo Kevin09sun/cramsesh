@@ -30,6 +30,8 @@ Setup ends with a short welcome guide to the four modes (Teach, Practice, Test p
 
 Choose **Teach** and describe what you want to understand. The agent probes your starting point, presents a plan, and teaches through explanations and checks. Reply naturally to accept or revise the plan.
 
+Your plan stays in the bottom-right corner: the idea you are on, how far along you are, and a small map. Click it for the full plan, then click an idea to go back to where it was taught. In a Test prep or AP practice session with several topics, the card lists them instead. Shrink it with **–**; in a narrow window and on a phone it starts as a small button.
+
 Use the thinking fields to explain your reasoning, uncertainty, or reaction—not only your selected answer. You can type or dictate. Your confidence is self-reported, not an independent assessment.
 
 Choose **Practice** for problems rather than a lesson. Start from selected graph material or describe material directly. Submit your thinking as you work; the model's committed solution is revealed when the problem concludes. Use **Next problem** when ready to continue.

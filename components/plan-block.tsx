@@ -469,6 +469,11 @@ const TEXT: Record<PlanNodeStatus, string> = {
 	// Full muted ink on light: the /80 fade falls under 4.5:1 on cream.
 	upcoming: "fill-muted-foreground dark:fill-muted-foreground/80 text-xs",
 };
+const MINI_BOX: Record<PlanNodeStatus, string> = {
+	current: "fill-amber-400 stroke-amber-500",
+	visited: "fill-foreground/50 stroke-foreground/50",
+	upcoming: "fill-background stroke-muted-foreground/60",
+};
 // The in-chat block speaks the dock language now (owner, plan-hug
 // round 2026-10-07): boxes in the lighter background variant like
 // the composer/dock shells — but the outlines STAY white (owner
@@ -493,7 +498,9 @@ export function PlanDiagram({
 	textCapScale,
 	naturalSize,
 	monochrome,
-	fill,
+	mini,
+	nodeLink,
+	onNodeClick,
 }: {
 	nodes: readonly LayoutNode[];
 	edges: ReadonlyArray<{ from: string; to: string }>;
@@ -515,11 +522,13 @@ export function PlanDiagram({
 	/** The in-chat block's mode: every node white (fill-none, white stroke
 	 *  and text, no glow) — statuses never show in the transcript (owner). */
 	monochrome?: boolean;
-	/** Meet-fits the diagram inside a fixed box (h-full w-full — the svg's
-	 *  default preserveAspectRatio centers + contains the viewBox): the
-	 *  dock band's marginalia mode, where the diagram must fit BOTH the
-	 *  flank's width and the band's height rather than run width-first. */
-	fill?: boolean;
+	/** The plan card's glance view: the whole plan contained in a fixed box
+	 *  (h-full w-full), far too small for titles — so coloured boxes only. */
+	mini?: boolean;
+	/** Where an idea was taught. Only the live popup links; the blocks in the
+	 *  transcript stay pictures. */
+	nodeLink?: (id: string) => string | undefined;
+	onNodeClick?: (href: string, event: React.MouseEvent<Element>) => void;
 }) {
 	const layout = useMemo(() => blockLayout(nodes, edges), [nodes, edges]);
 	// Pad only the full-extent render — the plan window's override viewBox is
@@ -537,7 +546,7 @@ export function PlanDiagram({
 	return (
 		<svg
 			viewBox={viewBoxOverride ?? `${ox - pad} ${oy - pad} ${vbW} ${vbH}`}
-			className={`block ${fill ? "h-full w-full" : `h-auto${naturalSize ? "" : " w-full"}`}${textCapScale ? " mx-auto" : ""}`}
+			className={`block ${mini ? "h-full w-full" : `h-auto${naturalSize ? "" : " w-full"}`}${textCapScale ? " mx-auto" : ""}`}
 			style={{
 				// The READING font (owner, 2026-09-26) — via the runtime var, NOT
 				// the font-prose utility: @theme inline bakes the literal into
@@ -551,7 +560,7 @@ export function PlanDiagram({
 						? { width: `${vbW}px` }
 						: {}),
 			}}
-			role="img"
+			role={nodeLink ? "group" : "img"}
 			aria-label="Plan diagram"
 		>
 			<defs>
@@ -616,9 +625,10 @@ export function PlanDiagram({
 					<path
 						key={`${e.from}->${e.to}`}
 						d={edgePathD(pts, target)}
-						className={`fill-none ${dim ? DIM_STROKE : INK_STROKE}`}
+						className={`fill-none ${dim || mini ? DIM_STROKE : INK_STROKE}`}
 						strokeWidth={STROKE_W}
-						markerEnd={`url(#${markerId}${dim ? "-dim" : ""})`}
+						vectorEffect={mini ? "non-scaling-stroke" : undefined}
+						markerEnd={mini ? undefined : `url(#${markerId}${dim ? "-dim" : ""})`}
 					/>
 				);
 			})}
@@ -631,7 +641,8 @@ export function PlanDiagram({
 				const h = layout.nodeH.get(n.id) ?? NODE_H;
 				const w = layout.nodeW.get(n.id) ?? NODE_W_MIN;
 				const y0 = (h - lines.length * LINE_H) / 2 + 10;
-				return (
+				const href = nodeLink?.(n.id);
+				const node = (
 					<g
 						key={n.id}
 						transform={`translate(${layout.x.get(n.id) ?? 0}, ${layout.y.get(n.id) ?? 0})`}
@@ -642,10 +653,12 @@ export function PlanDiagram({
 						<rect
 							width={w}
 							height={h}
-							className={monochrome ? MONO_BOX : BOX[status]}
+							className={cn(monochrome ? MONO_BOX : mini ? MINI_BOX[status] : BOX[status], href && "transition-colors group-hover/plan-node:fill-accent group-focus-visible/plan-node:stroke-ring group-focus-visible/plan-node:stroke-2")}
 							strokeWidth={STROKE_W}
+							vectorEffect={mini ? "non-scaling-stroke" : undefined}
+							rx={mini ? 8 : undefined}
 						/>
-						{glow && (
+						{glow && !mini && (
 							// The current node's highlight: faint yellow, blurred so it
 							// bleeds over the edges — static, no pulse (owner, round 6).
 							// Paints ABOVE the box fill (owner, round 10): the round-9
@@ -660,7 +673,7 @@ export function PlanDiagram({
 								filter={`url(#${markerId}-glow)`}
 							/>
 						)}
-						{lines.map((line, i) => (
+						{!mini && lines.map((line, i) => (
 							<text
 								key={i}
 								x={w / 2}
@@ -673,6 +686,19 @@ export function PlanDiagram({
 						))}
 					</g>
 				);
+				return href ? (
+					<a
+						key={n.id}
+						href={href}
+						aria-label={`${n.title}: go to where it was taught`}
+						className="group/plan-node cursor-pointer outline-none"
+						// The browser would drag the link instead of panning the map.
+						onDragStart={(event) => event.preventDefault()}
+						onClick={(event) => onNodeClick?.(href, event)}
+					>
+						{node}
+					</a>
+				) : node;
 			})}
 		</svg>
 	);
@@ -760,7 +786,12 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessage[]; onClose: () => void }) {
+export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
+	messages: readonly PopupMessage[];
+	onClose: () => void;
+	nodeLink?: (id: string) => string | undefined;
+	onFollowNode?: (href: string) => void;
+}) {
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
@@ -851,19 +882,29 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	// current computed value, so chained wheel ticks stay fluid). Panning is
 	// per-frame — the transition is off while dragging or it rubber-bands.
 	const [panning, setPanning] = useState(false);
-	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
+	const dragRef = useRef<{ px: number; py: number; x: number; y: number; link: Element | null; moved: boolean } | null>(null);
+	// A drag that began on an idea ends with a click on it; that one is ignored.
+	const draggedLinkRef = useRef<Element | null>(null);
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
-		if ((e.target as HTMLElement).closest("button")) return;
-		if (atFloor) return;
-		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
-		setPanning(true);
-		e.currentTarget.classList.add("cursor-grabbing");
-		e.currentTarget.setPointerCapture(e.pointerId);
+		const target = e.target as Element;
+		if (target.closest("button")) return;
+		draggedLinkRef.current = null;
+		const link = target.closest("a");
+		// At the fit there is nothing to pan, but a drag still is no click.
+		if (atFloor && !link) return;
+		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, link, moved: false };
+		if (!atFloor) {
+			setPanning(true);
+			e.currentTarget.classList.add("cursor-grabbing");
+		}
+		// Captured on the idea itself, so a plain click still reaches it.
+		(link ?? e.currentTarget).setPointerCapture(e.pointerId);
 	};
 	const moveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		const d = dragRef.current;
 		if (!d) return;
+		if (d.link && !d.moved && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) return;
 		d.moved = true;
 		setView((v) =>
 			v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) },
@@ -873,10 +914,24 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		const d = dragRef.current;
 		if (d) {
 			dragRef.current = null;
-			if (d.moved) userAdjustedRef.current = true;
+			if (d.moved) {
+				draggedLinkRef.current = d.link;
+				if (!atFloor) userAdjustedRef.current = true;
+			}
 		}
 		setPanning(false);
 		e.currentTarget.classList.remove("cursor-grabbing");
+	};
+	const clickNode = (href: string, e: React.MouseEvent<Element>) => {
+		// The keyboard's Enter has no click count and is never a drag.
+		if (e.detail !== 0 && draggedLinkRef.current === e.currentTarget) {
+			draggedLinkRef.current = null;
+			e.preventDefault();
+			return;
+		}
+		if (!onFollowNode || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+		e.preventDefault();
+		onFollowNode(href);
 	};
 	const stepZoom = (factor: number) => {
 		userAdjustedRef.current = true;
@@ -906,7 +961,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		>
 			<div className="mb-2 flex items-center gap-2">
 				<span className="text-sm font-medium">The plan</span>
-				<span className="text-xs text-muted-foreground">live: statuses derive from your check outcomes</span>
+				{tree?.nodes.some((node) => nodeLink?.(node.id)) && <span className="text-xs text-muted-foreground">Click an idea to go to where it was taught</span>}
 				<Hint label="Close" binding="escape" side="left">
 <button
 					type="button"
@@ -956,6 +1011,8 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 								markerId={markerId}
 								pad={POPUP_PAD}
 								naturalSize
+								nodeLink={nodeLink}
+								onNodeClick={clickNode}
 							/>
 						</div>
 						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">

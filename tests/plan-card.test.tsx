@@ -1,13 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { PlanMarginalia, planExists } from "../components/plan-window.tsx";
+import { lessonPlan, PlanCard, planCount } from "../components/plan-card.tsx";
 import { blockLayout, edgePathD, type LayoutNode, type PopupMessage } from "../components/plan-block.tsx";
 import type { PlanTree } from "../src/core/contracts.ts";
+import { apSessionTopics, askedTopic, rollUpPoint, testSessionTopics, type PointStatus } from "../src/core/index.ts";
 
-// The plan marginalia: the bare diagram in the dock band's right flank —
-// full plan (padded viewBox, meet-fit), statuses + glow live by derivation,
-// nothing until a tree exists. Positioning and fade live in DockOverlay.
+// The plan card: a lesson's live map, or a practice session's topics.
 
 const CHAIN: PlanTree = {
 	nodes: [
@@ -44,48 +43,76 @@ function transcript(tree: PlanTree, taggedNodeId?: string): PopupMessage[] {
 	];
 }
 
-describe("planExists", () => {
-	it("false without a tree — the phantom-click gate (owner report, 2026-10-01)", () => {
-		// A JSX element is always truthy; the WRAPPER must gate on real
-		// presence or an invisible clickable button sits in the flank.
-		assert.equal(planExists([]), false);
-		assert.equal(planExists(transcript({ nodes: [], edges: [], version: 0 })), false);
+const card = (messages: PopupMessage[]) => {
+	const plan = lessonPlan(messages as never)!;
+	return renderToStaticMarkup(<PlanCard plan={plan} onOpenPlan={() => {}} onShrink={() => {}} />);
+};
+
+describe("a lesson's plan card", () => {
+	it("no plan yet: no card", () => {
+		assert.equal(lessonPlan([]), null);
+		assert.equal(lessonPlan(transcript({ nodes: [], edges: [], version: 0 }) as never), null);
 	});
 
-	it("true once the transcript holds a plan tree", () => {
-		assert.equal(planExists(transcript(CHAIN)), true);
+	it("before the first check it names the first idea and claims no progress", () => {
+		const html = card(transcript(CHAIN));
+		assert.ok(html.includes("3 ideas"));
+		assert.ok(/First<\/span><span[^>]*>Alpha/.test(html));
+	});
+
+	it("shows the idea being worked on, its place in the plan, and the whole map", () => {
+		const messages = [...transcript(CHAIN, "a"), { id: "m4", role: "assistant", parts: [{ type: "tool-quiz", state: "input-available", input: { nodeId: "b" } }] } as never];
+		const html = card(messages);
+		assert.ok(html.includes("Idea 2 of 3"));
+		assert.ok(/Now<\/span><span[^>]*>Beta/.test(html));
+		assert.ok(html.includes('data-testid="plan-node-b" data-status="current"'));
+		assert.ok(html.includes('data-testid="plan-node-a" data-status="visited"'));
+		assert.ok(!html.includes("<text"), "no unreadable titles in the small map");
+		const layout = blockLayout(CHAIN.nodes, CHAIN.edges);
+		const pad = 8;
+		assert.ok(html.includes(`viewBox="${-pad} ${-pad} ${layout.width + 2 * pad} ${layout.height + 2 * pad}"`));
+	});
+
+	it("the last idea reads as the last, not as one short", () => {
+		const messages = ["a", "b", "c"].map((nodeId, i) => ({ id: `q${i}`, role: "assistant", parts: [{ type: "tool-quiz", state: "output-available", input: { nodeId } }] }) as never);
+		assert.equal(planCount(lessonPlan([...transcript(CHAIN), ...messages] as never)!), "Idea 3 of 3");
 	});
 });
 
-describe("PlanMarginalia render", () => {
-	it("renders nothing until a tree exists", () => {
-		assert.equal(renderToStaticMarkup(<PlanMarginalia messages={[]} />), "");
+describe("a practice session's plan card", () => {
+	const item = (id: string, status: PointStatus, chatId?: string) => ({ id, text: id, status, history: chatId ? [{ chatId, result: "correct" as const, at: "2026-12-27T00:00:00Z" }] : [], ...(status === "fixed-recheck" ? { fixedIn: chatId } : {}) });
+	const point = (id: string, status: PointStatus, chatId?: string) => rollUpPoint({ id, text: `Topic ${id}`, source: "s", items: [item(`${id}-i`, status, chatId)], status, history: [] });
+	const record = { planConfirmed: true, sections: [
+		{ id: "u1", title: "Unit 1", points: [point("a", "solid", "here"), point("b", "unchecked"), point("old", "solid", "another")] },
+		{ id: "u2", title: "Unit 2", points: [point("c", "gap", "another")] },
+	] };
+	const asked = (tool: string, input: object, state = "input-available") => [{ parts: [{ type: `tool-${tool}`, state, input }] }];
+
+	it("test prep: this session's topics, done and current, counted in questions", () => {
+		const list = testSessionTopics(record, "here", askedTopic(asked("check_point", { pointId: "b" })))!;
+		assert.deepEqual(list.topics.map((t) => [t.id, t.state]), [["a", "done"], ["b", "current"], ["c", "upcoming"]]);
+		assert.deepEqual([list.done, list.total, list.unit], [1, 3, "questions"]);
 	});
 
-	it("renders the FULL plan (padded full-extent viewBox), not a windowed crop", () => {
-		const html = renderToStaticMarkup(<PlanMarginalia messages={transcript(CHAIN)} />);
-		// The viewBox covers the whole layout plus the glow-clearing pad —
-		// never the retired window's 2:1 crop.
-		const layout = blockLayout(CHAIN.nodes, CHAIN.edges);
-		const pad = 24; // MARGIN_PAD: GRAPH_PAD + 16 (glow halo clearance)
-		const vb = `viewBox="${-pad} ${-pad} ${layout.width + 2 * pad} ${layout.height + 2 * pad}"`;
-		assert.ok(html.includes(vb), `expected ${vb} in the svg`);
-		assert.ok(!/viewBox="-?\d+(\.\d+)? -?\d+(\.\d+)? 360 180"/.test(html), "the windowed viewBox is retired");
-		// Meet-fit mode: the svg fills the band box (h-full w-full), letting
-		// preserveAspectRatio contain the diagram in the flank.
-		assert.ok(html.includes('font-family:var(--font-prose)'), "fill mode classes");
+	it("a topic answered for good stops being the current one", () => {
+		const list = testSessionTopics(record, "here", askedTopic(asked("check_point", { pointId: "a" }, "output-available")))!;
+		assert.equal(list.topics[0]!.state, "done");
 	});
 
-	it("glows the current node and dims the not-yet-visited (live statuses)", () => {
-		const html = renderToStaticMarkup(<PlanMarginalia messages={transcript(CHAIN, "b")} />);
-		// The yellow blurred halo marks the tagged check's node…
-		assert.ok(html.includes("fill-yellow-400/25"), "glow on the current node");
-		assert.ok(html.includes('data-testid="plan-node-b" data-status="current"'), "b is current");
-		// …and arrows into upcoming nodes carry the dimmed head.
-		assert.ok(
-			html.includes("url(#:r0:-dim)") || /url\(#\S*-dim\)/.test(html),
-			"dimmed arrowhead into the upcoming node",
-		);
+	it("AP: only the sitting's scope", () => {
+		const unit = apSessionTopics(record, { scope: { type: "unit", unitId: "u1" }, kind: "mcq" }, "here", askedTopic(asked("ap_mcq", { topicId: "b" })))!;
+		assert.deepEqual(unit.topics.map((t) => [t.id, t.state]), [["a", "done"], ["b", "current"]]);
+		assert.deepEqual([unit.done, unit.total, unit.unit], [1, 2, "topics"]);
+	});
+
+	it("no card for a single topic or before the plan is confirmed", () => {
+		assert.equal(apSessionTopics(record, { scope: { type: "topic", topicId: "b" }, kind: "mcq" }, "here", null), null);
+		assert.equal(testSessionTopics({ ...record, planConfirmed: false }, "here", null), null);
+	});
+
+	it("lists the topics under their units", () => {
+		const html = renderToStaticMarkup(<PlanCard plan={{ kind: "topics", ...testSessionTopics(record, "here", null)! }} onOpenPlan={() => {}} onShrink={() => {}} />);
+		for (const text of ["1 of 3 questions", "Unit 1", "Unit 2", "Topic b"]) assert.ok(html.includes(text), text);
 	});
 });
 
