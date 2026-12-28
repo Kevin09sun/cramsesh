@@ -75,6 +75,7 @@ import { useActivity } from "@/components/activity-dock";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { MenuShell } from "@/components/menu-shell.tsx";
 import { DeleteNodeDialog } from "@/components/delete-node-dialog.tsx";
+import { MapLoadFailed } from "@/components/map-load-failed.tsx";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { Hint } from "@/components/ui/hint";
 import {
@@ -1084,14 +1085,23 @@ export function GraphView({
 	useEffect(() => {
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
+	const [loadFailed, setLoadFailed] = useState(false);
 	useEffect(() => {
 		let cancelled = false;
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then((data) => {
-				if (!cancelled) setSnapshot(data);
+			.then((res) => {
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				return res.json() as Promise<GraphSnapshot>;
 			})
-			.catch((err) => console.error("[graph] fetch failed:", err));
+			.then((data) => {
+				if (cancelled) return;
+				setSnapshot(data);
+				setLoadFailed(false);
+			})
+			.catch((err) => {
+				console.error("[graph] fetch failed:", err);
+				if (!cancelled) setLoadFailed(true);
+			});
 		return () => {
 			cancelled = true;
 		};
@@ -1505,7 +1515,9 @@ export function GraphView({
 		<div className="relative h-full w-full">
 			{/* Nothing while the map loads: "Start a session" is only for a
 			    learner who has none. */}
-			{snapshot === null ? null : isEmpty ? (
+			{snapshot === null ? (
+				loadFailed && <MapLoadFailed onRetry={() => setRefreshTick((tick) => tick + 1)} />
+			) : isEmpty ? (
 				<EmptyGraph />
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
@@ -1703,8 +1715,8 @@ export function GraphView({
 			    covers. (DeleteNodeDialog is body-portaled — DOM-irrelevant
 			    here.) */}
 			<ChainTableOverlay
-				// Not before the map has loaded: it would claim "0 chains".
-				open={chainsOpen && snapshot !== null}
+				// Not while the map loads: it would claim "0 chains".
+				open={chainsOpen && (snapshot !== null || loadFailed)}
 				nodes={snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}

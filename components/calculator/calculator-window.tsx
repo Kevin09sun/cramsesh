@@ -165,7 +165,8 @@ export default function CalculatorWindow({ open, onClose, problem }: { open: boo
 			<div
 				data-testid="calculator-bar"
 				className={cn("flex shrink-0 items-center border-b border-border", full ? "lh-lights-gutter lh-wco-gutter flex-wrap gap-x-3 gap-y-1.5 px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1" : "cursor-grab touch-none gap-1 p-1 active:cursor-grabbing")}
-				onPointerDown={(e) => grab(e, [x, y])}
+				// From where it is shown: the window buttons may hold it lower than `y`.
+				onPointerDown={(e) => grab(e, [x, panel.current?.offsetTop ?? y])}
 				onPointerMove={(e) => pull(e, (a, b) => [Math.max(GAP, Math.min(a, vw - w - GAP)), Math.max(GAP, Math.min(b, vh - h - GAP))], (el, a, b) => { el.style.left = `${a}px`; el.style.top = topAt(b); })}
 				onPointerUp={() => drop((a, b) => change({ x: a, y: b }))}
 				onPointerCancel={() => drop((a, b) => change({ x: a, y: b }))}
